@@ -1,0 +1,572 @@
+import { useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import {
+  Activity,
+  AlertTriangle,
+  CircleDot,
+  GitPullRequest,
+  Layers,
+  LayoutGrid,
+  Network,
+  Package,
+  Radar,
+  RefreshCw,
+  Server,
+  Tag,
+} from 'lucide-react'
+import { AccountsModal } from '../components/AccountsModal'
+import {
+  CiRunsFeedView,
+  IssuesFeedView,
+  PrFeedView,
+  ReleasesFeedView,
+} from '../components/ActivityFeeds'
+import { DepGraphView } from '../components/DepGraphView'
+import { DepsView } from '../components/DepsView'
+import { FilterBar } from '../components/FilterBar'
+import { KpiStrip } from '../components/KpiStrip'
+import { RepoDrawer } from '../components/RepoDrawer'
+import { RepoTable } from '../components/RepoTable'
+import { WatchersView } from '../components/WatchersView'
+import { getDashboardSnapshot } from '../functions/dashboard'
+import { getOutdatedDepsSnapshot } from '../functions/deps'
+import { getWatchersSnapshot } from '../functions/watchers'
+import { getFocusedRepoKeys } from '../lib/graph'
+import { dashboardSearchSchema } from '../lib/types'
+import { cn, formatRelativeTime, parseCsvParam, toCsvParam } from '../lib/utils'
+import type {
+  AttentionFilter,
+  DashboardSearch,
+  DashboardView,
+  FocusDirection,
+  TechTag,
+} from '../lib/types'
+
+export const Route = createFileRoute('/')({
+  validateSearch: (search) => dashboardSearchSchema.parse(search),
+  loader: ({ context }) =>
+    context.queryClient.ensureQueryData({
+      queryKey: ['dashboard-snapshot'],
+      queryFn: () => getDashboardSnapshot({ data: { force: false } }),
+      staleTime: 60_000,
+    }),
+  component: DashboardPage,
+})
+
+function DashboardPage() {
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const queryClient = useQueryClient()
+  const [isForceRefreshing, setIsForceRefreshing] = useState(false)
+  const [accountsOpen, setAccountsOpen] = useState(false)
+
+  const snapshotQuery = useQuery({
+    queryKey: ['dashboard-snapshot'],
+    queryFn: () => getDashboardSnapshot({ data: { force: false } }),
+    staleTime: 60_000,
+  })
+
+  const watchersQuery = useQuery({
+    queryKey: ['watchers-snapshot'],
+    queryFn: () => getWatchersSnapshot({ data: { force: false } }),
+    staleTime: 5 * 60_000,
+  })
+
+  const depsQuery = useQuery({
+    queryKey: ['outdated-deps-snapshot'],
+    queryFn: () => getOutdatedDepsSnapshot({ data: { force: false } }),
+    staleTime: 10 * 60_000,
+  })
+
+  const snapshot = snapshotQuery.data
+  const watchersSnapshot = watchersQuery.data
+  const depsSnapshot = depsQuery.data
+
+  const updateSearch = (patch: Partial<DashboardSearch>) => {
+    navigate({
+      search: (prev) => ({
+        ...prev,
+        ...patch,
+      }),
+      replace: true,
+    })
+  }
+
+  const activeView: DashboardView = search.view ?? 'overview'
+  const scope = search.scope ?? 'workspace'
+  const showArchived = search.archived ?? false
+  const showBots = search.bots ?? false
+  const focusDir: FocusDirection = search.dir ?? 'both'
+  const queryText = search.q ?? ''
+
+  const selectedTechs = useMemo(
+    () => parseCsvParam(search.tech) as TechTag[],
+    [search.tech],
+  )
+  const activeAttention = useMemo(
+    () => parseCsvParam(search.attention) as AttentionFilter[],
+    [search.attention],
+  )
+
+  const allRepos = snapshot?.repos ?? []
+
+  // Step 1: Apply structural filters (scope, archived, stack, tech, dep-tree focus, search text)
+  const structurallyFilteredRepos = useMemo(() => {
+    const focusSet = search.focus
+      ? getFocusedRepoKeys(allRepos, search.focus, focusDir)
+      : null
+    const qLower = queryText.trim().toLowerCase()
+
+    return allRepos.filter((r) => {
+      if (scope === 'workspace' && !r.local) return false
+      if (!showArchived && r.isArchived) return false
+      if (search.account && r.accountId !== search.account) return false
+      if (search.forge && r.forge !== search.forge) return false
+      if (search.stack && !r.stacks.includes(search.stack)) return false
+      if (selectedTechs.length > 0 && !selectedTechs.includes(r.tech)) return false
+      if (focusSet && !focusSet.has(r.key)) return false
+      if (qLower) {
+        const hay = [
+          r.key,
+          r.name,
+          r.fullName,
+          r.description ?? '',
+          ...r.topics,
+          ...r.stacks,
+        ]
+          .join(' ')
+          .toLowerCase()
+        if (!hay.includes(qLower)) return false
+      }
+      return true
+    })
+  }, [
+    allRepos,
+    scope,
+    showArchived,
+    search.account,
+    search.forge,
+    search.stack,
+    selectedTechs,
+    search.focus,
+    focusDir,
+    queryText,
+  ])
+
+  // Step 2: Apply attention filters (failing, unreleased, prs, issues, dirty, behind)
+  const filteredRepos = useMemo(() => {
+    if (activeAttention.length === 0) return structurallyFilteredRepos
+    return structurallyFilteredRepos.filter((r) =>
+      activeAttention.every((att) => {
+        switch (att) {
+          case 'failing':
+            return r.ciState === 'FAILURE' || r.ciState === 'ERROR'
+          case 'unreleased':
+            return (r.unreleasedCommits ?? 0) > 0
+          case 'outdated':
+            return (depsSnapshot?.byRepo[r.key]?.outdatedCount ?? 0) > 0
+          case 'prs':
+            return r.openPrCount > 0
+          case 'issues':
+            return r.openIssueCount > 0
+          case 'dirty':
+            return (r.local?.dirtyCount ?? 0) > 0
+          case 'behind':
+            return (r.local?.behind ?? 0) > 0
+          default:
+            return true
+        }
+      }),
+    )
+  }, [structurallyFilteredRepos, activeAttention])
+
+  const selectedRepo = useMemo(
+    () => (search.repo ? allRepos.find((r) => r.key === search.repo) ?? null : null),
+    [allRepos, search.repo],
+  )
+
+  const handleForceRefresh = async () => {
+    setIsForceRefreshing(true)
+    try {
+      const fresh = await getDashboardSnapshot({ data: { force: true } })
+      queryClient.setQueryData(['dashboard-snapshot'], fresh)
+    } finally {
+      setIsForceRefreshing(false)
+    }
+  }
+
+  const toggleTech = (tech: TechTag) => {
+    const next = selectedTechs.includes(tech)
+      ? selectedTechs.filter((t) => t !== tech)
+      : [...selectedTechs, tech]
+    updateSearch({ tech: toCsvParam(next) })
+  }
+
+  const toggleAttention = (att: AttentionFilter) => {
+    const next = activeAttention.includes(att)
+      ? activeAttention.filter((a) => a !== att)
+      : [...activeAttention, att]
+    updateSearch({ attention: toCsvParam(next) })
+  }
+
+  const prTotal = filteredRepos.reduce((sum, r) => sum + r.openPrCount, 0)
+  const issueTotal = filteredRepos.reduce((sum, r) => sum + r.openIssueCount, 0)
+  const failingCiTotal = filteredRepos.filter(
+    (r) => r.ciState === 'FAILURE' || r.ciState === 'ERROR',
+  ).length
+  const unreleasedTotal = filteredRepos.filter((r) => (r.unreleasedCommits ?? 0) > 0).length
+
+  const filteredKeySet = useMemo(
+    () => new Set(filteredRepos.map((r) => r.key)),
+    [filteredRepos],
+  )
+  const driftedWatchersTotal = useMemo(
+    () =>
+      (watchersSnapshot?.watchers ?? []).filter(
+        (w) =>
+          filteredKeySet.has(w.repoKey) &&
+          (w.status === 'drifted' || w.status === 'overdue'),
+      ).length,
+    [watchersSnapshot?.watchers, filteredKeySet],
+  )
+
+  const outdatedDepsTotal = useMemo(() => {
+    if (!depsSnapshot) return 0
+    let sum = 0
+    for (const r of filteredRepos) {
+      sum += depsSnapshot.byRepo[r.key]?.outdatedCount ?? 0
+    }
+    return sum
+  }, [depsSnapshot, filteredRepos])
+
+  const ownOutdatedDepsTotal = useMemo(() => {
+    if (!depsSnapshot) return 0
+    let sum = 0
+    for (const r of filteredRepos) {
+      sum += depsSnapshot.byRepo[r.key]?.ownStackOutdatedCount ?? 0
+    }
+    return sum
+  }, [depsSnapshot, filteredRepos])
+
+  const tabs: Array<{
+    id: DashboardView
+    label: string
+    icon: React.ReactNode
+    badge?: number
+    badgeTone?: string
+  }> = [
+    {
+      id: 'overview',
+      label: 'Overview',
+      icon: <LayoutGrid className="h-3.5 w-3.5" />,
+      badge: filteredRepos.length,
+    },
+    {
+      id: 'graph',
+      label: 'Dep Graph',
+      icon: <Network className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'deps',
+      label: 'Deps',
+      icon: <Package className="h-3.5 w-3.5" />,
+      badge: outdatedDepsTotal > 0 ? outdatedDepsTotal : undefined,
+      badgeTone:
+        ownOutdatedDepsTotal > 0
+          ? 'bg-emerald-500/20 text-emerald-300'
+          : 'bg-amber-500/20 text-amber-300',
+    },
+    {
+      id: 'watchers',
+      label: 'Watchers',
+      icon: <Radar className="h-3.5 w-3.5" />,
+      badge: driftedWatchersTotal > 0 ? driftedWatchersTotal : undefined,
+      badgeTone: 'bg-amber-500/20 text-amber-300',
+    },
+    {
+      id: 'prs',
+      label: 'PRs',
+      icon: <GitPullRequest className="h-3.5 w-3.5" />,
+      badge: prTotal,
+      badgeTone: prTotal > 0 ? 'bg-violet-500/20 text-violet-300' : undefined,
+    },
+    {
+      id: 'ci',
+      label: 'CI Runs',
+      icon: <Activity className="h-3.5 w-3.5" />,
+      badge: failingCiTotal > 0 ? failingCiTotal : undefined,
+      badgeTone: 'bg-rose-500/25 text-rose-300',
+    },
+    {
+      id: 'releases',
+      label: 'Releases',
+      icon: <Tag className="h-3.5 w-3.5" />,
+      badge: unreleasedTotal > 0 ? unreleasedTotal : undefined,
+      badgeTone: 'bg-amber-500/20 text-amber-300',
+    },
+    {
+      id: 'issues',
+      label: 'Issues',
+      icon: <CircleDot className="h-3.5 w-3.5" />,
+      badge: issueTotal > 0 ? issueTotal : undefined,
+      badgeTone: 'bg-cyan-500/20 text-cyan-300',
+    },
+  ]
+
+  return (
+    <div className="min-h-screen bg-[#0b0e14] text-slate-100">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 border-b border-white/8 bg-[#0b0e14]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+          {/* Brand */}
+          <div className="flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 shadow-lg shadow-sky-500/20">
+              <Layers className="h-4 w-4 text-white" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold tracking-tight text-white">RepoDeck</span>
+                {snapshot?.githubUser && (
+                  <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                    @{snapshot.githubUser}
+                  </span>
+                )}
+              </div>
+              <p className="hidden font-mono text-[10px] text-slate-500 sm:block">
+                {snapshot?.workspaceRoot ?? 'loading workspace...'}
+              </p>
+            </div>
+          </div>
+
+          {/* View Tabs */}
+          <nav className="flex flex-wrap items-center gap-1 rounded-xl border border-white/8 bg-[#111622] p-1">
+            {tabs.map((tab) => {
+              const active = activeView === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => updateSearch({ view: tab.id === 'overview' ? undefined : tab.id })}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition',
+                    active
+                      ? 'bg-sky-500/20 text-sky-200 shadow-sm'
+                      : 'text-slate-400 hover:bg-white/5 hover:text-slate-200',
+                  )}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && (
+                    <span
+                      className={cn(
+                        'rounded-full px-1.5 py-0.2 font-mono text-[10px]',
+                        tab.badgeTone ?? 'bg-white/8 text-slate-400',
+                      )}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </nav>
+
+          {/* Status & Refresh */}
+          <div className="flex items-center gap-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setAccountsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#111622] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-white/20 hover:bg-white/10"
+              title="Manage forge providers and accounts"
+            >
+              <Server className="h-3.5 w-3.5 text-sky-400" />
+              <span>
+                {(snapshot?.accounts ?? []).filter((a) => a.enabled).length || 1} provider
+                {((snapshot?.accounts ?? []).filter((a) => a.enabled).length || 1) === 1 ? '' : 's'}
+              </span>
+            </button>
+            {snapshot?.generatedAt && (
+              <span className="hidden text-slate-500 lg:inline">
+                {snapshot.fromCache ? 'cached' : 'live'} {formatRelativeTime(snapshot.generatedAt)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleForceRefresh}
+              disabled={isForceRefreshing || snapshotQuery.isFetching}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={cn(
+                  'h-3.5 w-3.5',
+                  (isForceRefreshing || snapshotQuery.isFetching) && 'animate-spin',
+                )}
+              />
+              Sync
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 sm:px-6">
+        {snapshot?.githubError && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              GitHub sync failed (showing local workspace data): {snapshot.githubError}
+            </span>
+          </div>
+        )}
+
+        <KpiStrip
+          repos={structurallyFilteredRepos}
+          activeAttention={activeAttention}
+          onToggleAttention={toggleAttention}
+          onClearAttention={() => updateSearch({ attention: undefined })}
+        />
+
+        <FilterBar
+          accounts={snapshot?.accounts ?? []}
+          selectedAccount={search.account}
+          stacks={snapshot?.stacks ?? []}
+          allRepos={allRepos}
+          selectedStack={search.stack}
+          selectedTechs={selectedTechs}
+          focusRepo={search.focus}
+          focusDir={focusDir}
+          attention={activeAttention}
+          scope={scope}
+          showArchived={showArchived}
+          query={queryText}
+          onChangeAccount={(account) => updateSearch({ account })}
+          onChangeStack={(stack) => updateSearch({ stack })}
+          onToggleTech={toggleTech}
+          onChangeFocus={(focus, dir) =>
+            updateSearch({
+              focus,
+              dir: focus ? (dir ?? focusDir) : undefined,
+            })
+          }
+          onToggleAttention={toggleAttention}
+          onChangeScope={(nextScope) =>
+            updateSearch({ scope: nextScope === 'workspace' ? undefined : nextScope })
+          }
+          onToggleArchived={() => updateSearch({ archived: !showArchived || undefined })}
+          onChangeQuery={(q) => updateSearch({ q: q || undefined })}
+          onResetAll={() =>
+            navigate({
+              search: { view: search.view },
+              replace: true,
+            })
+          }
+        />
+
+        {/* Active View */}
+        {activeView === 'overview' && (
+          <RepoTable
+            repos={filteredRepos}
+            depsByRepo={depsSnapshot?.byRepo}
+            selectedRepoKey={search.repo}
+            focusedRepoKey={search.focus}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onFocusTree={(repoKey) =>
+              updateSearch({
+                focus: search.focus === repoKey ? undefined : repoKey,
+                dir: search.focus === repoKey ? undefined : 'both',
+              })
+            }
+            onSelectStack={(stack) =>
+              updateSearch({ stack: search.stack === stack ? undefined : stack })
+            }
+          />
+        )}
+
+        {activeView === 'graph' && (
+          <DepGraphView
+            repos={filteredRepos}
+            selectedRepoKey={search.repo}
+            focusedRepoKey={search.focus}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onFocusTree={(repoKey) =>
+              updateSearch({
+                focus: search.focus === repoKey ? undefined : repoKey,
+                dir: search.focus === repoKey ? undefined : 'both',
+              })
+            }
+          />
+        )}
+
+        {activeView === 'deps' && (
+          <DepsView
+            repos={filteredRepos}
+            snapshot={depsSnapshot}
+            isLoading={depsQuery.isLoading}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+          />
+        )}
+
+        {activeView === 'watchers' && (
+          <WatchersView
+            repos={filteredRepos}
+            snapshot={watchersSnapshot}
+            isLoading={watchersQuery.isLoading}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+          />
+        )}
+
+        {activeView === 'prs' && (
+          <PrFeedView
+            repos={filteredRepos}
+            showBots={showBots}
+            onToggleBots={() => updateSearch({ bots: !showBots || undefined })}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+          />
+        )}
+
+        {activeView === 'ci' && (
+          <CiRunsFeedView
+            repos={filteredRepos}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+          />
+        )}
+
+        {activeView === 'releases' && (
+          <ReleasesFeedView
+            repos={filteredRepos}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+          />
+        )}
+
+        {activeView === 'issues' && (
+          <IssuesFeedView
+            repos={filteredRepos}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+          />
+        )}
+      </main>
+
+      {/* Slide-over Repo Inspector */}
+      <RepoDrawer
+        repo={selectedRepo}
+        watchers={
+          selectedRepo
+            ? (watchersSnapshot?.watchers ?? []).filter((w) => w.repoKey === selectedRepo.key)
+            : []
+        }
+        depsSummary={selectedRepo ? (depsSnapshot?.byRepo[selectedRepo.key] ?? null) : null}
+        onClose={() => updateSearch({ repo: undefined })}
+        onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+        onFocusTree={(repoKey) => {
+          updateSearch({ focus: repoKey, dir: 'both', repo: undefined })
+        }}
+      />
+      <AccountsModal
+        open={accountsOpen}
+        accounts={snapshot?.accounts ?? []}
+        onClose={() => setAccountsOpen(false)}
+      />
+    </div>
+  )
+}

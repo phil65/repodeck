@@ -1,0 +1,386 @@
+import { open as githarborOpen, openOwner as githarborOpenOwner } from 'githarbor-rs'
+import { parseOwnerUrlMeta } from './accounts'
+import { readCache, writeCache } from './cache'
+import { DETAIL_TTL_MS } from './config'
+import type { JsClientOptions, JsRepoSummary } from 'githarbor-rs'
+import type {
+  CiState,
+  CommitSummary,
+  ForgeAccountConfig,
+  ForgeKind,
+  IssueSummary,
+  PullRequestSummary,
+  ReleaseInfo,
+  RepoDetail,
+  WorkflowRunDetail,
+  WorkflowSuiteInfo,
+} from '../lib/types'
+
+export interface NormalizedForgeRepo {
+  forge: ForgeKind
+  accountId: string
+  accountLabel: string
+  host: string
+  /** Canonical lowercase "host/owner/name" for matching local git checkouts */
+  canonicalKey: string
+  name: string
+  fullName: string
+  owner: string
+  url: string
+  description: string | null
+  isPrivate: boolean
+  isArchived: boolean
+  pushedAt: string | null
+  primaryLanguage: { name: string; color: string | null } | null
+  languages: Array<{ name: string; color: string | null }>
+  topics: string[]
+  defaultBranch: string | null
+  headCommit: CommitSummary | null
+  ciState: CiState
+  workflows: WorkflowSuiteInfo[]
+  latestRelease: ReleaseInfo | null
+  unreleasedCommits: number | null
+  unreleasedCapped: boolean
+  openPrCount: number
+  openPrs: Omit<PullRequestSummary, 'repoKey'>[]
+  openIssueCount: number
+  openIssues: Omit<IssueSummary, 'repoKey'>[]
+}
+
+export interface AccountSyncResult {
+  accountId: string
+  label: string
+  url: string
+  forge: ForgeKind
+  host: string
+  owner: string
+  enabled: boolean
+  repos: NormalizedForgeRepo[]
+  error: string | null
+}
+
+function normalizeForgeKind(raw: string): ForgeKind {
+  switch (raw.toLowerCase()) {
+    case 'gitlab':
+      return 'gitlab'
+    case 'gitea':
+    case 'forgejo':
+    case 'codeberg':
+      return 'gitea'
+    case 'gitly':
+      return 'gitly'
+    case 'gitcafe':
+      return 'gitcafe'
+    default:
+      return 'github'
+  }
+}
+
+function mapCiState(raw: string | null | undefined): CiState {
+  switch (raw?.toLowerCase()) {
+    case 'success':
+      return 'SUCCESS'
+    case 'failure':
+      return 'FAILURE'
+    case 'pending':
+      return 'PENDING'
+    case 'error':
+      return 'ERROR'
+    default:
+      return 'NONE'
+  }
+}
+
+function isBotAuthor(login: string): boolean {
+  const lower = login.toLowerCase()
+  return (
+    lower.endsWith('[bot]') ||
+    lower === 'dependabot' ||
+    lower === 'renovate' ||
+    lower === 'github-actions'
+  )
+}
+
+function buildClientOpts(account?: ForgeAccountConfig): JsClientOptions {
+  const opts: JsClientOptions = {
+    cliCredentials: true,
+  }
+  if (account?.forge) opts.forge = account.forge
+  if (account?.baseUrl) opts.baseUrl = account.baseUrl
+  if (account?.tokenEnv) {
+    const val = process.env[account.tokenEnv]?.trim()
+    if (val) opts.token = val
+  }
+  return opts
+}
+
+function mapSummary(
+  s: JsRepoSummary,
+  account: ForgeAccountConfig,
+  host: string,
+): NormalizedForgeRepo {
+  const forge = normalizeForgeKind(s.forge)
+  const fullName = s.info.fullName
+  const canonicalKey = `${host}/${fullName}`.toLowerCase()
+
+  const headCommit: CommitSummary | null = s.headCommit
+    ? {
+        oid: s.headCommit.sha,
+        shortOid: s.headCommit.sha.slice(0, 7),
+        headline: s.headCommit.headline,
+        committedDate: s.headCommit.committedAt ?? '',
+        author: s.headCommit.author ?? '',
+        url: s.headCommit.url ?? `${s.info.htmlUrl}/commit/${s.headCommit.sha}`,
+      }
+    : null
+
+  const latestRelease: ReleaseInfo | null = s.latestRelease
+    ? {
+        tagName: s.latestRelease.tagName,
+        name: s.latestRelease.name ?? null,
+        publishedAt: s.latestRelease.publishedAt ?? '',
+        url: s.latestRelease.url ?? `${s.info.htmlUrl}/releases/tag/${s.latestRelease.tagName}`,
+        isPrerelease: s.latestRelease.prerelease,
+        commitOid: s.latestRelease.commitSha ?? null,
+        committedDate: s.latestRelease.publishedAt ?? null,
+      }
+    : null
+
+  const workflows: WorkflowSuiteInfo[] = s.workflows.map((wf) => ({
+    id: Number.parseInt(wf.id, 10) || 0,
+    workflowName: wf.name,
+    runNumber: wf.runNumber ?? 0,
+    status: wf.status.toUpperCase(),
+    conclusion: wf.conclusion ? wf.conclusion.toUpperCase() : null,
+    url: wf.url ?? `${s.info.htmlUrl}/actions`,
+    updatedAt: wf.updatedAt ?? wf.createdAt ?? '',
+  }))
+
+  const openPrs: Omit<PullRequestSummary, 'repoKey'>[] = s.openPrs.map((pr) => {
+    const author = pr.author ?? 'ghost'
+    return {
+      repoFullName: fullName,
+      number: pr.number,
+      title: pr.title,
+      url: pr.url ?? s.info.htmlUrl,
+      isDraft: pr.draft,
+      isBot: isBotAuthor(author),
+      updatedAt: pr.updatedAt ?? '',
+      author,
+      reviewDecision: pr.reviewDecision ?? null,
+      ciState: mapCiState(pr.ciState),
+    }
+  })
+
+  const openIssues: Omit<IssueSummary, 'repoKey'>[] = s.openIssues.map((iss) => ({
+    repoFullName: fullName,
+    number: iss.number,
+    title: iss.title,
+    url: iss.url ?? s.info.htmlUrl,
+    updatedAt: iss.updatedAt ?? '',
+    author: iss.author ?? 'ghost',
+    labels: iss.labels.map((l) => ({ name: l.name, color: l.color })),
+  }))
+
+  return {
+    forge,
+    accountId: account.id,
+    accountLabel: account.label,
+    host,
+    canonicalKey,
+    name: s.info.name,
+    fullName,
+    owner: s.info.owner,
+    url: s.info.htmlUrl,
+    description: s.info.description ?? null,
+    isPrivate: s.info.private,
+    isArchived: s.info.archived,
+    pushedAt: s.info.pushedAt ?? s.info.updatedAt ?? null,
+    primaryLanguage: s.info.language ? { name: s.info.language, color: null } : null,
+    languages: s.languages.map((name) => ({ name, color: null })),
+    topics: s.info.topics,
+    defaultBranch: s.info.defaultBranch || null,
+    headCommit,
+    ciState: mapCiState(s.ciState),
+    workflows,
+    latestRelease,
+    unreleasedCommits: s.unreleasedCommits ?? null,
+    unreleasedCapped: s.unreleasedCapped,
+    openPrCount: s.openPrCount,
+    openPrs,
+    openIssueCount: s.openIssueCount,
+    openIssues,
+  }
+}
+
+export async function syncForgeAccount(account: ForgeAccountConfig): Promise<AccountSyncResult> {
+  const meta = parseOwnerUrlMeta(account.url)
+  const forge = account.forge ?? meta.inferredForge
+
+  if (!account.enabled) {
+    return {
+      accountId: account.id,
+      label: account.label,
+      url: account.url,
+      forge,
+      host: meta.host,
+      owner: meta.owner,
+      enabled: false,
+      repos: [],
+      error: null,
+    }
+  }
+
+  // Load previous cached repos for this account to feed REST dirty-gate (`knownUpdatedAt`)
+  const acctCacheKey = `forge_acct_${account.id}`
+  const prevCached = await readCache<NormalizedForgeRepo[]>(acctCacheKey)
+  const prevByFullLower = new Map<string, NormalizedForgeRepo>()
+  const knownUpdatedAt: Record<string, string> = {}
+
+  for (const r of prevCached?.data ?? []) {
+    const key = r.fullName.toLowerCase()
+    prevByFullLower.set(key, r)
+    if (r.pushedAt) knownUpdatedAt[key] = r.pushedAt
+  }
+
+  try {
+    const owner = githarborOpenOwner(account.url, buildClientOpts(account))
+    const summaries = await owner.listRepositorySummaries({
+      excludeForks: true,
+      includeArchived: true,
+      maxPrsPerRepo: 10,
+      maxIssuesPerRepo: 8,
+      maxWorkflowsPerRepo: 10,
+      knownUpdatedAt: Object.keys(knownUpdatedAt).length > 0 ? knownUpdatedAt : undefined,
+      concurrency: 6,
+    })
+
+    const merged: NormalizedForgeRepo[] = summaries.map((s) => {
+      if (s.unchanged) {
+        const prev = prevByFullLower.get(s.info.fullName.toLowerCase())
+        if (prev) return prev
+      }
+      return mapSummary(s, account, meta.host)
+    })
+
+    await writeCache(acctCacheKey, merged)
+
+    return {
+      accountId: account.id,
+      label: account.label,
+      url: account.url,
+      forge: normalizeForgeKind(owner.forge),
+      host: meta.host,
+      owner: owner.name,
+      enabled: true,
+      repos: merged,
+      error: null,
+    }
+  } catch (err) {
+    return {
+      accountId: account.id,
+      label: account.label,
+      url: account.url,
+      forge,
+      host: meta.host,
+      owner: meta.owner,
+      enabled: true,
+      repos: prevCached?.data ?? [],
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+export async function fetchForgeRepoDetail(params: {
+  repoUrl: string
+  fullName: string
+  defaultBranch: string | null
+  latestReleaseTag: string | null
+  account?: ForgeAccountConfig
+  force?: boolean
+}): Promise<RepoDetail> {
+  const detailKey = `forge_detail_${params.repoUrl}`
+  if (!params.force) {
+    const cached = await readCache<RepoDetail>(detailKey, DETAIL_TTL_MS)
+    if (cached?.isFresh) return cached.data
+  }
+
+  const repo = githarborOpen(params.repoUrl, buildClientOpts(params.account))
+
+  const [runsRaw, releasesRaw, compareRaw] = await Promise.all([
+    repo.listWorkflowRuns({ limit: 15 }).catch(() => []),
+    repo.listReleases({ limit: 8, includePrereleases: true, includeDrafts: false }).catch(() => []),
+    params.latestReleaseTag && params.defaultBranch
+      ? repo.compareBranches(params.latestReleaseTag, params.defaultBranch).catch(() => null)
+      : Promise.resolve(null),
+  ])
+
+  const workflowRuns: WorkflowRunDetail[] = runsRaw.map((r) => ({
+    id: Number.parseInt(r.id, 10) || 0,
+    name: r.name,
+    runNumber: r.runNumber ?? 0,
+    event: '',
+    status: r.status,
+    conclusion: r.conclusion ?? null,
+    headBranch: r.branch ?? '',
+    headSha: (r.commitSha ?? '').slice(0, 7),
+    url: r.url ?? params.repoUrl,
+    createdAt: r.createdAt ?? r.updatedAt ?? '',
+    updatedAt: r.updatedAt ?? r.createdAt ?? '',
+    displayTitle: r.name,
+  }))
+
+  const recentReleases: ReleaseInfo[] = releasesRaw.map((rel) => ({
+    tagName: rel.tagName,
+    name: rel.name || null,
+    publishedAt: rel.publishedAt ?? rel.createdAt ?? '',
+    url: rel.url ?? `${params.repoUrl}/releases/tag/${rel.tagName}`,
+    isPrerelease: rel.prerelease,
+    commitOid: rel.targetCommitish ?? null,
+    committedDate: rel.publishedAt ?? null,
+  }))
+
+  const unreleasedCommits: CommitSummary[] = (compareRaw?.commits ?? [])
+    .slice()
+    .reverse()
+    .slice(0, 30)
+    .map((c) => ({
+      oid: c.sha,
+      shortOid: c.sha.slice(0, 7),
+      headline: c.message.split('\n')[0] ?? '',
+      committedDate: c.createdAt ?? '',
+      author: c.author?.username ?? c.author?.name ?? '',
+      url: c.url ?? `${params.repoUrl}/commit/${c.sha}`,
+    }))
+
+  const detail: RepoDetail = {
+    fullName: params.fullName,
+    workflowRuns,
+    unreleasedCommits,
+    unreleasedTotal: compareRaw?.aheadBy ?? unreleasedCommits.length,
+    recentReleases,
+    fetchedAt: new Date().toISOString(),
+  }
+
+  await writeCache(detailKey, detail)
+  return detail
+}
+
+export async function rerunForgeWorkflow(params: {
+  repoUrl: string
+  runId: number
+  account?: ForgeAccountConfig
+}): Promise<{ ok: boolean; message: string }> {
+  try {
+    const repo = githarborOpen(params.repoUrl, buildClientOpts(params.account))
+    await repo.rerunWorkflowRun(String(params.runId), true).catch(() =>
+      repo.rerunWorkflowRun(String(params.runId), false),
+    )
+    return { ok: true, message: 'Workflow re-run requested' }
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : String(err),
+    }
+  }
+}

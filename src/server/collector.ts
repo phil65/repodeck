@@ -1,0 +1,352 @@
+import { getReachable } from '../lib/graph'
+import { loadAccounts, parseOwnerUrlMeta } from './accounts'
+import { readCache, writeCache } from './cache'
+import { getWorkspaceRoot, SNAPSHOT_TTL_MS } from './config'
+import { syncForgeAccount } from './forges'
+import { readRepoManifest } from './watchers'
+import { countLocalCommitsBetween, scanWorkspace } from './workspace'
+import type {
+  DashboardSnapshot,
+  ForgeAccountStatus,
+  ForgeKind,
+  RepoRecord,
+  StackSummary,
+  TechTag,
+} from '../lib/types'
+import type { NormalizedForgeRepo } from './forges'
+
+function classifyTechFromLanguages(
+  languages: Array<{ name: string; color: string | null }>,
+  primaryLanguage: { name: string; color: string | null } | null,
+): TechTag {
+  const names = new Set(languages.map((l) => l.name.toLowerCase()))
+  const primary = primaryLanguage?.name.toLowerCase() ?? ''
+  const hasPy = names.has('python')
+  const hasRs = names.has('rust')
+  const hasTs = names.has('typescript') || names.has('javascript')
+
+  if (hasPy && hasRs) return 'py+rs'
+  if (hasRs && hasTs) return 'rs+ts'
+  if (primary === 'python' || hasPy) return 'python'
+  if (primary === 'rust' || hasRs) return 'rust'
+  if (primary === 'typescript' || primary === 'javascript' || hasTs) return 'ts'
+  return 'other'
+}
+
+const PREFERRED_STACK_ROOTS = ['agentpool', 'contexter', 'mknodes', 'datacook']
+
+function computeStacks(repos: RepoRecord[]): {
+  stacks: StackSummary[]
+  repoStacks: Map<string, string[]>
+} {
+  const byKey = new Map(repos.map((r) => [r.key, r]))
+  const reqAdj = new Map<string, string[]>()
+  for (const r of repos) {
+    reqAdj.set(r.key, r.requiredDeps)
+  }
+
+  const rootKeys: string[] = []
+  for (const key of PREFERRED_STACK_ROOTS) {
+    if (byKey.has(key)) rootKeys.push(key)
+  }
+  for (const r of repos) {
+    if (
+      !rootKeys.includes(r.key) &&
+      r.requiredDeps.length >= 3 &&
+      r.usedBy.length === 0 &&
+      !r.isArchived
+    ) {
+      rootKeys.push(r.key)
+    }
+  }
+
+  const stackSets = new Map<string, Set<string>>()
+  const stackMeta = new Map<string, { label: string; rootKey: string | null }>()
+
+  for (const root of rootKeys) {
+    const members = new Set<string>([root, ...getReachable(root, reqAdj)])
+    for (const r of repos) {
+      if (r.key.startsWith(`${root}-`) || r.name.toLowerCase().startsWith(`${root}-`)) {
+        members.add(r.key)
+      }
+      if (root === 'agentpool' && r.requiredDeps.includes('aclientp')) {
+        members.add(r.key)
+      }
+      if (root === 'mknodes' && (r.key === 'mkconvert' || r.key === 'mkdocs-run-code')) {
+        members.add(r.key)
+      }
+    }
+    stackSets.set(root, members)
+    stackMeta.set(root, { label: root, rootKey: root })
+  }
+
+  for (const r of repos) {
+    for (const s of r.stacks) {
+      if (!stackSets.has(s)) {
+        stackSets.set(s, new Set())
+        stackMeta.set(s, { label: s, rootKey: null })
+      }
+      stackSets.get(s)!.add(r.key)
+    }
+    for (const topic of r.topics) {
+      if (topic.startsWith('stack-') && topic.length > 6) {
+        const id = topic.slice(6)
+        if (!stackSets.has(id)) {
+          stackSets.set(id, new Set())
+          stackMeta.set(id, { label: id, rootKey: null })
+        }
+        stackSets.get(id)!.add(r.key)
+      }
+    }
+  }
+
+  const repoStacks = new Map<string, string[]>()
+  const standaloneMembers = new Set<string>()
+
+  for (const r of repos) {
+    const assigned: string[] = []
+    for (const [stackId, set] of stackSets) {
+      if (set.has(r.key)) assigned.push(stackId)
+    }
+    if (assigned.length === 0) {
+      assigned.push('standalone')
+      standaloneMembers.add(r.key)
+    }
+    repoStacks.set(r.key, assigned)
+  }
+
+  const stacks: StackSummary[] = []
+  for (const [id, set] of stackSets) {
+    const meta = stackMeta.get(id)!
+    stacks.push({
+      id,
+      label: meta.label,
+      rootKey: meta.rootKey,
+      repoKeys: [...set].sort(),
+    })
+  }
+  if (standaloneMembers.size > 0) {
+    stacks.push({
+      id: 'standalone',
+      label: 'standalone',
+      rootKey: null,
+      repoKeys: [...standaloneMembers].sort(),
+    })
+  }
+
+  return { stacks, repoStacks }
+}
+
+export async function collectDashboardSnapshot(options?: {
+  force?: boolean
+}): Promise<DashboardSnapshot> {
+  const cacheKey = 'dashboard_snapshot_v2'
+  if (!options?.force) {
+    const cached = await readCache<DashboardSnapshot>(cacheKey, SNAPSHOT_TTL_MS)
+    if (cached?.isFresh) {
+      return { ...cached.data, fromCache: true }
+    }
+  }
+
+  const workspaceRoot = getWorkspaceRoot()
+  const configuredAccounts = await loadAccounts()
+
+  // Allowed host/owner keys for local workspace matching (excludes upstream clones!)
+  const allowedHostOwners = new Set<string>()
+  const accountByHostOwner = new Map<string, { id: string; label: string; forge: ForgeKind }>()
+  for (const acct of configuredAccounts) {
+    if (!acct.enabled) continue
+    const meta = parseOwnerUrlMeta(acct.url)
+    const key = `${meta.host}/${meta.owner}`.toLowerCase()
+    allowedHostOwners.add(key)
+    accountByHostOwner.set(key, {
+      id: acct.id,
+      label: acct.label,
+      forge: acct.forge ?? meta.inferredForge,
+    })
+  }
+
+  const [accountResults, wsData] = await Promise.all([
+    Promise.all(configuredAccounts.map((acct) => syncForgeAccount(acct))),
+    scanWorkspace(workspaceRoot, allowedHostOwners.size > 0 ? allowedHostOwners : null),
+  ])
+
+  const accountStatuses: ForgeAccountStatus[] = accountResults.map((res, idx) => ({
+    id: res.accountId,
+    label: res.label,
+    url: res.url,
+    forge: res.forge,
+    host: res.host,
+    owner: res.owner,
+    enabled: res.enabled,
+    repoCount: res.repos.length,
+    error: res.error,
+    tokenEnv: configuredAccounts[idx]?.tokenEnv,
+    baseUrl: configuredAccounts[idx]?.baseUrl,
+  }))
+
+  const remoteByCanonical = new Map<string, NormalizedForgeRepo>()
+  for (const res of accountResults) {
+    for (const r of res.repos) {
+      if (!remoteByCanonical.has(r.canonicalKey)) {
+        remoteByCanonical.set(r.canonicalKey, r)
+      }
+    }
+  }
+
+  const records: RepoRecord[] = []
+  const seenCanonical = new Set<string>()
+  const usedKeys = new Set<string>()
+
+  // 1. Local workspace checkouts matched against their forge remote
+  for (const local of wsData.repos) {
+    seenCanonical.add(local.canonicalKey)
+    const remote = remoteByCanonical.get(local.canonicalKey)
+    const key = local.folderName
+    usedKeys.add(key)
+
+    let unreleasedCommits = remote?.unreleasedCommits ?? null
+    let unreleasedCapped = remote?.unreleasedCapped ?? false
+
+    if (unreleasedCapped && remote?.latestRelease?.commitOid && remote.headCommit?.oid) {
+      const exact = await countLocalCommitsBetween(
+        local.localPath,
+        remote.latestRelease.commitOid,
+        remote.headCommit.oid,
+      )
+      if (exact !== null) {
+        unreleasedCommits = exact
+        unreleasedCapped = false
+      }
+    }
+
+    const tech: TechTag =
+      local.tech !== 'other'
+        ? local.tech
+        : remote
+          ? classifyTechFromLanguages(remote.languages, remote.primaryLanguage)
+          : 'other'
+
+    const { manifest } = await readRepoManifest(local.localPath)
+    const fallbackAcct = accountByHostOwner.get(`${local.host}/${local.owner}`.toLowerCase())
+
+    records.push({
+      key,
+      forge: remote?.forge ?? fallbackAcct?.forge ?? 'github',
+      accountId: remote?.accountId ?? fallbackAcct?.id ?? `local:${local.host}/${local.owner}`,
+      accountLabel: remote?.accountLabel ?? fallbackAcct?.label ?? `${local.host} (@${local.owner})`,
+      host: remote?.host ?? local.host,
+      fullName: remote?.fullName ?? local.remoteFullName,
+      name: remote?.name ?? local.remoteRepoName,
+      owner: remote?.owner ?? local.owner,
+      url: remote?.url ?? `https://${local.host}/${local.remoteFullName}`,
+      description: remote?.description ?? null,
+      isPrivate: remote?.isPrivate ?? false,
+      isArchived: remote?.isArchived ?? local.git.isRetired,
+      pushedAt: remote?.pushedAt ?? null,
+      primaryLanguage: remote?.primaryLanguage ?? null,
+      languages: remote?.languages ?? [],
+      topics: remote?.topics ?? [],
+      tech,
+      manifests: local.manifests,
+      stacks: manifest?.stacks ?? [],
+      requiredDeps: wsData.requiredDeps.get(key) ?? [],
+      optionalDeps: wsData.optionalDeps.get(key) ?? [],
+      usedBy: wsData.usedBy.get(key) ?? [],
+      optionalUsedBy: wsData.optionalUsedBy.get(key) ?? [],
+      defaultBranch: remote?.defaultBranch ?? local.git.branch,
+      headCommit: remote?.headCommit ?? null,
+      ciState: remote?.ciState ?? 'NONE',
+      workflows: remote?.workflows ?? [],
+      latestRelease: remote?.latestRelease ?? null,
+      unreleasedCommits,
+      unreleasedCapped,
+      openPrCount: remote?.openPrCount ?? 0,
+      openPrs: (remote?.openPrs ?? []).map((pr) => ({ ...pr, repoKey: key })),
+      openIssueCount: remote?.openIssueCount ?? 0,
+      openIssues: (remote?.openIssues ?? []).map((iss) => ({ ...iss, repoKey: key })),
+      local: local.git,
+    })
+  }
+
+  // 2. Remote-only repositories across all enabled forge accounts
+  for (const res of accountResults) {
+    for (const remote of res.repos) {
+      if (seenCanonical.has(remote.canonicalKey)) continue
+      seenCanonical.add(remote.canonicalKey)
+
+      const baseKey = remote.name.toLowerCase()
+      const key = usedKeys.has(baseKey) ? `${remote.forge}:${remote.fullName.toLowerCase()}` : baseKey
+      usedKeys.add(key)
+
+      records.push({
+        key,
+        forge: remote.forge,
+        accountId: remote.accountId,
+        accountLabel: remote.accountLabel,
+        host: remote.host,
+        fullName: remote.fullName,
+        name: remote.name,
+        owner: remote.owner,
+        url: remote.url,
+        description: remote.description,
+        isPrivate: remote.isPrivate,
+        isArchived: remote.isArchived,
+        pushedAt: remote.pushedAt,
+        primaryLanguage: remote.primaryLanguage,
+        languages: remote.languages,
+        topics: remote.topics,
+        tech: classifyTechFromLanguages(remote.languages, remote.primaryLanguage),
+        manifests: [],
+        stacks: [],
+        requiredDeps: [],
+        optionalDeps: [],
+        usedBy: [],
+        optionalUsedBy: [],
+        defaultBranch: remote.defaultBranch,
+        headCommit: remote.headCommit,
+        ciState: remote.ciState,
+        workflows: remote.workflows,
+        latestRelease: remote.latestRelease,
+        unreleasedCommits: remote.unreleasedCommits,
+        unreleasedCapped: remote.unreleasedCapped,
+        openPrCount: remote.openPrCount,
+        openPrs: remote.openPrs.map((pr) => ({ ...pr, repoKey: key })),
+        openIssueCount: remote.openIssueCount,
+        openIssues: remote.openIssues.map((iss) => ({ ...iss, repoKey: key })),
+        local: null,
+      })
+    }
+  }
+
+  const { stacks, repoStacks } = computeStacks(records)
+  for (const r of records) {
+    r.stacks = repoStacks.get(r.key) ?? ['standalone']
+  }
+
+  records.sort((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''))
+
+  const errors = accountStatuses
+    .filter((a) => a.enabled && a.error)
+    .map((a) => `${a.label}: ${a.error}`)
+
+  const primaryOwner = accountStatuses.find((a) => a.enabled)?.owner ?? null
+
+  const snapshot: DashboardSnapshot = {
+    generatedAt: new Date().toISOString(),
+    workspaceRoot,
+    githubUser: primaryOwner,
+    githubError: errors.length > 0 ? errors.join(' | ') : null,
+    accounts: accountStatuses,
+    rateLimit: null,
+    fromCache: false,
+    stacks,
+    repos: records,
+  }
+
+  if (errors.length === 0) {
+    await writeCache(cacheKey, snapshot)
+  }
+
+  return snapshot
+}

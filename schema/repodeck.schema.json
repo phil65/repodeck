@@ -1,0 +1,1021 @@
+{
+  "$id": "https://raw.githubusercontent.com/phil65/repodeck/main/schema/repodeck.schema.json",
+  "title": "RepoDeck Manifest (.repodeck.toml)",
+  "description": "Formal manifest for declaring upstream spec/dependency watchers and recurring maintenance tasks in a repository.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "default": 1,
+      "type": "number",
+      "const": 1
+    },
+    "stacks": {
+      "description": "Additional product stack tags merged with auto-detected stacks",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "watch": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "github-release"
+              },
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$"
+              },
+              "prefix": {
+                "description": "Only match releases whose tag starts with this prefix",
+                "type": "string"
+              },
+              "include_prereleases": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "repo",
+              "include_prereleases"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "github-tag"
+              },
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$"
+              },
+              "prefix": {
+                "description": "Only match tags starting with this prefix",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "repo"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "github-commits"
+              },
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$"
+              },
+              "branch": {
+                "description": "Branch to inspect (defaults to repo default branch)",
+                "type": "string"
+              },
+              "paths": {
+                "description": "Only count commits touching one of these repo-relative paths",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "repo"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "github-pr"
+              },
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$"
+              },
+              "number": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "repo",
+              "number"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "http-schema"
+              },
+              "format": {
+                "default": "raw",
+                "type": "string",
+                "enum": [
+                  "openapi",
+                  "json-schema",
+                  "json",
+                  "raw"
+                ]
+              },
+              "normalize_json": {
+                "default": true,
+                "description": "Canonicalize JSON key order before hashing to ignore cosmetic formatting diffs",
+                "type": "boolean"
+              },
+              "pin_sha256": {
+                "description": "Expected SHA-256 hex digest (or prefix) of the normalized payload",
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{7,64}$"
+              }
+            },
+            "required": [
+              "name",
+              "url",
+              "type",
+              "format",
+              "normalize_json"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "npm"
+              },
+              "package": {
+                "type": "string",
+                "minLength": 1
+              },
+              "dist_tag": {
+                "default": "latest",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "package",
+              "dist_tag"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "pypi"
+              },
+              "package": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "package"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "crate"
+              },
+              "package": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "package"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "manual"
+              },
+              "last_checked": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "cadence": {
+                "default": "30d",
+                "type": "string",
+                "pattern": "^\\d+[hdw]$"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "cadence"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "pin": {
+                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_file": {
+                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_toml": {
+                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_json": {
+                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
+                "type": "string",
+                "minLength": 1
+              },
+              "pin_regex": {
+                "description": "Regex extraction from a repo-relative file",
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo-relative file path to search"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Regex with capture group 1 (or full match) for the pinned value"
+                  }
+                },
+                "required": [
+                  "file",
+                  "pattern"
+                ],
+                "additionalProperties": false
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Human-readable name for this upstream spec or dependency"
+              },
+              "url": {
+                "description": "Optional documentation or reference URL",
+                "type": "string",
+                "format": "uri"
+              },
+              "code": {
+                "description": "Repo-relative paths that implement or consume this spec",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "playbook": {
+                "description": "Repo-relative doc or URL explaining how to sync with upstream",
+                "type": "string",
+                "minLength": 1
+              },
+              "notes": {
+                "description": "Short context or caveats",
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "const": "command"
+              },
+              "cmd": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Local shell command run on demand to check drift"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "cmd"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "tasks": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "default": "verify",
+            "type": "string",
+            "enum": [
+              "check",
+              "verify",
+              "sync",
+              "release"
+            ]
+          },
+          "cmd": {
+            "description": "Local shell command to run inside the repo",
+            "type": "string",
+            "minLength": 1
+          },
+          "watch": {
+            "description": "Name of a [[watch]] item this task verifies or syncs",
+            "type": "string",
+            "minLength": 1
+          },
+          "cadence": {
+            "type": "string",
+            "pattern": "^\\d+[hdw]$"
+          },
+          "playbook": {
+            "type": "string",
+            "minLength": 1
+          },
+          "prompt": {
+            "description": "Agent prompt template used when generating a sync brief",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "watch",
+    "tasks"
+  ],
+  "additionalProperties": false
+}

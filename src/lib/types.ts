@@ -1,0 +1,244 @@
+import { z } from 'zod'
+
+export type ForgeKind = 'github' | 'gitlab' | 'gitea' | 'gitly' | 'gitcafe'
+
+export type TechTag = 'python' | 'rust' | 'ts' | 'py+rs' | 'rs+ts' | 'other'
+
+export type CiState = 'SUCCESS' | 'FAILURE' | 'PENDING' | 'ERROR' | 'EXPECTED' | 'NONE'
+
+export interface ForgeAccountConfig {
+  id: string
+  label: string
+  url: string
+  forge?: ForgeKind
+  baseUrl?: string
+  /** Optional environment variable name holding the token (never stores secrets on disk) */
+  tokenEnv?: string
+  enabled: boolean
+}
+
+export interface ForgeAccountStatus {
+  id: string
+  label: string
+  url: string
+  forge: ForgeKind
+  host: string
+  owner: string
+  enabled: boolean
+  repoCount: number
+  error: string | null
+  tokenEnv?: string
+  baseUrl?: string
+}
+
+export interface WorkflowSuiteInfo {
+  id: number
+  workflowName: string
+  runNumber: number
+  status: string
+  conclusion: string | null
+  url: string
+  updatedAt: string
+}
+
+export interface PullRequestSummary {
+  repoFullName: string
+  repoKey: string
+  number: number
+  title: string
+  url: string
+  isDraft: boolean
+  isBot: boolean
+  updatedAt: string
+  author: string
+  reviewDecision: string | null
+  ciState: CiState
+}
+
+export interface IssueSummary {
+  repoFullName: string
+  repoKey: string
+  number: number
+  title: string
+  url: string
+  updatedAt: string
+  author: string
+  labels: Array<{ name: string; color: string }>
+}
+
+export interface ReleaseInfo {
+  tagName: string
+  name: string | null
+  publishedAt: string
+  url: string
+  isPrerelease: boolean
+  commitOid: string | null
+  committedDate: string | null
+}
+
+export interface LocalGitInfo {
+  folderName: string
+  localPath: string
+  branch: string
+  isDetached: boolean
+  dirtyCount: number
+  ahead: number
+  behind: number
+  hasUpstream: boolean
+  isRetired: boolean
+}
+
+export interface CommitSummary {
+  oid: string
+  shortOid: string
+  headline: string
+  committedDate: string
+  author: string
+  url: string
+}
+
+export interface RepoRecord {
+  /** Canonical lowercase key: local folder name if cloned, else forge/repo key */
+  key: string
+  /** Forge provider kind */
+  forge: ForgeKind
+  /** Configured account ID this repo belongs to */
+  accountId: string
+  accountLabel: string
+  /** Forge host, e.g. github.com, codeberg.org, gitlab.com */
+  host: string
+  /** Owner/name on the forge (original casing) */
+  fullName: string
+  name: string
+  owner: string
+  url: string
+  description: string | null
+  isPrivate: boolean
+  isArchived: boolean
+  pushedAt: string | null
+  primaryLanguage: { name: string; color: string | null } | null
+  languages: Array<{ name: string; color: string | null }>
+  topics: string[]
+
+  /** Derived classification */
+  tech: TechTag
+  manifests: Array<'pyproject' | 'cargo' | 'package.json'>
+  stacks: string[]
+
+  /** Dependency edges (keys of other RepoRecords) */
+  requiredDeps: string[]
+  optionalDeps: string[]
+  usedBy: string[]
+  optionalUsedBy: string[]
+
+  /** GitHub live activity */
+  defaultBranch: string | null
+  headCommit: CommitSummary | null
+  ciState: CiState
+  workflows: WorkflowSuiteInfo[]
+  latestRelease: ReleaseInfo | null
+  /** Number of commits on default branch since latestRelease tag (null if no release) */
+  unreleasedCommits: number | null
+  unreleasedCapped: boolean
+  openPrCount: number
+  openPrs: PullRequestSummary[]
+  openIssueCount: number
+  openIssues: IssueSummary[]
+
+  /** Local workspace state (null if not cloned in workspace root) */
+  local: LocalGitInfo | null
+}
+
+export interface StackSummary {
+  id: string
+  label: string
+  rootKey: string | null
+  repoKeys: string[]
+}
+
+export interface RateLimitInfo {
+  limit: number
+  remaining: number
+  cost: number
+  resetAt: string
+}
+
+export interface DashboardSnapshot {
+  generatedAt: string
+  workspaceRoot: string
+  githubUser: string | null
+  githubError: string | null
+  accounts: ForgeAccountStatus[]
+  rateLimit: RateLimitInfo | null
+  fromCache: boolean
+  stacks: StackSummary[]
+  repos: RepoRecord[]
+}
+
+export interface WorkflowRunDetail {
+  id: number
+  name: string
+  runNumber: number
+  event: string
+  status: string
+  conclusion: string | null
+  headBranch: string
+  headSha: string
+  url: string
+  createdAt: string
+  updatedAt: string
+  displayTitle: string
+}
+
+export interface RepoDetail {
+  fullName: string
+  workflowRuns: WorkflowRunDetail[]
+  unreleasedCommits: CommitSummary[]
+  unreleasedTotal: number
+  recentReleases: ReleaseInfo[]
+  fetchedAt: string
+}
+
+export const dashboardViewSchema = z.enum([
+  'overview',
+  'graph',
+  'deps',
+  'watchers',
+  'prs',
+  'ci',
+  'releases',
+  'issues',
+])
+export type DashboardView = z.infer<typeof dashboardViewSchema>
+
+export const focusDirectionSchema = z.enum(['both', 'upstream', 'downstream'])
+export type FocusDirection = z.infer<typeof focusDirectionSchema>
+
+export const attentionFilterSchema = z.enum([
+  'failing',
+  'unreleased',
+  'outdated',
+  'prs',
+  'issues',
+  'dirty',
+  'behind',
+])
+export type AttentionFilter = z.infer<typeof attentionFilterSchema>
+
+export const dashboardSearchSchema = z.object({
+  view: dashboardViewSchema.optional().catch(undefined),
+  account: z.string().optional().catch(undefined),
+  forge: z.string().optional().catch(undefined),
+  stack: z.string().optional().catch(undefined),
+  tech: z.string().optional().catch(undefined),
+  focus: z.string().optional().catch(undefined),
+  dir: focusDirectionSchema.optional().catch(undefined),
+  attention: z.string().optional().catch(undefined),
+  scope: z.enum(['workspace', 'all']).optional().catch(undefined),
+  archived: z.boolean().optional().catch(undefined),
+  bots: z.boolean().optional().catch(undefined),
+  q: z.string().optional().catch(undefined),
+  repo: z.string().optional().catch(undefined),
+})
+
+export type DashboardSearch = z.infer<typeof dashboardSearchSchema>

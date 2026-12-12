@@ -1,0 +1,504 @@
+import { execFile } from 'node:child_process'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { parse as parseToml } from 'smol-toml'
+import type { LocalGitInfo, TechTag } from '../lib/types'
+
+const execFileAsync = promisify(execFile)
+
+export interface LocalRepoScan {
+  folderName: string
+  localPath: string
+  /** Forge host (lowercase, without www.), e.g. github.com, codeberg.org, gitlab.com */
+  host: string
+  /** Canonical lowercase "host/owner/repo" */
+  canonicalKey: string
+  /** Lowercase "owner/repo" extracted from git remote */
+  remoteFullNameLower: string
+  /** Original-case "owner/repo" extracted from git remote */
+  remoteFullName: string
+  owner: string
+  remoteRepoName: string
+  manifests: Array<'pyproject' | 'cargo' | 'package.json'>
+  tech: TechTag
+  providedPackages: string[]
+  rawRequiredPackages: string[]
+  rawOptionalPackages: string[]
+  git: LocalGitInfo
+}
+
+export interface WorkspaceScanResult {
+  workspaceRoot: string
+  repos: LocalRepoScan[]
+  /** Folder-name keyed dependency edges */
+  requiredDeps: Map<string, string[]>
+  optionalDeps: Map<string, string[]>
+  usedBy: Map<string, string[]>
+  optionalUsedBy: Map<string, string[]>
+}
+
+function normPkg(name: string): string {
+  return name.trim().replace(/[-_.]+/g, '-').toLowerCase()
+}
+
+function parsePyReqName(req: string): string {
+  const head = req.trim().split(/[\s[<>=!~;@(]/, 1)[0] ?? ''
+  return normPkg(head)
+}
+
+function parseRemoteUrl(raw: string): { host: string; owner: string; repo: string } | null {
+  const cleaned = raw.trim()
+  // SCP-style SSH: git@host:owner/repo.git
+  const scp = cleaned.match(/^[^@\s]+@([^:\s/]+):(.+?)(?:\.git)?$/)
+  if (scp?.[1] && scp[2]) {
+    const host = scp[1].toLowerCase().replace(/^www\./, '')
+    const pathPart = scp[2].replace(/^\/+|\/+$/g, '')
+    const slash = pathPart.lastIndexOf('/')
+    if (slash > 0) {
+      return { host, owner: pathPart.slice(0, slash), repo: pathPart.slice(slash + 1) }
+    }
+  }
+  // Standard URL: https://host/owner/repo(.git) or ssh://git@host/owner/repo(.git)
+  try {
+    const u = new URL(cleaned)
+    const host = u.host.toLowerCase().replace(/^www\./, '')
+    const pathPart = u.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')
+    const slash = pathPart.lastIndexOf('/')
+    if (slash > 0) {
+      return { host, owner: pathPart.slice(0, slash), repo: pathPart.slice(slash + 1) }
+    }
+  } catch {
+    // ignore unparseable remote
+  }
+  return null
+}
+
+async function execGit(cwd: string, args: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
+      timeout: 4000,
+      maxBuffer: 1024 * 1024,
+    })
+    return stdout
+  } catch {
+    return null
+  }
+}
+
+async function fileExists(p: string): Promise<boolean> {
+  try {
+    await fs.access(p)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function expandSimpleGlob(root: string, pattern: string): Promise<string[]> {
+  // Handle common workspace patterns: "packages/*", "crates/*", or direct relative path
+  const clean = pattern.replace(/\/+$/, '')
+  if (!clean.includes('*')) {
+    const full = path.join(root, clean)
+    return (await fileExists(full)) ? [full] : []
+  }
+  const parts = clean.split('/')
+  if (parts.length === 2 && parts[1] === '*') {
+    const base = path.join(root, parts[0]!)
+    try {
+      const entries = await fs.readdir(base, { withFileTypes: true })
+      return entries.filter((e) => e.isDirectory()).map((e) => path.join(base, e.name))
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+async function readPyManifest(
+  manifestPath: string,
+): Promise<{
+  name: string
+  required: string[]
+  optional: string[]
+  members: string[]
+} | null> {
+  try {
+    const raw = await fs.readFile(manifestPath, 'utf8')
+    const data = parseToml(raw) as Record<string, any>
+    const project = data.project as Record<string, any> | undefined
+    const name = typeof project?.name === 'string' ? normPkg(project.name) : null
+    const required = Array.isArray(project?.dependencies)
+      ? project.dependencies.filter((x): x is string => typeof x === 'string').map(parsePyReqName)
+      : []
+    const optional: string[] = []
+    if (project?.['optional-dependencies'] && typeof project['optional-dependencies'] === 'object') {
+      for (const list of Object.values(project['optional-dependencies'])) {
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (typeof item === 'string') optional.push(parsePyReqName(item))
+          }
+        }
+      }
+    }
+    const members = Array.isArray(data.tool?.uv?.workspace?.members)
+      ? data.tool.uv.workspace.members.filter((x: unknown): x is string => typeof x === 'string')
+      : []
+    if (!name && members.length === 0) return null
+    return { name: name ?? '', required, optional, members }
+  } catch {
+    return null
+  }
+}
+
+async function readCargoManifest(
+  manifestPath: string,
+): Promise<{
+  name: string
+  required: string[]
+  optional: string[]
+  members: string[]
+} | null> {
+  try {
+    const raw = await fs.readFile(manifestPath, 'utf8')
+    const data = parseToml(raw) as Record<string, any>
+    const pkg = data.package as Record<string, any> | undefined
+    const name = typeof pkg?.name === 'string' ? normPkg(pkg.name) : ''
+    const required: string[] = []
+    const optional: string[] = []
+
+    const addDeps = (obj: unknown, target: string[]) => {
+      if (!obj || typeof obj !== 'object') return
+      for (const [depName, val] of Object.entries(obj as Record<string, any>)) {
+        const isOpt = typeof val === 'object' && val !== null && val.optional === true
+        ;(isOpt ? optional : target).push(normPkg(depName))
+      }
+    }
+
+    addDeps(data.dependencies, required)
+    addDeps(data['build-dependencies'], required)
+    addDeps(data['dev-dependencies'], optional)
+    addDeps(data.workspace?.dependencies, required)
+
+    const members = Array.isArray(data.workspace?.members)
+      ? data.workspace.members.filter((x: unknown): x is string => typeof x === 'string')
+      : []
+
+    if (!name && members.length === 0) return null
+    return { name, required, optional, members }
+  } catch {
+    return null
+  }
+}
+
+async function readJsManifest(
+  manifestPath: string,
+): Promise<{
+  name: string
+  required: string[]
+  optional: string[]
+  members: string[]
+} | null> {
+  try {
+    const raw = await fs.readFile(manifestPath, 'utf8')
+    const data = JSON.parse(raw) as Record<string, any>
+    const name = typeof data.name === 'string' ? data.name.toLowerCase() : ''
+    const required: string[] = []
+    const optional: string[] = []
+
+    for (const k of ['dependencies', 'peerDependencies']) {
+      if (data[k] && typeof data[k] === 'object') {
+        required.push(...Object.keys(data[k]).map((d) => d.toLowerCase()))
+      }
+    }
+    for (const k of ['devDependencies', 'optionalDependencies']) {
+      if (data[k] && typeof data[k] === 'object') {
+        optional.push(...Object.keys(data[k]).map((d) => d.toLowerCase()))
+      }
+    }
+
+    let members: string[] = []
+    if (Array.isArray(data.workspaces)) {
+      members = data.workspaces.filter((x: unknown): x is string => typeof x === 'string')
+    } else if (data.workspaces && Array.isArray(data.workspaces.packages)) {
+      members = data.workspaces.packages.filter((x: unknown): x is string => typeof x === 'string')
+    }
+    if (!name && members.length === 0) return null
+    return { name, required, optional, members }
+  } catch {
+    return null
+  }
+}
+
+function classifyTechFromManifests(manifests: Array<'pyproject' | 'cargo' | 'package.json'>): TechTag {
+  const hasPy = manifests.includes('pyproject')
+  const hasRs = manifests.includes('cargo')
+  const hasJs = manifests.includes('package.json')
+  if (hasPy && hasRs) return 'py+rs'
+  if (hasRs && hasJs) return 'rs+ts'
+  if (hasPy) return 'python'
+  if (hasRs) return 'rust'
+  if (hasJs) return 'ts'
+  return 'other'
+}
+
+async function isRepoRetired(repoPath: string): Promise<boolean> {
+  try {
+    const readme = await fs.readFile(path.join(repoPath, 'README.md'), 'utf8')
+    const head = readme.split('\n').slice(0, 8).join('\n')
+    return /archived|merged into|retired/i.test(head)
+  } catch {
+    return false
+  }
+}
+
+async function inspectLocalGit(repoPath: string, folderName: string): Promise<LocalGitInfo> {
+  const [statusOut, retired] = await Promise.all([
+    execGit(repoPath, ['status', '--porcelain=v1', '-b']),
+    isRepoRetired(repoPath),
+  ])
+
+  let branch = 'unknown'
+  let isDetached = false
+  let ahead = 0
+  let behind = 0
+  let hasUpstream = false
+  let dirtyCount = 0
+
+  if (statusOut) {
+    const lines = statusOut.split('\n').filter(Boolean)
+    const header = lines[0] ?? ''
+    dirtyCount = Math.max(0, lines.length - 1)
+
+    if (header.startsWith('## ')) {
+      const rest = header.slice(3)
+      if (rest.startsWith('HEAD (no branch)')) {
+        branch = 'HEAD'
+        isDetached = true
+      } else {
+        const dotIdx = rest.indexOf('...')
+        if (dotIdx !== -1) {
+          branch = rest.slice(0, dotIdx)
+          hasUpstream = true
+          const aheadMatch = rest.match(/ahead (\d+)/)
+          const behindMatch = rest.match(/behind (\d+)/)
+          if (aheadMatch) ahead = Number.parseInt(aheadMatch[1]!, 10)
+          if (behindMatch) behind = Number.parseInt(behindMatch[1]!, 10)
+        } else {
+          branch = rest.replace(/^No commits yet on /, '').split(' ')[0] ?? 'main'
+        }
+      }
+    }
+  }
+
+  return {
+    folderName,
+    localPath: repoPath,
+    branch,
+    isDetached,
+    dirtyCount,
+    ahead,
+    behind,
+    hasUpstream,
+    isRetired: retired,
+  }
+}
+
+async function runPool<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let index = 0
+  async function next() {
+    while (index < items.length) {
+      const i = index++
+      results[i] = await worker(items[i]!)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => next()))
+  return results
+}
+
+export async function scanWorkspace(
+  workspaceRoot: string,
+  ownerFilter: string | Set<string> | null,
+): Promise<WorkspaceScanResult> {
+  let entries: Array<{ name: string; isDirectory: () => boolean }> = []
+  try {
+    entries = await fs.readdir(workspaceRoot, { withFileTypes: true })
+  } catch {
+    return {
+      workspaceRoot,
+      repos: [],
+      requiredDeps: new Map(),
+      optionalDeps: new Map(),
+      usedBy: new Map(),
+      optionalUsedBy: new Map(),
+    }
+  }
+
+  const dirs = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+    .map((e) => e.name)
+    .sort()
+
+  const scanned = await runPool(dirs, 10, async (folderName): Promise<LocalRepoScan | null> => {
+    const repoPath = path.join(workspaceRoot, folderName)
+    if (!(await fileExists(path.join(repoPath, '.git')))) return null
+
+    let remoteUrl = await execGit(repoPath, ['remote', 'get-url', 'origin'])
+    if (!remoteUrl) {
+      remoteUrl = await execGit(repoPath, ['remote', 'get-url', 'remote'])
+    }
+    if (!remoteUrl) return null
+
+    const parsed = parseRemoteUrl(remoteUrl)
+    if (!parsed) return null
+    const hostOwner = `${parsed.host}/${parsed.owner}`.toLowerCase()
+    if (typeof ownerFilter === 'string') {
+      if (parsed.owner.toLowerCase() !== ownerFilter.toLowerCase()) return null
+    } else if (ownerFilter instanceof Set && ownerFilter.size > 0) {
+      if (!ownerFilter.has(hostOwner) && !ownerFilter.has(parsed.owner.toLowerCase())) {
+        return null
+      }
+    }
+
+    const manifests: Array<'pyproject' | 'cargo' | 'package.json'> = []
+    const provided = new Set<string>()
+    const rawReq = new Set<string>()
+    const rawOpt = new Set<string>()
+
+    const readers: Array<{
+      file: string
+      kind: 'pyproject' | 'cargo' | 'package.json'
+      read: (p: string) => Promise<{
+        name: string
+        required: string[]
+        optional: string[]
+        members: string[]
+      } | null>
+    }> = [
+      { file: 'pyproject.toml', kind: 'pyproject', read: readPyManifest },
+      { file: 'Cargo.toml', kind: 'cargo', read: readCargoManifest },
+      { file: 'package.json', kind: 'package.json', read: readJsManifest },
+    ]
+
+    for (const r of readers) {
+      const topPath = path.join(repoPath, r.file)
+      if (!(await fileExists(topPath))) continue
+      manifests.push(r.kind)
+      const top = await r.read(topPath)
+      if (!top) continue
+      const allFound = [top]
+      for (const pattern of top.members) {
+        const memberDirs = await expandSimpleGlob(repoPath, pattern)
+        for (const mDir of memberDirs) {
+          const mPath = path.join(mDir, r.file)
+          if (await fileExists(mPath)) {
+            const sub = await r.read(mPath)
+            if (sub) allFound.push(sub)
+          }
+        }
+      }
+      for (const item of allFound) {
+        if (item.name) provided.add(item.name)
+        for (const d of item.required) rawReq.add(d)
+        for (const d of item.optional) rawOpt.add(d)
+      }
+    }
+
+    // Remove required from optional
+    for (const d of rawReq) rawOpt.delete(d)
+
+    const git = await inspectLocalGit(repoPath, folderName)
+    const remoteFullName = `${parsed.owner}/${parsed.repo}`
+    const canonicalKey = `${parsed.host}/${remoteFullName}`.toLowerCase()
+
+    return {
+      folderName,
+      localPath: repoPath,
+      host: parsed.host,
+      canonicalKey,
+      remoteFullName,
+      remoteFullNameLower: remoteFullName.toLowerCase(),
+      owner: parsed.owner,
+      remoteRepoName: parsed.repo,
+      manifests,
+      tech: classifyTechFromManifests(manifests),
+      providedPackages: [...provided],
+      rawRequiredPackages: [...rawReq],
+      rawOptionalPackages: [...rawOpt],
+      git,
+    }
+  })
+
+  const repos = scanned.filter((r): r is LocalRepoScan => r !== null)
+
+  // Map package name -> repo folderName
+  const pkgOwner = new Map<string, string>()
+  for (const r of repos) {
+    for (const pkg of r.providedPackages) {
+      if (pkg) pkgOwner.set(pkg, r.folderName)
+    }
+  }
+
+  const requiredDeps = new Map<string, string[]>()
+  const optionalDeps = new Map<string, string[]>()
+  const usedBy = new Map<string, string[]>()
+  const optionalUsedBy = new Map<string, string[]>()
+
+  for (const r of repos) {
+    usedBy.set(r.folderName, [])
+    optionalUsedBy.set(r.folderName, [])
+  }
+
+  for (const r of repos) {
+    const reqSet = new Set<string>()
+    for (const d of r.rawRequiredPackages) {
+      const target = pkgOwner.get(d)
+      if (target && target !== r.folderName) reqSet.add(target)
+    }
+    const optSet = new Set<string>()
+    for (const d of r.rawOptionalPackages) {
+      const target = pkgOwner.get(d)
+      if (target && target !== r.folderName && !reqSet.has(target)) optSet.add(target)
+    }
+
+    const reqList = [...reqSet].sort()
+    const optList = [...optSet].sort()
+    requiredDeps.set(r.folderName, reqList)
+    optionalDeps.set(r.folderName, optList)
+
+    for (const dep of reqList) {
+      usedBy.get(dep)?.push(r.folderName)
+    }
+    for (const dep of optList) {
+      optionalUsedBy.get(dep)?.push(r.folderName)
+    }
+  }
+
+  for (const list of usedBy.values()) list.sort()
+  for (const list of optionalUsedBy.values()) list.sort()
+
+  return {
+    workspaceRoot,
+    repos,
+    requiredDeps,
+    optionalDeps,
+    usedBy,
+    optionalUsedBy,
+  }
+}
+
+export async function countLocalCommitsBetween(
+  repoPath: string,
+  fromOid: string,
+  toOid: string,
+): Promise<number | null> {
+  const out = await execGit(repoPath, ['rev-list', '--count', `${fromOid}..${toOid}`])
+  if (!out) return null
+  const n = Number.parseInt(out.trim(), 10)
+  return Number.isFinite(n) ? n : null
+}

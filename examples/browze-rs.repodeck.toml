@@ -1,0 +1,49 @@
+#:schema ../schema/repodeck.schema.json
+schema_version = 1
+
+[[watch]]
+name = "Steel OpenAPI"
+type = "github-commits"
+repo = "steel-dev/sdk"
+branch = "main"
+paths = ["openapi.json"]
+pin = "90cc86f673e2"
+code = ["crates/browze/src/providers/steel.rs"]
+
+[[watch]]
+name = "steel-browser image"
+type = "github-commits"
+repo = "steel-dev/steel-browser"
+branch = "main"
+code = ["crates/browze/tests/steel_self_hosted.rs"]
+
+[[watch]]
+name = "Kernel OpenAPI"
+type = "http-schema"
+url = "https://api.onkernel.com/spec.json"
+format = "openapi"
+pin_sha256 = "73f4563fffeef9fe819bdd3850020bf2be98910c126"
+code = ["crates/browze/src/providers/kernel.rs"]
+
+[[watch]]
+name = "Browserbase API docs"
+type = "manual"
+url = "https://docs.browserbase.com/reference/api/overview.md"
+pin = "v1"
+last_checked = "2026-12-12"
+cadence = "30d"
+code = ["crates/browze/src/providers/browserbase.rs"]
+
+[[tasks]]
+id = "clippy-all"
+name = "Workspace clippy & tests"
+kind = "verify"
+cmd = "cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features"
+cadence = "7d"
+
+[[tasks]]
+id = "sync-kernel"
+name = "Sync Kernel provider to updated OpenAPI spec"
+kind = "sync"
+watch = "Kernel OpenAPI"
+prompt = "Diff the latest Kernel OpenAPI spec against crates/browze/src/providers/kernel.rs, update models/fixtures with scripts/trim_spec.py, and run tests."
