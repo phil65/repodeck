@@ -430,21 +430,25 @@ async function checkWatchItem(
         }
       }
       const latest = match.tag_name
-      const drifted = Boolean(pinned && pinned !== latest)
+      const normalizedPin =
+        pinned && item.prefix && !pinned.startsWith(item.prefix)
+          ? `${item.prefix}${pinned}`
+          : pinned
+      const drifted = Boolean(normalizedPin && normalizedPin !== latest)
       const diffUrl =
-        pinned && drifted
-          ? `https://github.com/${item.repo}/compare/${encodeURIComponent(pinned)}...${encodeURIComponent(latest)}`
+        normalizedPin && drifted
+          ? `https://github.com/${item.repo}/compare/${encodeURIComponent(normalizedPin)}...${encodeURIComponent(latest)}`
           : match.html_url
       return {
         ...base,
         upstreamUrl: match.html_url,
         diffUrl,
-        status: !pinned ? 'unknown' : drifted ? 'drifted' : 'ok',
+        status: !normalizedPin ? 'unknown' : drifted ? 'drifted' : 'ok',
         latest,
-        summary: !pinned
+        summary: !normalizedPin
           ? `Latest release is ${latest}`
           : drifted
-            ? `Update available: ${pinned} → ${latest}`
+            ? `Update available: ${normalizedPin} → ${latest}`
             : `Up to date (${latest})`,
       }
     }
