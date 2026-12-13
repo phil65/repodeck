@@ -4,8 +4,9 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { readCache, writeCache } from './cache'
-import { getConfiguredOwner, getWorkspaceRoot } from './config'
+import { getConfiguredOwner } from './config'
 import { scanWorkspace } from './workspace'
+import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
 
 const execFileAsync = promisify(execFile)
 
@@ -543,9 +544,9 @@ export async function collectOutdatedDepsSnapshot(options?: {
   }
 
   const t0 = Date.now()
-  const workspaceRoot = getWorkspaceRoot()
+  const workspaceRoots = await getEnabledWorkspaceRoots()
   const owner = getConfiguredOwner() ?? 'phil65'
-  const ws = await scanWorkspace(workspaceRoot, owner)
+  const ws = await scanWorkspace(workspaceRoots, owner)
 
   // Map normalized package name -> local repo folderName for own-stack detection
   const ownPkgOwner = new Map<string, string>()
@@ -708,8 +709,7 @@ export async function runSolverDryRun(params: {
   repoKey: string
   ecosystem: DepEcosystem
 }): Promise<DryRunResult> {
-  const workspaceRoot = getWorkspaceRoot()
-  const repoPath = path.join(workspaceRoot, path.basename(params.repoKey))
+  const repoPath = await resolveRepoLocalPath(params.repoKey)
 
   let bin: string
   let args: string[]
@@ -783,8 +783,7 @@ export async function runDepUpdate(params: {
   targetVersion?: string
   group?: DepGroup
 }): Promise<DepUpdateResult> {
-  const workspaceRoot = getWorkspaceRoot()
-  const repoPath = path.join(workspaceRoot, path.basename(params.repoKey))
+  const repoPath = await resolveRepoLocalPath(params.repoKey)
   const mode: DepUpdateMode = params.mode ?? 'in-range'
   const pkg = params.packageName?.trim() || null
   const ver = params.targetVersion?.trim() || null

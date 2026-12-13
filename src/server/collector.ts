@@ -5,6 +5,11 @@ import { getWorkspaceRoot, SNAPSHOT_TTL_MS } from './config'
 import { syncForgeAccount } from './forges'
 import { readRepoManifest } from './watchers'
 import { countLocalCommitsBetween, scanWorkspace } from './workspace'
+import {
+  getEnabledWorkspaceRoots,
+  isServerMirrorMode,
+  listWorkspaceFolderStatuses,
+} from './workspaces'
 import type {
   DashboardSnapshot,
   ForgeAccountStatus,
@@ -140,16 +145,26 @@ function computeStacks(repos: RepoRecord[]): {
 export async function collectDashboardSnapshot(options?: {
   force?: boolean
 }): Promise<DashboardSnapshot> {
-  const cacheKey = 'dashboard_snapshot_v2'
+  const cacheKey = 'dashboard_snapshot_v3'
+  const isServerMirror = isServerMirrorMode()
   if (!options?.force) {
     const cached = await readCache<DashboardSnapshot>(cacheKey, SNAPSHOT_TTL_MS)
     if (cached?.isFresh) {
-      return { ...cached.data, fromCache: true }
+      return {
+        ...cached.data,
+        isServerMirror,
+        workspaceFolders: cached.data.workspaceFolders ?? (await listWorkspaceFolderStatuses()),
+        fromCache: true,
+      }
     }
   }
 
-  const workspaceRoot = getWorkspaceRoot()
-  const configuredAccounts = await loadAccounts()
+  const [workspaceRoots, workspaceFolders, configuredAccounts] = await Promise.all([
+    getEnabledWorkspaceRoots(),
+    listWorkspaceFolderStatuses(),
+    loadAccounts(),
+  ])
+  const workspaceRoot = workspaceRoots[0] ?? getWorkspaceRoot()
 
   // Allowed host/owner keys for local workspace matching (excludes upstream clones!)
   const allowedHostOwners = new Set<string>()
@@ -168,7 +183,7 @@ export async function collectDashboardSnapshot(options?: {
 
   const [accountResults, wsData] = await Promise.all([
     Promise.all(configuredAccounts.map((acct) => syncForgeAccount(acct))),
-    scanWorkspace(workspaceRoot, allowedHostOwners.size > 0 ? allowedHostOwners : null),
+    scanWorkspace(workspaceRoots, allowedHostOwners.size > 0 ? allowedHostOwners : null),
   ])
 
   const accountStatuses: ForgeAccountStatus[] = accountResults.map((res, idx) => ({
@@ -335,6 +350,8 @@ export async function collectDashboardSnapshot(options?: {
   const snapshot: DashboardSnapshot = {
     generatedAt: new Date().toISOString(),
     workspaceRoot,
+    workspaceFolders,
+    isServerMirror,
     githubUser: primaryOwner,
     githubError: errors.length > 0 ? errors.join(' | ') : null,
     accounts: accountStatuses,

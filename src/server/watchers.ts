@@ -9,6 +9,7 @@ import { readCache, writeCache } from './cache'
 import { getConfiguredOwner, getWorkspaceRoot } from './config'
 import { getGithubToken } from './github'
 import { scanWorkspace } from './workspace'
+import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
 import type {
   ManifestError,
   RepodeckManifest,
@@ -762,11 +763,12 @@ export async function collectWatchersSnapshot(options?: {
     }
   }
 
-  const workspaceRoot = getWorkspaceRoot()
+  const workspaceRoots = await getEnabledWorkspaceRoots()
+  const primaryRoot = workspaceRoots[0] ?? getWorkspaceRoot()
   const owner = options?.githubOwner ?? getConfiguredOwner() ?? 'phil65'
   const [ws, copierLatestTag, taskRuns] = await Promise.all([
-    scanWorkspace(workspaceRoot, owner),
-    getLatestCopierTemplateTag(workspaceRoot),
+    scanWorkspace(workspaceRoots, owner),
+    getLatestCopierTemplateTag(primaryRoot),
     readTaskRuns(),
   ])
 
@@ -910,8 +912,7 @@ export async function executeDeclaredTask(params: {
   repoKey: string
   taskId: string
 }): Promise<TaskRunRecord> {
-  const workspaceRoot = getWorkspaceRoot()
-  const repoPath = path.join(workspaceRoot, path.basename(params.repoKey))
+  const repoPath = await resolveRepoLocalPath(params.repoKey)
   const { manifest, error } = await readRepoManifest(repoPath)
   if (!manifest) {
     throw new Error(error ?? `No .repodeck.toml found in ${params.repoKey}`)

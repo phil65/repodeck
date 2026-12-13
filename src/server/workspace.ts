@@ -322,15 +322,32 @@ async function runPool<T, R>(
 }
 
 export async function scanWorkspace(
-  workspaceRoot: string,
+  workspaceRoots: string | string[],
   ownerFilter: string | Set<string> | null,
 ): Promise<WorkspaceScanResult> {
-  let entries: Array<{ name: string; isDirectory: () => boolean }> = []
-  try {
-    entries = await fs.readdir(workspaceRoot, { withFileTypes: true })
-  } catch {
+  const roots = Array.isArray(workspaceRoots) ? workspaceRoots : [workspaceRoots]
+  const primaryRoot = roots[0] ?? ''
+
+  const candidates: Array<{ folderName: string; repoPath: string }> = []
+  for (const root of roots) {
+    let entries: Array<{ name: string; isDirectory: () => boolean }> = []
+    try {
+      entries = await fs.readdir(root, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    const dirs = entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+      .map((e) => e.name)
+      .sort()
+    for (const folderName of dirs) {
+      candidates.push({ folderName, repoPath: path.join(root, folderName) })
+    }
+  }
+
+  if (candidates.length === 0) {
     return {
-      workspaceRoot,
+      workspaceRoot: primaryRoot,
       repos: [],
       requiredDeps: new Map(),
       optionalDeps: new Map(),
@@ -339,14 +356,11 @@ export async function scanWorkspace(
     }
   }
 
-  const dirs = entries
-    .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
-    .map((e) => e.name)
-    .sort()
-
-  const scanned = await runPool(dirs, 10, async (folderName): Promise<LocalRepoScan | null> => {
-    const repoPath = path.join(workspaceRoot, folderName)
-    if (!(await fileExists(path.join(repoPath, '.git')))) return null
+  const scanned = await runPool(
+    candidates,
+    10,
+    async ({ folderName, repoPath }): Promise<LocalRepoScan | null> => {
+      if (!(await fileExists(path.join(repoPath, '.git')))) return null
 
     let remoteUrl = await execGit(repoPath, ['remote', 'get-url', 'origin'])
     if (!remoteUrl) {
@@ -434,7 +448,17 @@ export async function scanWorkspace(
     }
   })
 
-  const repos = scanned.filter((r): r is LocalRepoScan => r !== null)
+  // Deduplicate across multiple dev folders by canonical remote key (first folder wins)
+  const seenCanonical = new Set<string>()
+  const seenFolders = new Set<string>()
+  const repos: LocalRepoScan[] = []
+  for (const r of scanned) {
+    if (!r) continue
+    if (seenCanonical.has(r.canonicalKey) || seenFolders.has(r.folderName)) continue
+    seenCanonical.add(r.canonicalKey)
+    seenFolders.add(r.folderName)
+    repos.push(r)
+  }
 
   // Map package name -> repo folderName
   const pkgOwner = new Map<string, string>()
@@ -483,7 +507,7 @@ export async function scanWorkspace(
   for (const list of optionalUsedBy.values()) list.sort()
 
   return {
-    workspaceRoot,
+    workspaceRoot: primaryRoot,
     repos,
     requiredDeps,
     optionalDeps,

@@ -6,6 +6,8 @@ import {
   AlertTriangle,
   Bot,
   CircleDot,
+  Cloud,
+  FolderGit2,
   GitPullRequest,
   Layers,
   LayoutGrid,
@@ -34,6 +36,7 @@ import { RepoTable } from '../components/RepoTable'
 import { RunDrawer } from '../components/RunDrawer'
 import { RunnersModal } from '../components/RunnersModal'
 import { WatchersView } from '../components/WatchersView'
+import { WorkspacesModal } from '../components/WorkspacesModal'
 import { getDashboardSnapshot } from '../functions/dashboard'
 import { getOutdatedDepsSnapshot } from '../functions/deps'
 import { getAgentRunsFn, getRunners } from '../functions/runners'
@@ -67,6 +70,7 @@ function DashboardPage() {
   const queryClient = useQueryClient()
   const [isForceRefreshing, setIsForceRefreshing] = useState(false)
   const [accountsOpen, setAccountsOpen] = useState(false)
+  const [workspacesOpen, setWorkspacesOpen] = useState(false)
   const [runnersOpen, setRunnersOpen] = useState(false)
   const [dispatchDraft, setDispatchDraft] = useState<DispatchDraft | null>(null)
   const [runDrawerOpen, setRunDrawerOpen] = useState(false)
@@ -124,8 +128,13 @@ function DashboardPage() {
     })
   }
 
+  const isServerMirror = snapshot?.isServerMirror ?? false
+  const allRepos = snapshot?.repos ?? []
+  const hasLocalRepos = useMemo(() => allRepos.some((r) => r.local), [allRepos])
+  const defaultScope: 'workspace' | 'all' = isServerMirror && !hasLocalRepos ? 'all' : 'workspace'
+
   const activeView: DashboardView = search.view ?? 'overview'
-  const scope = search.scope ?? 'workspace'
+  const scope = search.scope ?? defaultScope
   const showArchived = search.archived ?? false
   const showBots = search.bots ?? false
   const focusDir: FocusDirection = search.dir ?? 'both'
@@ -140,7 +149,10 @@ function DashboardPage() {
     [search.attention],
   )
 
-  const allRepos = snapshot?.repos ?? []
+  const enabledFolders = useMemo(
+    () => (snapshot?.workspaceFolders ?? []).filter((f) => f.enabled),
+    [snapshot?.workspaceFolders],
+  )
 
   // Step 1: Apply structural filters (scope, archived, stack, tech, dep-tree focus, search text)
   const structurallyFilteredRepos = useMemo(() => {
@@ -363,10 +375,30 @@ function DashboardPage() {
                     @{snapshot.githubUser}
                   </span>
                 )}
+                {isServerMirror && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 ring-1 ring-sky-400/30"
+                    title="Running in server mirror mode (shallow origin/main clones; local disk actions hidden)"
+                  >
+                    <Cloud className="h-2.5 w-2.5" />
+                    server mirror
+                  </span>
+                )}
               </div>
-              <p className="hidden font-mono text-[10px] text-slate-500 sm:block">
-                {snapshot?.workspaceRoot ?? 'loading workspace...'}
-              </p>
+              {isServerMirror ? (
+                <p className="hidden font-mono text-[10px] text-slate-500 sm:block">
+                  shallow origin/main mirror · dispatch via ACP / T3
+                </p>
+              ) : (
+                <p
+                  className="hidden max-w-[260px] truncate font-mono text-[10px] text-slate-500 sm:block"
+                  title={enabledFolders.map((f) => f.path).join('\n') || snapshot?.workspaceRoot}
+                >
+                  {enabledFolders.length > 1
+                    ? `${enabledFolders[0].path} +${enabledFolders.length - 1} more`
+                    : (enabledFolders[0]?.path ?? snapshot?.workspaceRoot ?? 'loading workspace...')}
+                </p>
+              )}
             </div>
           </div>
 
@@ -443,6 +475,19 @@ function DashboardPage() {
                 {(runnersQuery.data ?? []).length === 1 ? '' : 's'}
               </span>
             </button>
+            {!isServerMirror && (
+              <button
+                type="button"
+                onClick={() => setWorkspacesOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#111622] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-white/20 hover:bg-white/10"
+                title="Manage local dev folders scanned by RepoDeck"
+              >
+                <FolderGit2 className="h-3.5 w-3.5 text-emerald-400" />
+                <span>
+                  {enabledFolders.length} folder{enabledFolders.length === 1 ? '' : 's'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAccountsOpen(true)}
@@ -492,6 +537,7 @@ function DashboardPage() {
         <KpiStrip
           repos={structurallyFilteredRepos}
           activeAttention={activeAttention}
+          isServerMirror={isServerMirror}
           onToggleAttention={toggleAttention}
           onClearAttention={() => updateSearch({ attention: undefined })}
         />
@@ -509,6 +555,7 @@ function DashboardPage() {
           scope={scope}
           showArchived={showArchived}
           query={queryText}
+          isServerMirror={isServerMirror}
           onChangeAccount={(account) => updateSearch({ account })}
           onChangeStack={(stack) => updateSearch({ stack })}
           onToggleTech={toggleTech}
@@ -520,7 +567,7 @@ function DashboardPage() {
           }
           onToggleAttention={toggleAttention}
           onChangeScope={(nextScope) =>
-            updateSearch({ scope: nextScope === 'workspace' ? undefined : nextScope })
+            updateSearch({ scope: nextScope === defaultScope ? undefined : nextScope })
           }
           onToggleArchived={() => updateSearch({ archived: !showArchived || undefined })}
           onChangeQuery={(q) => updateSearch({ q: q || undefined })}
@@ -539,6 +586,7 @@ function DashboardPage() {
             depsByRepo={depsSnapshot?.byRepo}
             selectedRepoKey={search.repo}
             focusedRepoKey={search.focus}
+            isServerMirror={isServerMirror}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
             onFocusTree={(repoKey) =>
               updateSearch({
@@ -572,7 +620,9 @@ function DashboardPage() {
             repos={filteredRepos}
             snapshot={depsSnapshot}
             isLoading={depsQuery.isLoading}
+            isServerMirror={isServerMirror}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onDispatch={(draft) => setDispatchDraft(draft)}
           />
         )}
 
@@ -582,6 +632,7 @@ function DashboardPage() {
             snapshot={watchersSnapshot}
             runs={agentRunsQuery.data ?? []}
             isLoading={watchersQuery.isLoading}
+            isServerMirror={isServerMirror}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
             onDispatch={(draft) => setDispatchDraft(draft)}
             onOpenRun={(runId) => {
@@ -636,6 +687,7 @@ function DashboardPage() {
             : []
         }
         depsSummary={selectedRepo ? (depsSnapshot?.byRepo[selectedRepo.key] ?? null) : null}
+        isServerMirror={isServerMirror}
         onClose={() => updateSearch({ repo: undefined })}
         onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
         onFocusTree={(repoKey) => {
@@ -651,12 +703,21 @@ function DashboardPage() {
           setRunDrawerOpen(true)
         }}
       />
+      <WorkspacesModal
+        open={workspacesOpen}
+        folders={snapshot?.workspaceFolders ?? []}
+        onClose={() => setWorkspacesOpen(false)}
+      />
       <AccountsModal
         open={accountsOpen}
         accounts={snapshot?.accounts ?? []}
         onClose={() => setAccountsOpen(false)}
       />
-      <RunnersModal open={runnersOpen} onClose={() => setRunnersOpen(false)} />
+      <RunnersModal
+        open={runnersOpen}
+        isServerMirror={isServerMirror}
+        onClose={() => setRunnersOpen(false)}
+      />
       <DispatchModal
         draft={dispatchDraft}
         onClose={() => setDispatchDraft(null)}

@@ -163,9 +163,23 @@ export interface RateLimitInfo {
   resetAt: string
 }
 
+export interface WorkspaceFolderConfig {
+  id: string
+  label: string
+  path: string
+  enabled: boolean
+}
+
+export interface WorkspaceFolderStatus extends WorkspaceFolderConfig {
+  exists: boolean
+  gitRepoCount: number
+}
+
 export interface DashboardSnapshot {
   generatedAt: string
   workspaceRoot: string
+  workspaceFolders: WorkspaceFolderStatus[]
+  isServerMirror: boolean
   githubUser: string | null
   githubError: string | null
   accounts: ForgeAccountStatus[]
