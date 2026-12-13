@@ -28,6 +28,7 @@
     "acp-web": "^0.12.0",
     "clsx": "^2.1.1",
     "githarbor-rs": "^0.9.0",
+    "highlight.js": "^11.12.0",
     "lucide-react": "^1.91.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

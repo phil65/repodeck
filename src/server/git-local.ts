@@ -1,0 +1,874 @@
+import { execFile, spawn } from 'node:child_process'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { isServerMirrorMode, resolveRepoLocalPath } from './workspaces'
+import type {
+  GitActionResult,
+  GitBranchInfo,
+  GitChangedFile,
+  GitCommitDetail,
+  GitCommitNode,
+  GitDiffHunk,
+  GitDiffLine,
+  GitFileDiff,
+  GitFileStatusCode,
+  GitRef,
+  GitRepoState,
+} from '../lib/git-types'
+
+const execFileAsync = promisify(execFile)
+
+const MAX_BUFFER = 16 * 1024 * 1024
+const MAX_DIFF_CHARS = 350_000
+const MAX_UNTRACKED_BYTES = 256 * 1024
+
+function assertLocalGitAllowed() {
+  if (isServerMirrorMode()) {
+    throw new Error('Local Git workbench actions are disabled in server mirror mode.')
+  }
+}
+
+async function resolveSafeRepoPath(repoKey: string): Promise<string> {
+  assertLocalGitAllowed()
+  const localPath = await resolveRepoLocalPath(repoKey)
+  if (!localPath) {
+    throw new Error(`Repository "${repoKey}" was not found in any enabled local workspace folder.`)
+  }
+  return localPath
+}
+
+function assertSafeRelativeFilePath(filePath: string): string {
+  const cleaned = filePath.replace(/\\/g, '/').replace(/^\/+/, '')
+  if (!cleaned || cleaned.split('/').includes('..')) {
+    throw new Error(`Invalid relative file path: "${filePath}"`)
+  }
+  return cleaned
+}
+
+function assertSafeRefName(name: string): string {
+  const trimmed = name.trim()
+  if (
+    !trimmed ||
+    trimmed.startsWith('-') ||
+    trimmed.includes('..') ||
+    trimmed.includes('@{') ||
+    /[\s~^:?*[\]\\]/.test(trimmed)
+  ) {
+    throw new Error(`Invalid git ref name: "${name}"`)
+  }
+  return trimmed
+}
+
+async function runGit(
+  cwd: string,
+  args: string[],
+  timeout = 20_000,
+): Promise<{ stdout: string; stderr: string; exitCode: number; durationMs: number }> {
+  const t0 = Date.now()
+  try {
+    const { stdout, stderr } = await execFileAsync('git', args, {
+      cwd,
+      timeout,
+      maxBuffer: MAX_BUFFER,
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        LC_ALL: 'C',
+      },
+    })
+    return {
+      stdout: stdout ?? '',
+      stderr: stderr ?? '',
+      exitCode: 0,
+      durationMs: Date.now() - t0,
+    }
+  } catch (err: any) {
+    return {
+      stdout: typeof err?.stdout === 'string' ? err.stdout : '',
+      stderr:
+        typeof err?.stderr === 'string'
+          ? err.stderr
+          : err instanceof Error
+            ? err.message
+            : String(err),
+      exitCode: typeof err?.code === 'number' ? err.code : 1,
+      durationMs: Date.now() - t0,
+    }
+  }
+}
+
+async function runGitWithStdin(
+  cwd: string,
+  args: string[],
+  stdinText: string,
+  timeout = 20_000,
+): Promise<{ stdout: string; stderr: string; exitCode: number; durationMs: number }> {
+  const t0 = Date.now()
+  return new Promise((resolve) => {
+    const child = spawn('git', args, {
+      cwd,
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        LC_ALL: 'C',
+      },
+    })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true
+        child.kill('SIGTERM')
+        resolve({
+          stdout,
+          stderr: `${stderr}\nCommand timed out after ${timeout}ms`.trim(),
+          exitCode: 124,
+          durationMs: Date.now() - t0,
+        })
+      }
+    }, timeout)
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8')
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8')
+    })
+    child.on('error', (err) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({
+        stdout,
+        stderr: err.message,
+        exitCode: 1,
+        durationMs: Date.now() - t0,
+      })
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({
+        stdout,
+        stderr,
+        exitCode: code ?? 0,
+        durationMs: Date.now() - t0,
+      })
+    })
+
+    child.stdin.write(stdinText)
+    child.stdin.end()
+  })
+}
+
+function toActionResult(
+  args: string[],
+  res: { stdout: string; stderr: string; exitCode: number; durationMs: number },
+): GitActionResult {
+  const cmdDisplay = `git ${args.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}`
+  return {
+    ok: res.exitCode === 0,
+    command: cmdDisplay,
+    stdout: res.stdout.trimEnd(),
+    stderr: res.stderr.trimEnd(),
+    exitCode: res.exitCode,
+    durationMs: res.durationMs,
+    ranAt: new Date().toISOString(),
+  }
+}
+
+function parseDecorations(raw: string): GitRef[] {
+  const trimmed = raw.trim()
+  if (!trimmed) return []
+  const refs: GitRef[] = []
+  for (const part of trimmed.split(',').map((s) => s.trim()).filter(Boolean)) {
+    if (part.startsWith('HEAD -> ')) {
+      refs.push({ name: part.slice('HEAD -> '.length).trim(), kind: 'head', isCurrent: true })
+    } else if (part === 'HEAD') {
+      refs.push({ name: 'HEAD', kind: 'head', isCurrent: true })
+    } else if (part.startsWith('tag: ')) {
+      refs.push({ name: part.slice('tag: '.length).trim(), kind: 'tag' })
+    } else if (part.includes('/')) {
+      if (part.endsWith('/HEAD')) continue
+      refs.push({ name: part, kind: 'remote' })
+    } else {
+      refs.push({ name: part, kind: 'local' })
+    }
+  }
+  return refs
+}
+
+function normalizeStatusCode(ch: string): GitFileStatusCode | ' ' {
+  switch (ch) {
+    case 'M':
+    case 'A':
+    case 'D':
+    case 'R':
+    case 'C':
+    case 'U':
+    case '?':
+      return ch
+    default:
+      return ' '
+  }
+}
+
+function parsePorcelainStatus(stdout: string): {
+  branch: string
+  isDetached: boolean
+  upstream: string | null
+  ahead: number
+  behind: number
+  files: GitChangedFile[]
+} {
+  let branch = 'HEAD'
+  let isDetached = false
+  let upstream: string | null = null
+  let ahead = 0
+  let behind = 0
+  const files: GitChangedFile[] = []
+
+  // Porcelain v1 with -z: entries separated by NUL
+  const tokens = stdout.split('\0')
+  let i = 0
+  while (i < tokens.length) {
+    const entry = tokens[i]
+    i++
+    if (!entry) continue
+
+    if (entry.startsWith('## ')) {
+      const header = entry.slice(3).trim()
+      if (header.startsWith('HEAD (no branch)') || header.startsWith('No commits yet')) {
+        isDetached = header.startsWith('HEAD (no branch)')
+        branch = isDetached ? 'HEAD (detached)' : header.replace(/^No commits yet on\s+/, '')
+        continue
+      }
+      const dots = header.indexOf('...')
+      if (dots >= 0) {
+        branch = header.slice(0, dots).trim()
+        const rest = header.slice(dots + 3)
+        const bracketIdx = rest.indexOf(' [')
+        if (bracketIdx >= 0) {
+          upstream = rest.slice(0, bracketIdx).trim()
+          const tracking = rest.slice(bracketIdx + 2, rest.lastIndexOf(']'))
+          const aheadM = tracking.match(/ahead\s+(\d+)/)
+          const behindM = tracking.match(/behind\s+(\d+)/)
+          if (aheadM) ahead = Number(aheadM[1])
+          if (behindM) behind = Number(behindM[1])
+        } else {
+          upstream = rest.trim()
+        }
+      } else {
+        branch = header.split(' ')[0] || 'main'
+      }
+      continue
+    }
+
+    if (entry.length < 4) continue
+    const x = normalizeStatusCode(entry[0])
+    const y = normalizeStatusCode(entry[1])
+    const filePath = entry.slice(3)
+    let oldPath: string | undefined
+
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
+      // With -z, rename/copy entry is followed by the original path token
+      if (i < tokens.length && tokens[i]) {
+        oldPath = tokens[i]
+        i++
+      }
+    }
+
+    const untracked = x === '?' && y === '?'
+    const staged = !untracked && x !== ' '
+    const unstaged = untracked || y !== ' '
+    const primary: GitFileStatusCode = untracked
+      ? '?'
+      : y !== ' '
+        ? y
+        : x !== ' '
+          ? x
+          : 'M'
+
+    files.push({
+      path: filePath,
+      oldPath,
+      indexStatus: x,
+      worktreeStatus: y,
+      status: primary,
+      staged,
+      unstaged,
+      untracked,
+    })
+  }
+
+  return { branch, isDetached, upstream, ahead, behind, files }
+}
+
+function parseLogOutput(stdout: string): GitCommitNode[] {
+  const commits: GitCommitNode[] = []
+  const records = stdout.split('\x1e')
+  for (const rec of records) {
+    const trimmed = rec.trim()
+    if (!trimmed) continue
+    const parts = trimmed.split('\x1f')
+    if (parts.length < 8) continue
+    const [oid, shortOid, parentsRaw, subject, body, authorName, authorEmail, committedAt, decRaw] =
+      parts
+    commits.push({
+      oid: oid.trim(),
+      shortOid: shortOid.trim(),
+      parents: parentsRaw.trim() ? parentsRaw.trim().split(' ').filter(Boolean) : [],
+      subject: subject ?? '',
+      body: (body ?? '').trim(),
+      authorName: authorName ?? '',
+      authorEmail: authorEmail ?? '',
+      committedAt: committedAt ?? '',
+      refs: parseDecorations(decRaw ?? ''),
+    })
+  }
+  return commits
+}
+
+export async function getGitRepoState(opts: {
+  repoKey: string
+  limit?: number
+  skip?: number
+  allBranches?: boolean
+}): Promise<GitRepoState> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const limit = Math.min(Math.max(opts.limit ?? 150, 20), 500)
+  const skip = Math.max(opts.skip ?? 0, 0)
+  const allBranches = opts.allBranches ?? true
+
+  const logArgs = [
+    'log',
+    ...(allBranches ? ['--all'] : ['HEAD']),
+    '--topo-order',
+    `-n`,
+    String(limit + 1),
+    ...(skip > 0 ? [`--skip=${skip}`] : []),
+    '--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1f%D',
+  ]
+
+  const [statusRes, logRes, headMsgRes] = await Promise.all([
+    runGit(localPath, ['status', '--porcelain=v1', '-b', '-z', '-uall']),
+    runGit(localPath, logArgs),
+    runGit(localPath, ['log', '-1', '--pretty=%B']),
+  ])
+
+  const parsedStatus = parsePorcelainStatus(statusRes.stdout)
+  const allCommits = parseLogOutput(logRes.stdout)
+  const hasMoreCommits = allCommits.length > limit
+  const commits = hasMoreCommits ? allCommits.slice(0, limit) : allCommits
+
+  const stagedCount = parsedStatus.files.filter((f) => f.staged).length
+  const unstagedCount = parsedStatus.files.filter((f) => f.unstaged && !f.untracked).length
+  const untrackedCount = parsedStatus.files.filter((f) => f.untracked).length
+
+  return {
+    repoKey: opts.repoKey,
+    localPath,
+    branch: parsedStatus.branch,
+    isDetached: parsedStatus.isDetached,
+    upstream: parsedStatus.upstream,
+    ahead: parsedStatus.ahead,
+    behind: parsedStatus.behind,
+    workingFiles: parsedStatus.files,
+    stagedCount,
+    unstagedCount,
+    untrackedCount,
+    commits,
+    hasMoreCommits,
+    lastCommitMessage: headMsgRes.exitCode === 0 ? headMsgRes.stdout.trim() : null,
+  }
+}
+
+export async function getGitCommitDetail(opts: {
+  repoKey: string
+  oid: string
+}): Promise<GitCommitDetail> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const oid = assertSafeRefName(opts.oid)
+
+  const [metaRes, statusRes, numstatRes] = await Promise.all([
+    runGit(localPath, [
+      'show',
+      '-s',
+      '--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1f%D',
+      oid,
+    ]),
+    runGit(localPath, ['diff-tree', '--no-commit-id', '--name-status', '-r', '-m', '--root', '-z', oid]),
+    runGit(localPath, ['diff-tree', '--no-commit-id', '--numstat', '-r', '-m', '--root', '-z', oid]),
+  ])
+
+  const meta = parseLogOutput(metaRes.stdout)[0]
+  if (!meta) {
+    throw new Error(`Commit "${oid}" not found in ${opts.repoKey}`)
+  }
+
+  // Parse numstat map (path -> {additions, deletions})
+  const statsMap = new Map<string, { additions: number | null; deletions: number | null }>()
+  const numTokens = numstatRes.stdout.split('\0')
+  let ni = 0
+  while (ni < numTokens.length) {
+    const tok = numTokens[ni]
+    ni++
+    if (!tok) continue
+    const [addStr, delStr, maybePath] = tok.split('\t')
+    let filePath = maybePath
+    if (filePath === '') {
+      // Rename in -z numstat: followed by oldPath then newPath
+      ni++ // skip oldPath
+      filePath = numTokens[ni] ?? ''
+      ni++
+    }
+    if (filePath) {
+      statsMap.set(filePath, {
+        additions: addStr === '-' ? null : Number(addStr),
+        deletions: delStr === '-' ? null : Number(delStr),
+      })
+    }
+  }
+
+  // Parse name-status -z
+  const files: GitChangedFile[] = []
+  const seenPaths = new Set<string>()
+  const tokens = statusRes.stdout.split('\0')
+  let i = 0
+  while (i < tokens.length) {
+    const statusTok = tokens[i]
+    i++
+    if (!statusTok) continue
+    const code = normalizeStatusCode(statusTok[0])
+    const effectiveCode: GitFileStatusCode = code === ' ' ? 'M' : code
+    let filePath: string
+    let oldPath: string | undefined
+    if (effectiveCode === 'R' || effectiveCode === 'C') {
+      oldPath = tokens[i] ?? ''
+      i++
+      filePath = tokens[i] ?? ''
+      i++
+    } else {
+      filePath = tokens[i] ?? ''
+      i++
+    }
+    if (!filePath || seenPaths.has(filePath)) continue
+    seenPaths.add(filePath)
+    const st = statsMap.get(filePath)
+    files.push({
+      path: filePath,
+      oldPath,
+      indexStatus: effectiveCode,
+      worktreeStatus: ' ',
+      status: effectiveCode,
+      staged: false,
+      unstaged: false,
+      untracked: false,
+      additions: st?.additions ?? null,
+      deletions: st?.deletions ?? null,
+    })
+  }
+
+  return {
+    oid: meta.oid,
+    shortOid: meta.shortOid,
+    parents: meta.parents,
+    subject: meta.subject,
+    body: meta.body,
+    authorName: meta.authorName,
+    authorEmail: meta.authorEmail,
+    committedAt: meta.committedAt,
+    files,
+  }
+}
+
+function parseUnifiedDiff(rawDiff: string, filePath: string): GitFileDiff {
+  const truncated = rawDiff.length > MAX_DIFF_CHARS
+  const text = truncated ? rawDiff.slice(0, MAX_DIFF_CHARS) : rawDiff
+  const lines = text.split('\n')
+
+  const patchHeader: string[] = []
+  const hunks: GitDiffHunk[] = []
+  let isBinary = false
+  let oldPath: string | undefined
+  let additions = 0
+  let deletions = 0
+
+  let currentHunk: GitDiffHunk | null = null
+  let oldLine = 0
+  let newLine = 0
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    // Ignore trailing empty string produced by trailing newline
+    if (i === lines.length - 1 && line === '') continue
+
+    if (line.startsWith('Binary files ') || line === 'GIT binary patch') {
+      isBinary = true
+      continue
+    }
+
+    if (line.startsWith('@@ ')) {
+      const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
+      const oldStart = m ? Number(m[1]) : 1
+      const oldLines = m ? (m[2] !== undefined ? Number(m[2]) : 1) : 0
+      const newStart = m ? Number(m[3]) : 1
+      const newLines = m ? (m[4] !== undefined ? Number(m[4]) : 1) : 0
+      oldLine = oldStart
+      newLine = newStart
+      currentHunk = {
+        index: hunks.length,
+        header: line,
+        oldStart,
+        oldLines,
+        newStart,
+        newLines,
+        rawLines: [line],
+        lines: [],
+      }
+      hunks.push(currentHunk)
+      continue
+    }
+
+    if (!currentHunk) {
+      if (line.startsWith('rename from ')) {
+        oldPath = line.slice('rename from '.length)
+      }
+      patchHeader.push(line)
+      continue
+    }
+
+    // Stop if another file diff somehow starts
+    if (line.startsWith('diff --git ')) {
+      break
+    }
+
+    currentHunk.rawLines.push(line)
+
+    if (line.startsWith('+')) {
+      additions++
+      const dl: GitDiffLine = {
+        kind: 'add',
+        oldLine: null,
+        newLine,
+        content: line.slice(1),
+      }
+      newLine++
+      currentHunk.lines.push(dl)
+    } else if (line.startsWith('-')) {
+      deletions++
+      const dl: GitDiffLine = {
+        kind: 'del',
+        oldLine,
+        newLine: null,
+        content: line.slice(1),
+      }
+      oldLine++
+      currentHunk.lines.push(dl)
+    } else if (line.startsWith('\\')) {
+      currentHunk.lines.push({
+        kind: 'meta',
+        oldLine: null,
+        newLine: null,
+        content: line,
+      })
+    } else {
+      currentHunk.lines.push({
+        kind: 'context',
+        oldLine,
+        newLine,
+        content: line.startsWith(' ') ? line.slice(1) : line,
+      })
+      oldLine++
+      newLine++
+    }
+  }
+
+  return {
+    path: filePath,
+    oldPath,
+    isBinary,
+    isUntracked: false,
+    truncated,
+    patchHeader,
+    hunks,
+    additions,
+    deletions,
+  }
+}
+
+export async function getGitFileDiff(opts: {
+  repoKey: string
+  filePath: string
+  /** If omitted, diffs the Working Tree (either unstaged or staged). */
+  commitOid?: string | null
+  staged?: boolean
+  untracked?: boolean
+  ignoreWhitespace?: boolean
+  contextLines?: number
+}): Promise<GitFileDiff> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const relPath = assertSafeRelativeFilePath(opts.filePath)
+  const ctx = Math.min(Math.max(opts.contextLines ?? 4, 1), 20)
+
+  // Synthesize diff for untracked files directly from disk
+  if (!opts.commitOid && opts.untracked && !opts.staged) {
+    const abs = path.join(localPath, relPath)
+    try {
+      const buf = await fs.readFile(abs)
+      const isBinary = buf.subarray(0, 8192).includes(0)
+      if (isBinary) {
+        return {
+          path: relPath,
+          isBinary: true,
+          isUntracked: true,
+          truncated: false,
+          patchHeader: [],
+          hunks: [],
+          additions: 0,
+          deletions: 0,
+        }
+      }
+      const truncated = buf.length > MAX_UNTRACKED_BYTES
+      const content = buf.subarray(0, MAX_UNTRACKED_BYTES).toString('utf8')
+      const rawFileLines = content.split('\n')
+      if (rawFileLines.length > 0 && rawFileLines[rawFileLines.length - 1] === '') {
+        rawFileLines.pop()
+      }
+      const hunkLines: GitDiffLine[] = rawFileLines.map((line, idx) => ({
+        kind: 'add',
+        oldLine: null,
+        newLine: idx + 1,
+        content: line,
+      }))
+      const header = `@@ -0,0 +1,${rawFileLines.length} @@ (new untracked file)`
+      return {
+        path: relPath,
+        isBinary: false,
+        isUntracked: true,
+        truncated,
+        patchHeader: [`diff --git a/${relPath} b/${relPath}`, 'new file mode 100644', '--- /dev/null', `+++ b/${relPath}`],
+        hunks:
+          hunkLines.length > 0
+            ? [
+                {
+                  index: 0,
+                  header,
+                  oldStart: 0,
+                  oldLines: 0,
+                  newStart: 1,
+                  newLines: rawFileLines.length,
+                  rawLines: [header, ...rawFileLines.map((l) => `+${l}`)],
+                  lines: hunkLines,
+                },
+              ]
+            : [],
+        additions: rawFileLines.length,
+        deletions: 0,
+      }
+    } catch {
+      return {
+        path: relPath,
+        isBinary: false,
+        isUntracked: true,
+        truncated: false,
+        patchHeader: [],
+        hunks: [],
+        additions: 0,
+        deletions: 0,
+      }
+    }
+  }
+
+  const wsArgs = opts.ignoreWhitespace ? ['-w'] : []
+  let args: string[]
+  if (opts.commitOid) {
+    const oid = assertSafeRefName(opts.commitOid)
+    args = ['show', `--format=`, `-U${ctx}`, '-m', ...wsArgs, oid, '--', relPath]
+  } else if (opts.staged) {
+    args = ['diff', '--cached', `-U${ctx}`, ...wsArgs, '--', relPath]
+  } else {
+    args = ['diff', `-U${ctx}`, ...wsArgs, '--', relPath]
+  }
+
+  const res = await runGit(localPath, args)
+  return parseUnifiedDiff(res.stdout, relPath)
+}
+
+export async function getGitBranches(repoKey: string): Promise<GitBranchInfo[]> {
+  const localPath = await resolveSafeRepoPath(repoKey)
+
+  const [branchRes, tagRes] = await Promise.all([
+    runGit(localPath, [
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--format=%(refname)%1f%(refname:short)%1f%(HEAD)%1f%(objectname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(subject)%1f%(committerdate:iso-strict)',
+      'refs/heads',
+      'refs/remotes',
+    ]),
+    runGit(localPath, [
+      'for-each-ref',
+      '--sort=-creatordate',
+      '--count=50',
+      '--format=%(refname:short)%1f%(objectname:short)%1f%(subject)%1f%(creatordate:iso-strict)',
+      'refs/tags',
+    ]),
+  ])
+
+  const branches: GitBranchInfo[] = []
+  for (const line of branchRes.stdout.split('\n')) {
+    if (!line.trim()) continue
+    const [fullRef, shortName, headMark, oid, upstream, track, subject, committedAt] =
+      line.split('\x1f')
+    if (!shortName || fullRef.endsWith('/HEAD') || shortName.endsWith('/HEAD')) continue
+    const kind = fullRef.startsWith('refs/remotes/') ? 'remote' : 'local'
+    const aheadM = (track ?? '').match(/ahead\s+(\d+)/)
+    const behindM = (track ?? '').match(/behind\s+(\d+)/)
+    branches.push({
+      name: shortName,
+      kind,
+      isCurrent: headMark?.trim() === '*',
+      oid: oid ?? '',
+      upstream: upstream || null,
+      ahead: aheadM ? Number(aheadM[1]) : 0,
+      behind: behindM ? Number(behindM[1]) : 0,
+      subject: subject ?? '',
+      committedAt: committedAt ?? '',
+    })
+  }
+
+  for (const line of tagRes.stdout.split('\n')) {
+    if (!line.trim()) continue
+    const [shortName, oid, subject, committedAt] = line.split('\x1f')
+    if (!shortName) continue
+    branches.push({
+      name: shortName,
+      kind: 'tag',
+      isCurrent: false,
+      oid: oid ?? '',
+      ahead: 0,
+      behind: 0,
+      subject: subject ?? '',
+      committedAt: committedAt ?? '',
+    })
+  }
+
+  return branches
+}
+
+// ── Write Actions ────────────────────────────────────────────────────────────
+
+export async function stageGitFiles(repoKey: string, paths: string[]): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(repoKey)
+  const safePaths = paths.map(assertSafeRelativeFilePath)
+  const args = safePaths.length === 0 ? ['add', '-A'] : ['add', '--', ...safePaths]
+  return toActionResult(args, await runGit(localPath, args))
+}
+
+export async function unstageGitFiles(repoKey: string, paths: string[]): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(repoKey)
+  const safePaths = paths.map(assertSafeRelativeFilePath)
+  const args =
+    safePaths.length === 0
+      ? ['reset', 'HEAD']
+      : ['reset', 'HEAD', '--', ...safePaths]
+  return toActionResult(args, await runGit(localPath, args))
+}
+
+export async function discardGitFile(
+  repoKey: string,
+  filePath: string,
+  untracked: boolean,
+): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(repoKey)
+  const safePath = assertSafeRelativeFilePath(filePath)
+  if (untracked) {
+    const args = ['clean', '-f', '--', safePath]
+    return toActionResult(args, await runGit(localPath, args))
+  }
+  const args = ['checkout', '--', safePath]
+  return toActionResult(args, await runGit(localPath, args))
+}
+
+export async function applyGitHunk(opts: {
+  repoKey: string
+  patchHeader: string[]
+  hunkRawLines: string[]
+  action: 'stage' | 'unstage' | 'discard'
+}): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  if (opts.patchHeader.length === 0 || opts.hunkRawLines.length === 0) {
+    throw new Error('Cannot apply empty hunk patch.')
+  }
+  const patchText = `${[...opts.patchHeader, ...opts.hunkRawLines].join('\n')}\n`
+  const args =
+    opts.action === 'stage'
+      ? ['apply', '--cached', '--unidiff-zero', '-']
+      : opts.action === 'unstage'
+        ? ['apply', '--cached', '--reverse', '--unidiff-zero', '-']
+        : ['apply', '--reverse', '--unidiff-zero', '-']
+  const res = await runGitWithStdin(localPath, args, patchText)
+  return toActionResult(args, res)
+}
+
+export async function commitGitChanges(opts: {
+  repoKey: string
+  message: string
+  amend?: boolean
+}): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const msg = opts.message.trim()
+  if (!msg) {
+    throw new Error('Commit message cannot be empty.')
+  }
+  const args = opts.amend ? ['commit', '--amend', '-m', msg] : ['commit', '-m', msg]
+  // Pre-commit hooks (prek/pytest/ruff) may take up to 2 minutes
+  const res = await runGit(localPath, args, 120_000)
+  return toActionResult(args, res)
+}
+
+export async function runGitRemoteOp(opts: {
+  repoKey: string
+  op: 'fetch' | 'pull' | 'push'
+}): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const args =
+    opts.op === 'fetch'
+      ? ['fetch', '--all', '--prune']
+      : opts.op === 'pull'
+        ? ['pull', '--ff-only']
+        : ['push']
+  const res = await runGit(localPath, args, 60_000)
+  return toActionResult(args, res)
+}
+
+export async function checkoutGitBranch(opts: {
+  repoKey: string
+  branch: string
+  create?: boolean
+  startPoint?: string
+}): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const name = assertSafeRefName(opts.branch)
+  const args = opts.create
+    ? opts.startPoint
+      ? ['checkout', '-b', name, assertSafeRefName(opts.startPoint)]
+      : ['checkout', '-b', name]
+    : ['checkout', name]
+  return toActionResult(args, await runGit(localPath, args))
+}
+
+export async function deleteGitBranch(opts: {
+  repoKey: string
+  branch: string
+  force?: boolean
+}): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const name = assertSafeRefName(opts.branch)
+  const args = ['branch', opts.force ? '-D' : '-d', name]
+  return toActionResult(args, await runGit(localPath, args))
+}

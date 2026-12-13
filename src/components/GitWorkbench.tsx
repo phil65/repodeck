@@ -1,0 +1,1061 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  CheckCircle2,
+  FolderGit2,
+  GitBranch,
+  GitCommitHorizontal,
+  Info,
+  Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  RefreshCw,
+  Search,
+  Tag,
+  Terminal,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  applyGitHunkFn,
+  checkoutGitBranchFn,
+  commitGitChangesFn,
+  deleteGitBranchFn,
+  discardGitFileFn,
+  getGitBranchesFn,
+  getGitCommitDetailFn,
+  getGitFileDiffFn,
+  getGitRepoStateFn,
+  runGitRemoteOpFn,
+  stageGitFilesFn,
+  unstageGitFilesFn,
+} from '../functions/git'
+import { cn, formatRelativeTime } from '../lib/utils'
+import { GitCommitGraph } from './GitCommitGraph'
+import { GitDiffPane } from './GitDiffPane'
+import { GitFilesPane } from './GitFilesPane'
+import type {
+  GitActionResult,
+  GitChangedFile,
+  GitDiffHunk,
+} from '../lib/git-types'
+import type { RepoRecord } from '../lib/types'
+
+interface GitWorkbenchProps {
+  localRepos: RepoRecord[]
+  selectedRepoKey: string | undefined
+  onSelectRepoKey: (repoKey: string) => void
+  onOpenRepoInspector: (repoKey: string) => void
+}
+
+export function GitWorkbench({
+  localRepos,
+  selectedRepoKey,
+  onSelectRepoKey,
+  onOpenRepoInspector,
+}: GitWorkbenchProps) {
+  const queryClient = useQueryClient()
+
+  // Sort repos: alphabetical (matching SmartGit sidebar), with optional dirty-only filter
+  const sortedRepos = useMemo(
+    () => localRepos.slice().sort((a, b) => a.key.localeCompare(b.key)),
+    [localRepos],
+  )
+
+  const activeRepoKey = useMemo(() => {
+    if (selectedRepoKey && sortedRepos.some((r) => r.key === selectedRepoKey)) {
+      return selectedRepoKey
+    }
+    return sortedRepos[0]?.key ?? null
+  }, [selectedRepoKey, sortedRepos])
+
+  // Sidebar state
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [repoFilter, setRepoFilter] = useState('')
+  const [dirtyOnly, setDirtyOnly] = useState(false)
+
+  // Graph & selection state
+  const [allBranches, setAllBranches] = useState(true)
+  const [commitLimit, setCommitLimit] = useState(150)
+  const [selectedTarget, setSelectedTarget] = useState<string>('WORKING_TREE')
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
+  const [showingStagedDiff, setShowingStagedDiff] = useState(false)
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false)
+
+  // Toggleable panels (Branches, Commit, Output)
+  const [branchesOpen, setBranchesOpen] = useState(false)
+  const [commitOpen, setCommitOpen] = useState(false)
+  const [outputOpen, setOutputOpen] = useState(false)
+
+  // Commit composer state
+  const [commitMsg, setCommitMsg] = useState('')
+  const [amendMode, setAmendMode] = useState(false)
+
+  // Branches panel state
+  const [branchFilter, setBranchFilter] = useState('')
+  const [newBranchName, setNewBranchName] = useState('')
+
+  // Output log history
+  const [outputLog, setOutputLog] = useState<Array<GitActionResult & { repoKey: string }>>([])
+
+  // Resizable split ratios
+  const [topHeightPct, setTopHeightPct] = useState(47)
+  const [graphWidthPct, setGraphWidthPct] = useState(58)
+  const mainAreaRef = useRef<HTMLDivElement | null>(null)
+  const topRowRef = useRef<HTMLDivElement | null>(null)
+
+  const startVerticalResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    const container = mainAreaRef.current
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+    const onMove = (ev: MouseEvent) => {
+      const pct = ((ev.clientY - rect.top) / rect.height) * 100
+      setTopHeightPct(Math.min(Math.max(pct, 22), 75))
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }, [])
+
+  const startHorizontalResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    const container = topRowRef.current
+    if (!container) return
+    const rect = container.getBoundingClientRect()
+    const onMove = (ev: MouseEvent) => {
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100
+      setGraphWidthPct(Math.min(Math.max(pct, 30), 78))
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }, [])
+
+  // Reset per-repo selection when switching repos
+  useEffect(() => {
+    setCommitLimit(150)
+    setSelectedFilePath(null)
+    setShowingStagedDiff(false)
+    setAmendMode(false)
+    setSelectedTarget('WORKING_TREE')
+  }, [activeRepoKey])
+
+  const repoStateQuery = useQuery({
+    queryKey: ['git-repo-state', activeRepoKey, commitLimit, allBranches],
+    enabled: Boolean(activeRepoKey),
+    staleTime: 10_000,
+    queryFn: () =>
+      getGitRepoStateFn({
+        data: {
+          repoKey: activeRepoKey!,
+          limit: commitLimit,
+          allBranches,
+        },
+      }),
+  })
+
+  const repoState = repoStateQuery.data
+
+  // If Working Tree is clean on initial repo load, auto-select latest commit so Files + Diff show immediately
+  const lastAutoSwitchedRepo = useRef<string | null>(null)
+  useEffect(() => {
+    if (!repoState || !activeRepoKey) return
+    if (lastAutoSwitchedRepo.current === activeRepoKey) return
+    lastAutoSwitchedRepo.current = activeRepoKey
+    if (repoState.workingFiles.length === 0 && repoState.commits.length > 0) {
+      setSelectedTarget(repoState.commits[0].oid)
+    } else {
+      setSelectedTarget('WORKING_TREE')
+    }
+  }, [repoState, activeRepoKey])
+
+  const isWorkingMode = selectedTarget === 'WORKING_TREE'
+
+  const commitDetailQuery = useQuery({
+    queryKey: ['git-commit-detail', activeRepoKey, selectedTarget],
+    enabled: Boolean(activeRepoKey && !isWorkingMode),
+    staleTime: 60_000,
+    queryFn: () =>
+      getGitCommitDetailFn({
+        data: {
+          repoKey: activeRepoKey!,
+          oid: selectedTarget,
+        },
+      }),
+  })
+
+  const branchesQuery = useQuery({
+    queryKey: ['git-branches', activeRepoKey],
+    enabled: Boolean(activeRepoKey && branchesOpen),
+    staleTime: 15_000,
+    queryFn: () => getGitBranchesFn({ data: { repoKey: activeRepoKey! } }),
+  })
+
+  const activeFiles: GitChangedFile[] = useMemo(() => {
+    if (isWorkingMode) return repoState?.workingFiles ?? []
+    return commitDetailQuery.data?.files ?? []
+  }, [isWorkingMode, repoState?.workingFiles, commitDetailQuery.data?.files])
+
+  // Auto-select first file when switching target or when selected file disappears
+  useEffect(() => {
+    if (activeFiles.length === 0) {
+      setSelectedFilePath(null)
+      return
+    }
+    if (!selectedFilePath || !activeFiles.some((f) => f.path === selectedFilePath)) {
+      const first = activeFiles[0]
+      setSelectedFilePath(first.path)
+      setShowingStagedDiff(first.staged && !first.unstaged)
+    }
+  }, [activeFiles, selectedFilePath])
+
+  const selectedFile = useMemo(
+    () => activeFiles.find((f) => f.path === selectedFilePath) ?? null,
+    [activeFiles, selectedFilePath],
+  )
+
+  // Keep showingStagedDiff valid when a file's staged/unstaged flags change
+  const effectiveStagedDiff = useMemo(() => {
+    if (!isWorkingMode || !selectedFile) return false
+    if (selectedFile.staged && !selectedFile.unstaged) return true
+    if (!selectedFile.staged && selectedFile.unstaged) return false
+    return showingStagedDiff
+  }, [isWorkingMode, selectedFile, showingStagedDiff])
+
+  const diffQuery = useQuery({
+    queryKey: [
+      'git-file-diff',
+      activeRepoKey,
+      isWorkingMode ? 'WORKING' : selectedTarget,
+      selectedFile?.path,
+      effectiveStagedDiff,
+      selectedFile?.untracked ?? false,
+      ignoreWhitespace,
+    ],
+    enabled: Boolean(activeRepoKey && selectedFile),
+    staleTime: 5_000,
+    queryFn: () =>
+      getGitFileDiffFn({
+        data: {
+          repoKey: activeRepoKey!,
+          filePath: selectedFile!.path,
+          commitOid: isWorkingMode ? null : selectedTarget,
+          staged: effectiveStagedDiff,
+          untracked: selectedFile!.untracked,
+          ignoreWhitespace,
+        },
+      }),
+  })
+
+  const recordOutput = useCallback(
+    (res: GitActionResult) => {
+      if (!activeRepoKey) return
+      setOutputLog((prev) => [{ ...res, repoKey: activeRepoKey }, ...prev].slice(0, 40))
+      if (!res.ok) {
+        setOutputOpen(true)
+      }
+    },
+    [activeRepoKey],
+  )
+
+  const refreshGitState = useCallback(() => {
+    if (!activeRepoKey) return
+    queryClient.invalidateQueries({ queryKey: ['git-repo-state', activeRepoKey] })
+    queryClient.invalidateQueries({ queryKey: ['git-file-diff', activeRepoKey] })
+    queryClient.invalidateQueries({ queryKey: ['git-branches', activeRepoKey] })
+    queryClient.invalidateQueries({ queryKey: ['dashboard-snapshot'] })
+  }, [activeRepoKey, queryClient])
+
+  const stageMutation = useMutation({
+    mutationFn: (paths: string[]) =>
+      stageGitFilesFn({ data: { repoKey: activeRepoKey!, paths } }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      refreshGitState()
+    },
+  })
+
+  const unstageMutation = useMutation({
+    mutationFn: (paths: string[]) =>
+      unstageGitFilesFn({ data: { repoKey: activeRepoKey!, paths } }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      refreshGitState()
+    },
+  })
+
+  const discardMutation = useMutation({
+    mutationFn: (file: GitChangedFile) =>
+      discardGitFileFn({
+        data: { repoKey: activeRepoKey!, filePath: file.path, untracked: file.untracked },
+      }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      refreshGitState()
+    },
+  })
+
+  const hunkMutation = useMutation({
+    mutationFn: (vars: { hunk: GitDiffHunk; action: 'stage' | 'unstage' | 'discard' }) =>
+      applyGitHunkFn({
+        data: {
+          repoKey: activeRepoKey!,
+          patchHeader: diffQuery.data?.patchHeader ?? [],
+          hunkRawLines: vars.hunk.rawLines,
+          action: vars.action,
+        },
+      }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      refreshGitState()
+    },
+  })
+
+  const commitMutation = useMutation({
+    mutationFn: (vars: { message: string; amend: boolean }) =>
+      commitGitChangesFn({
+        data: { repoKey: activeRepoKey!, message: vars.message, amend: vars.amend },
+      }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      if (res.ok) {
+        setCommitMsg('')
+        setAmendMode(false)
+        setCommitOpen(false)
+      }
+      refreshGitState()
+    },
+  })
+
+  const remoteOpMutation = useMutation({
+    mutationFn: (op: 'fetch' | 'pull' | 'push') =>
+      runGitRemoteOpFn({ data: { repoKey: activeRepoKey!, op } }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      refreshGitState()
+    },
+  })
+
+  const checkoutMutation = useMutation({
+    mutationFn: (vars: { branch: string; create?: boolean; startPoint?: string }) =>
+      checkoutGitBranchFn({ data: { repoKey: activeRepoKey!, ...vars } }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      if (res.ok) {
+        setNewBranchName('')
+      }
+      refreshGitState()
+    },
+  })
+
+  const deleteBranchMutation = useMutation({
+    mutationFn: (vars: { branch: string; force?: boolean }) =>
+      deleteGitBranchFn({ data: { repoKey: activeRepoKey!, ...vars } }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      refreshGitState()
+    },
+  })
+
+  const busyAction =
+    stageMutation.isPending ||
+    unstageMutation.isPending ||
+    discardMutation.isPending ||
+    hunkMutation.isPending ||
+    commitMutation.isPending ||
+    remoteOpMutation.isPending ||
+    checkoutMutation.isPending ||
+    deleteBranchMutation.isPending
+
+  // Filtered sidebar repo list
+  const filteredSidebarRepos = useMemo(() => {
+    const q = repoFilter.trim().toLowerCase()
+    return sortedRepos.filter((r) => {
+      if (dirtyOnly && (r.local?.dirtyCount ?? 0) === 0) return false
+      if (q && !r.key.toLowerCase().includes(q) && !(r.local?.branch ?? '').toLowerCase().includes(q)) {
+        return false
+      }
+      return true
+    })
+  }, [sortedRepos, repoFilter, dirtyOnly])
+
+  const latestOutput = outputLog[0] ?? null
+
+  const filteredBranches = useMemo(() => {
+    const list = branchesQuery.data ?? []
+    const q = branchFilter.trim().toLowerCase()
+    if (!q) return list
+    return list.filter((b) => b.name.toLowerCase().includes(q))
+  }, [branchesQuery.data, branchFilter])
+
+  if (sortedRepos.length === 0) {
+    return (
+      <div className="flex h-[calc(100vh-58px)] items-center justify-center p-6 text-center text-sm text-slate-400">
+        No local git repositories found in your configured dev folders. Click the{' '}
+        <strong className="mx-1 text-slate-200">folders</strong> button in the top bar to add a dev
+        directory.
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative flex h-[calc(100vh-57px)] w-full overflow-hidden bg-[#0b0e14]">
+      {/* Left Sidebar: Repositories */}
+      {sidebarOpen && (
+        <aside className="flex w-[228px] shrink-0 flex-col border-r border-white/10 bg-[#0e131e]">
+          <div className="flex shrink-0 items-center justify-between gap-1 border-b border-white/8 bg-[#111622] px-2.5 py-1.5">
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+              <FolderGit2 className="h-3.5 w-3.5 text-emerald-400" />
+              Repositories
+              <span className="font-mono text-[10px] font-normal text-slate-500">
+                ({filteredSidebarRepos.length})
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              className="rounded p-0.5 text-slate-500 hover:bg-white/10 hover:text-slate-200"
+              title="Collapse repositories sidebar"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1 border-b border-white/6 bg-[#0b0e14]/70 px-2 py-1.5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={repoFilter}
+                onChange={(e) => setRepoFilter(e.target.value)}
+                placeholder="Filter repos..."
+                className="w-full rounded border border-white/10 bg-[#0e131e] py-0.5 pl-6 pr-5 text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              />
+              {repoFilter && (
+                <button
+                  type="button"
+                  onClick={() => setRepoFilter('')}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setDirtyOnly((v) => !v)}
+              className={cn(
+                'shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium transition',
+                dirtyOnly
+                  ? 'border-amber-500/40 bg-amber-500/20 text-amber-200'
+                  : 'border-white/10 bg-[#0e131e] text-slate-400 hover:text-slate-200',
+              )}
+              title="Show only repos with uncommitted changes"
+            >
+              *
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto py-1 font-mono text-[11.5px]">
+            {filteredSidebarRepos.map((repo) => {
+              const active = repo.key === activeRepoKey
+              const loc = repo.local
+              const dirty = loc?.dirtyCount ?? 0
+              const ahead = loc?.ahead ?? 0
+              const behind = loc?.behind ?? 0
+              return (
+                <button
+                  key={repo.key}
+                  type="button"
+                  onClick={() => onSelectRepoKey(repo.key)}
+                  className={cn(
+                    'flex w-full items-center gap-1.5 px-2.5 py-1 text-left transition',
+                    active
+                      ? 'bg-sky-500/22 text-white'
+                      : 'text-slate-300 hover:bg-white/[0.04]',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'h-1.5 w-1.5 shrink-0 rounded-full',
+                      dirty > 0 ? 'bg-amber-400' : 'bg-emerald-500/50',
+                    )}
+                  />
+                  <span className="truncate font-medium">
+                    {repo.key}
+                    {dirty > 0 && <span className="text-amber-300">*</span>}
+                  </span>
+                  <span className="truncate text-[10px] text-slate-500">
+                    ({loc?.branch ?? '?'})
+                  </span>
+                  {(ahead > 0 || behind > 0) && (
+                    <span className="ml-auto flex shrink-0 items-center gap-0.5 text-[9.5px]">
+                      {ahead > 0 && <span className="text-emerald-400">↑{ahead}</span>}
+                      {behind > 0 && <span className="text-rose-400">↓{behind}</span>}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </aside>
+      )}
+
+      {/* Right Workspace Column */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Compact Git Action Toolbar */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#111622] px-3 py-1.5 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            {!sidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className="rounded border border-white/10 bg-[#0b0e14] p-1 text-slate-400 hover:text-white"
+                title="Show repositories sidebar"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <span className="truncate font-mono text-xs font-bold text-white">
+              {activeRepoKey}
+            </span>
+            {repoState && (
+              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-emerald-200">
+                <GitBranch className="h-3 w-3" />
+                {repoState.branch}
+              </span>
+            )}
+            {repoState && repoState.ahead > 0 && (
+              <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                ↑{repoState.ahead}
+              </span>
+            )}
+            {repoState && repoState.behind > 0 && (
+              <span className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
+                ↓{repoState.behind}
+              </span>
+            )}
+          </div>
+
+          {/* Actions */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => remoteOpMutation.mutate('fetch')}
+              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-white/20 hover:bg-white/5 disabled:opacity-50"
+              title="git fetch --all --prune"
+            >
+              {remoteOpMutation.isPending && remoteOpMutation.variables === 'fetch' ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3 w-3 text-sky-400" />
+              )}
+              Fetch
+            </button>
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => remoteOpMutation.mutate('pull')}
+              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-white/20 hover:bg-white/5 disabled:opacity-50"
+              title="git pull --ff-only"
+            >
+              {remoteOpMutation.isPending && remoteOpMutation.variables === 'pull' ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <ArrowDownToLine className="h-3 w-3 text-emerald-400" />
+              )}
+              Pull
+            </button>
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => remoteOpMutation.mutate('push')}
+              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-white/20 hover:bg-white/5 disabled:opacity-50"
+              title="git push"
+            >
+              {remoteOpMutation.isPending && remoteOpMutation.variables === 'push' ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <ArrowUpFromLine className="h-3 w-3 text-violet-400" />
+              )}
+              Push
+            </button>
+
+            <div className="mx-0.5 h-4 w-px bg-white/10" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setCommitOpen((v) => !v)
+                setBranchesOpen(false)
+              }}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition',
+                commitOpen
+                  ? 'border-emerald-400/50 bg-emerald-500/25 text-emerald-100'
+                  : (repoState?.stagedCount ?? 0) > 0
+                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'border-white/10 bg-[#0b0e14] text-slate-200 hover:border-white/20',
+              )}
+            >
+              <GitCommitHorizontal className="h-3 w-3" />
+              Commit
+              {(repoState?.stagedCount ?? 0) > 0 && (
+                <span className="rounded-full bg-emerald-400/25 px-1.5 font-mono text-[10px]">
+                  {repoState!.stagedCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setBranchesOpen((v) => !v)
+                setCommitOpen(false)
+              }}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition',
+                branchesOpen
+                  ? 'border-sky-400/50 bg-sky-500/20 text-sky-100'
+                  : 'border-white/10 bg-[#0b0e14] text-slate-200 hover:border-white/20',
+              )}
+              title="Browse, checkout, create, or delete branches & tags"
+            >
+              <GitBranch className="h-3 w-3 text-sky-400" />
+              Branches
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOutputOpen((v) => !v)}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition',
+                outputOpen
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-100'
+                  : latestOutput && !latestOutput.ok
+                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+                    : 'border-white/10 bg-[#0b0e14] text-slate-300 hover:border-white/20',
+              )}
+              title="Show Git command output log"
+            >
+              <Terminal className="h-3 w-3" />
+              Output
+              {outputLog.length > 0 && (
+                <span className="font-mono text-[10px] opacity-80">{outputLog.length}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={refreshGitState}
+              disabled={repoStateQuery.isFetching}
+              className="rounded-md border border-white/10 bg-[#0b0e14] p-1 text-slate-400 hover:text-white disabled:opacity-50"
+              title="Refresh git status & graph"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', repoStateQuery.isFetching && 'animate-spin')} />
+            </button>
+
+            {activeRepoKey && (
+              <button
+                type="button"
+                onClick={() => onOpenRepoInspector(activeRepoKey)}
+                className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] text-slate-300 hover:border-white/20 hover:text-white"
+                title="Open GitHub PRs / CI / Deps / Dispatch drawer for this repo"
+              >
+                <Info className="h-3 w-3 text-sky-400" />
+                Repo
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Collapsible Commit Composer Bar */}
+        {commitOpen && (
+          <div className="shrink-0 border-b border-emerald-500/25 bg-[#0e1720] px-3 py-2.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!commitMsg.trim()) return
+                commitMutation.mutate({ message: commitMsg, amend: amendMode })
+              }}
+              className="flex flex-col gap-2 sm:flex-row sm:items-end"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-emerald-200">
+                    Commit to <code className="text-sky-300">{repoState?.branch}</code> (
+                    {repoState?.stagedCount ?? 0} staged file
+                    {(repoState?.stagedCount ?? 0) === 1 ? '' : 's'})
+                  </span>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={amendMode}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setAmendMode(checked)
+                        if (checked && !commitMsg.trim() && repoState?.lastCommitMessage) {
+                          setCommitMsg(repoState.lastCommitMessage)
+                        }
+                      }}
+                      className="rounded border-white/20 bg-[#0b0e14]"
+                    />
+                    Amend last commit
+                  </label>
+                </div>
+                <textarea
+                  rows={2}
+                  value={commitMsg}
+                  onChange={(e) => setCommitMsg(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && commitMsg.trim()) {
+                      e.preventDefault()
+                      commitMutation.mutate({ message: commitMsg, amend: amendMode })
+                    }
+                  }}
+                  placeholder="Commit summary (Ctrl/Cmd+Enter to commit — pre-commit hooks run normally)"
+                  className="w-full rounded-lg border border-white/12 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500/50 focus:outline-none"
+                />
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="submit"
+                  disabled={
+                    commitMutation.isPending ||
+                    !commitMsg.trim() ||
+                    (!amendMode && (repoState?.stagedCount ?? 0) === 0)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/40 hover:bg-emerald-500/35 disabled:opacity-40"
+                >
+                  {commitMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <GitCommitHorizontal className="h-3.5 w-3.5" />
+                  )}
+                  {amendMode ? 'Amend' : 'Commit'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCommitOpen(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Main Resizable 3-Pane SmartGit Layout */}
+        <div ref={mainAreaRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          {/* Top Half: Graph | Files */}
+          <div
+            ref={topRowRef}
+            className="flex min-h-0 overflow-hidden"
+            style={{ height: `${topHeightPct}%` }}
+          >
+            <div className="min-h-0 min-w-0 overflow-hidden" style={{ width: `${graphWidthPct}%` }}>
+              <GitCommitGraph
+                state={repoState}
+                isLoading={repoStateQuery.isLoading}
+                selectedTarget={selectedTarget}
+                allBranches={allBranches}
+                onToggleAllBranches={() => setAllBranches((v) => !v)}
+                onSelectTarget={(target) => {
+                  setSelectedTarget(target)
+                  setSelectedFilePath(null)
+                }}
+                onLoadMore={() => setCommitLimit((n) => n + 150)}
+              />
+            </div>
+
+            {/* Horizontal Drag Handle */}
+            <div
+              onMouseDown={startHorizontalResize}
+              className="w-1 shrink-0 cursor-col-resize bg-white/10 transition hover:bg-sky-500/60"
+              title="Drag to resize Graph / Files"
+            />
+
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+              <GitFilesPane
+                mode={isWorkingMode ? 'working' : 'commit'}
+                files={activeFiles}
+                commitDetail={commitDetailQuery.data}
+                isLoading={isWorkingMode ? repoStateQuery.isLoading : commitDetailQuery.isLoading}
+                selectedFilePath={selectedFilePath}
+                busyAction={busyAction}
+                onSelectFile={(file) => {
+                  setSelectedFilePath(file.path)
+                  if (isWorkingMode) {
+                    setShowingStagedDiff(file.staged && !file.unstaged)
+                  }
+                }}
+                onStageFiles={(paths) => stageMutation.mutate(paths)}
+                onUnstageFiles={(paths) => unstageMutation.mutate(paths)}
+                onDiscardFile={(file) => discardMutation.mutate(file)}
+              />
+            </div>
+          </div>
+
+          {/* Vertical Drag Handle */}
+          <div
+            onMouseDown={startVerticalResize}
+            className="h-1 shrink-0 cursor-row-resize bg-white/10 transition hover:bg-sky-500/60"
+            title="Drag to resize Diff pane"
+          />
+
+          {/* Bottom Half: Full-Width Changes / Diff */}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <GitDiffPane
+              mode={isWorkingMode ? 'working' : 'commit'}
+              file={selectedFile}
+              diff={diffQuery.data}
+              isLoading={diffQuery.isLoading}
+              showingStaged={effectiveStagedDiff}
+              ignoreWhitespace={ignoreWhitespace}
+              busyAction={busyAction}
+              onToggleStagedView={(staged) => setShowingStagedDiff(staged)}
+              onToggleIgnoreWhitespace={() => setIgnoreWhitespace((v) => !v)}
+              onHunkAction={(hunk, action) => hunkMutation.mutate({ hunk, action })}
+            />
+          </div>
+
+          {/* Slide-over Branches & Tags Drawer (hidden behind Branches button) */}
+          {branchesOpen && (
+            <div className="absolute right-0 top-0 z-30 flex h-full w-80 max-w-full flex-col border-l border-white/12 bg-[#0e131e] shadow-2xl">
+              <div className="flex items-center justify-between border-b border-white/8 bg-[#111622] px-3 py-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-white">
+                  <GitBranch className="h-3.5 w-3.5 text-sky-400" />
+                  Branches &amp; Tags
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBranchesOpen(false)}
+                  className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Create branch form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (!newBranchName.trim()) return
+                  checkoutMutation.mutate({ branch: newBranchName.trim(), create: true })
+                }}
+                className="flex items-center gap-1.5 border-b border-white/8 p-2.5"
+              >
+                <input
+                  type="text"
+                  value={newBranchName}
+                  onChange={(e) => setNewBranchName(e.target.value)}
+                  placeholder="New branch from HEAD..."
+                  className="min-w-0 flex-1 rounded border border-white/10 bg-[#0b0e14] px-2 py-1 font-mono text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={checkoutMutation.isPending || !newBranchName.trim()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-500/20 px-2 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/30 disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" />
+                  Create
+                </button>
+              </form>
+
+              {/* Filter */}
+              <div className="border-b border-white/6 px-2.5 py-1.5">
+                <input
+                  type="text"
+                  value={branchFilter}
+                  onChange={(e) => setBranchFilter(e.target.value)}
+                  placeholder="Filter branches / tags..."
+                  className="w-full rounded border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                />
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 text-xs">
+                {branchesQuery.isLoading ? (
+                  <div className="py-8 text-center text-slate-500">Loading refs...</div>
+                ) : (
+                  (['local', 'remote', 'tag'] as const).map((kind) => {
+                    const items = filteredBranches.filter((b) => b.kind === kind)
+                    if (items.length === 0) return null
+                    return (
+                      <div key={kind} className="space-y-1">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          {kind === 'local'
+                            ? `Local Branches (${items.length})`
+                            : kind === 'remote'
+                              ? `Remote Branches (${items.length})`
+                              : `Tags (${items.length})`}
+                        </div>
+                        <div className="space-y-0.5">
+                          {items.map((b) => (
+                            <div
+                              key={`${b.kind}:${b.name}`}
+                              className={cn(
+                                'group flex items-center justify-between gap-1.5 rounded px-2 py-1 font-mono text-[11px]',
+                                b.isCurrent
+                                  ? 'bg-emerald-500/15 text-emerald-200'
+                                  : 'text-slate-300 hover:bg-white/[0.04]',
+                              )}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  {kind === 'tag' ? (
+                                    <Tag className="h-3 w-3 shrink-0 text-amber-400" />
+                                  ) : (
+                                    <GitBranch className="h-3 w-3 shrink-0 text-sky-400" />
+                                  )}
+                                  <span className="truncate">{b.name}</span>
+                                </div>
+                                {(b.ahead > 0 || b.behind > 0) && (
+                                  <div className="ml-4 text-[9.5px]">
+                                    {b.ahead > 0 && (
+                                      <span className="mr-1 text-emerald-400">↑{b.ahead}</span>
+                                    )}
+                                    {b.behind > 0 && (
+                                      <span className="text-rose-400">↓{b.behind}</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1">
+                                {!b.isCurrent && kind !== 'tag' && (
+                                  <button
+                                    type="button"
+                                    disabled={checkoutMutation.isPending}
+                                    onClick={() => {
+                                      if (kind === 'remote') {
+                                        const localName = b.name.includes('/')
+                                          ? b.name.slice(b.name.indexOf('/') + 1)
+                                          : b.name
+                                        checkoutMutation.mutate({
+                                          branch: localName,
+                                          create: true,
+                                          startPoint: b.name,
+                                        })
+                                      } else {
+                                        checkoutMutation.mutate({ branch: b.name })
+                                      }
+                                    }}
+                                    className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-sans text-[10px] text-slate-300 opacity-0 transition hover:bg-sky-500/20 hover:text-sky-200 group-hover:opacity-100"
+                                  >
+                                    Checkout
+                                  </button>
+                                )}
+                                {!b.isCurrent && kind === 'local' && (
+                                  <button
+                                    type="button"
+                                    disabled={deleteBranchMutation.isPending}
+                                    onClick={() =>
+                                      deleteBranchMutation.mutate({ branch: b.name, force: false })
+                                    }
+                                    className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100"
+                                    title="Delete merged local branch (-d)"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Collapsible Bottom Output Drawer (hidden behind Output button) */}
+          {outputOpen && (
+            <div className="absolute bottom-0 left-0 right-0 z-30 flex h-56 flex-col border-t border-white/15 bg-[#0a0d12] shadow-2xl">
+              <div className="flex shrink-0 items-center justify-between border-b border-white/8 bg-[#111622] px-3 py-1.5">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+                  <Terminal className="h-3.5 w-3.5 text-amber-400" />
+                  Git Output ({outputLog.length})
+                </span>
+                <div className="flex items-center gap-2">
+                  {outputLog.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOutputLog([])}
+                      className="text-[10px] text-slate-400 hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setOutputOpen(false)}
+                    className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 font-mono text-[11px]">
+                {outputLog.length === 0 ? (
+                  <p className="text-slate-500">
+                    No git commands run in this session yet. Fetch, Pull, Push, Stage, Commit, or
+                    Checkout actions will log here.
+                  </p>
+                ) : (
+                  outputLog.map((entry, idx) => (
+                    <div
+                      key={`${entry.ranAt}-${idx}`}
+                      className={cn(
+                        'rounded border p-2',
+                        entry.ok
+                          ? 'border-white/8 bg-[#111622]/60'
+                          : 'border-rose-500/30 bg-rose-500/[0.08]',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="flex items-center gap-1.5 font-semibold">
+                          {entry.ok ? (
+                            <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <XCircle className="h-3 w-3 text-rose-400" />
+                          )}
+                          <span className="text-sky-300">[{entry.repoKey}]</span>
+                          <span className="text-slate-100">$ {entry.command}</span>
+                        </span>
+                        <span className="shrink-0 text-[10px] text-slate-500">
+                          exit {entry.exitCode} · {entry.durationMs}ms ·{' '}
+                          {formatRelativeTime(entry.ranAt)}
+                        </span>
+                      </div>
+                      {(entry.stdout || entry.stderr) && (
+                        <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap text-[10.5px] text-slate-300">
+                          {[entry.stdout, entry.stderr].filter(Boolean).join('\n')}
+                        </pre>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

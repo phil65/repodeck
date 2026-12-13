@@ -52,3 +52,75 @@
 .react-flow__attribution {
   display: none !important;
 }
+
+/* Git Diff syntax highlighting (GitHub Dark / Tokyo Night inspired) */
+.git-diff-code .hljs-comment,
+.git-diff-code .hljs-quote {
+  color: #6b7b93;
+  font-style: italic;
+}
+
+.git-diff-code .hljs-keyword,
+.git-diff-code .hljs-selector-tag,
+.git-diff-code .hljs-subst,
+.git-diff-code .hljs-meta-keyword {
+  color: #f472b6;
+}
+
+.git-diff-code .hljs-string,
+.git-diff-code .hljs-doctag,
+.git-diff-code .hljs-regexp {
+  color: #86efac;
+}
+
+.git-diff-code .hljs-title,
+.git-diff-code .hljs-section,
+.git-diff-code .hljs-selector-id {
+  color: #93c5fd;
+}
+
+.git-diff-code .hljs-type,
+.git-diff-code .hljs-built_in,
+.git-diff-code .hljs-class .hljs-title,
+.git-diff-code .hljs-title.class_ {
+  color: #fcd34d;
+}
+
+.git-diff-code .hljs-number,
+.git-diff-code .hljs-literal,
+.git-diff-code .hljs-variable,
+.git-diff-code .hljs-template-variable,
+.git-diff-code .hljs-tag .hljs-attr,
+.git-diff-code .hljs-attr {
+  color: #7dd3fc;
+}
+
+.git-diff-code .hljs-symbol,
+.git-diff-code .hljs-bullet,
+.git-diff-code .hljs-meta {
+  color: #c4b5fd;
+}
+
+.git-diff-code .hljs-property,
+.git-diff-code .hljs-attribute {
+  color: #bae6fd;
+}
+
+.git-diff-code .hljs-tag,
+.git-diff-code .hljs-name {
+  color: #7dd3fc;
+}
+
+.git-diff-code .hljs-params {
+  color: #fdba74;
+}
+
+.git-diff-filler {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.015),
+    rgba(255, 255, 255, 0.015) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}

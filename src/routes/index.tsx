@@ -9,6 +9,7 @@ import {
   Clock,
   Cloud,
   FolderGit2,
+  GitBranch,
   GitPullRequest,
   Layers,
   LayoutGrid,
@@ -32,6 +33,7 @@ import { DepGraphView } from '../components/DepGraphView'
 import { DepsView } from '../components/DepsView'
 import { DispatchModal } from '../components/DispatchModal'
 import { FilterBar } from '../components/FilterBar'
+import { GitWorkbench } from '../components/GitWorkbench'
 import { KpiStrip } from '../components/KpiStrip'
 import { RepoDrawer } from '../components/RepoDrawer'
 import { RepoTable } from '../components/RepoTable'
@@ -307,6 +309,12 @@ function DashboardPage() {
     return sum
   }, [depsSnapshot, filteredRepos])
 
+  const localRepos = useMemo(() => allRepos.filter((r) => Boolean(r.local)), [allRepos])
+  const dirtyReposCount = useMemo(
+    () => localRepos.filter((r) => (r.local?.dirtyCount ?? 0) > 0).length,
+    [localRepos],
+  )
+
   const tabs: Array<{
     id: DashboardView
     label: string
@@ -325,6 +333,17 @@ function DashboardPage() {
       label: 'Activity',
       icon: <Clock className="h-3.5 w-3.5" />,
     },
+    ...(!isServerMirror
+      ? [
+          {
+            id: 'git' as const,
+            label: 'Git',
+            icon: <GitBranch className="h-3.5 w-3.5" />,
+            badge: dirtyReposCount > 0 ? dirtyReposCount : undefined,
+            badgeTone: 'bg-amber-500/20 text-amber-300',
+          },
+        ]
+      : []),
     {
       id: 'graph',
       label: 'Dep Graph',
@@ -544,7 +563,15 @@ function DashboardPage() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 sm:px-6">
+      {activeView === 'git' && !isServerMirror ? (
+        <GitWorkbench
+          localRepos={localRepos}
+          selectedRepoKey={search.gitRepo}
+          onSelectRepoKey={(gitRepo) => updateSearch({ gitRepo })}
+          onOpenRepoInspector={(repoKey) => updateSearch({ repo: repoKey })}
+        />
+      ) : (
+        <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 sm:px-6">
         {snapshot?.githubError && (
           <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
@@ -707,7 +734,8 @@ function DashboardPage() {
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
           />
         )}
-      </main>
+        </main>
+      )}
 
       {/* Slide-over Repo Inspector */}
       <RepoDrawer
@@ -738,6 +766,9 @@ function DashboardPage() {
           setActiveRunId(runId)
           setRunDrawerOpen(true)
         }}
+        onOpenInGit={(repoKey) =>
+          updateSearch({ view: 'git', gitRepo: repoKey, repo: undefined })
+        }
       />
       <WorkspacesModal
         open={workspacesOpen}

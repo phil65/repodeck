@@ -7,6 +7,7 @@ import {
   CircleDot,
   ExternalLink,
   FolderGit2,
+  GitBranch,
   GitCommitHorizontal,
   GitPullRequest,
   Loader2,
@@ -60,6 +61,7 @@ interface RepoDrawerProps {
   onFocusTree: (repoKey: string) => void
   onDispatch: (draft: DispatchDraft) => void
   onOpenRun: (runId: string) => void
+  onOpenInGit?: (repoKey: string) => void
 }
 
 export function RepoDrawer({
@@ -73,6 +75,7 @@ export function RepoDrawer({
   onFocusTree,
   onDispatch,
   onOpenRun,
+  onOpenInGit,
 }: RepoDrawerProps) {
   const queryClient = useQueryClient()
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null)
@@ -216,6 +219,16 @@ export function RepoDrawer({
             >
               <Network className="h-3.5 w-3.5" />
               Focus dep tree
+            </button>
+          )}
+          {!isServerMirror && repo.local && onOpenInGit && (
+            <button
+              type="button"
+              onClick={() => onOpenInGit(repo.key)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-200 hover:bg-emerald-500/25"
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              Git
             </button>
           )}
           <button

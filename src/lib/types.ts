@@ -216,6 +216,7 @@ export interface RepoDetail {
 export const dashboardViewSchema = z.enum([
   'overview',
   'activity',
+  'git',
   'graph',
   'deps',
   'watchers',
@@ -299,6 +300,7 @@ export const dashboardSearchSchema = z.object({
   bots: z.boolean().optional().catch(undefined),
   q: z.string().optional().catch(undefined),
   repo: z.string().optional().catch(undefined),
+  gitRepo: z.string().optional().catch(undefined),
 })
 
 export type DashboardSearch = z.infer<typeof dashboardSearchSchema>
