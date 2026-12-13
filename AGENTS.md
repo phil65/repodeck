@@ -1,0 +1,48 @@
+# AGENTS.md
+
+Local-first dashboard over a workspace of git repos: forge and CI state, dependencies, upstream
+watchers, agent dispatch. TanStack Start app plus an MCP server. Features: `README.md`; direction:
+`ROADMAP.md`; the `.repodeck.toml` format: `SPEC.md`.
+
+## Commands
+
+```bash
+bun install
+bun run dev              # http://localhost:3000
+bunx tsc --noEmit        # leaves out tests/
+bun test
+bun run build            # also regenerates src/routeTree.gen.ts
+bun run gen:schema       # after changing src/lib/manifest-schema.ts
+```
+
+There is no CI: run the type check, the tests and the build before pushing. To try the app without
+touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
+
+## Layout
+
+- `src/server/`: the work. `collector.ts` builds the dashboard snapshot; `deps.ts`, `watchers.ts`,
+  `agent-setup.ts`, `activity.ts` and `quota.ts` are one sensor each; `forges.ts` talks to forges
+  through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent runners.
+- `src/server/mcp-server.ts`: the MCP tools, served by `scripts/mcp-stdio.ts` and `/api/mcp`.
+- `src/functions/`: thin TanStack server functions (zod validation, then a call into `src/server/`).
+- `src/lib/`: types and pure logic shared with the browser. `src/components/`, `src/routes/`: the UI.
+
+## Rules
+
+- Components import from `src/server/` with `import type` only; calls go through `src/functions/`.
+- **A failed check is never shown as "ok".** Report it (`unchecked` deps, watcher status `error`).
+  Cached data may show known drift, but it can't vouch for "up to date".
+- Changed the shape of a cached snapshot? Bump its cache key (`dashboard_snapshot_vN`, ...), or old
+  cache files reach code that expects the new fields.
+- JSON stores have several writers (web UI and stdio MCP server): go through `json-store.ts`.
+- Every `fetch` gets an `AbortSignal.timeout`.
+- Secrets stay on the server: no tokens, env values, headers or command arguments in what server
+  functions and MCP tools return. Files are served from a list, never by a path from the client.
+- Sensing is plain code without LLM calls; agents only get dispatched for reasoning and editing.
+- `effect` is used for T3's native RPC only (`t3-native.ts`): T3 speaks Effect RPC. Its `rpc` module
+  is marked unstable, hence the `~` version range.
+- Tests set `REPODECK_CACHE_DIR` and `REPODECK_ROOT` to temp folders and restore them.
+
+## Deployment
+
+`scripts/deploy.sh` deploys `origin/main` to the tailnet server. Run it only when asked.
