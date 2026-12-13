@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.phil65/repodeck",
+  "title": "RepoDeck",
+  "description": "Workspace health of local git repos: CI, dependencies, upstream drift and agent dispatch.",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/phil65/repodeck#readme",
+  "repository": {
+    "url": "https://github.com/phil65/repodeck",
+    "source": "github"
+  }
+}

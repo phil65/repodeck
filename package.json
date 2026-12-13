@@ -1,5 +1,6 @@
 {
   "name": "repodeck",
+  "mcpName": "io.github.phil65/repodeck",
   "private": true,
   "type": "module",
   "imports": {
