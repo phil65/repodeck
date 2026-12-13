@@ -39,6 +39,7 @@ const storedT3RunnerSchema = z.object({
   scopes: z.array(z.string()).default([]),
   access: t3AccessLevelSchema,
   clientId: z.string().min(1),
+  autoRenewLocal: z.boolean().optional(),
   enabled: z.boolean().default(true),
   createdAt: z.string(),
 })
@@ -153,6 +154,7 @@ export function toRunnerSummary(runner: StoredRunner): RunnerSummary {
     expiresAt: runner.expiresAt,
     clientId: runner.clientId,
     scopes: runner.scopes,
+    autoRenewLocal: runner.autoRenewLocal,
     enabled: runner.enabled,
     createdAt: runner.createdAt,
   }
@@ -220,13 +222,14 @@ export async function savePairedT3Runner(input: {
   scopes: string[]
   access: T3RunnerSummary['access']
   clientId: string
+  autoRenewLocal?: boolean
 }): Promise<T3RunnerSummary> {
   const runners = await loadStoredRunners()
   const existingIdx = runners.findIndex(
     (r) => r.kind === 't3' && r.environmentId === input.environmentId,
   )
-  const id =
-    existingIdx >= 0 ? runners[existingIdx].id : `t3-${crypto.randomBytes(4).toString('hex')}`
+  const existing = existingIdx >= 0 ? runners[existingIdx] : null
+  const id = existing ? existing.id : `t3-${crypto.randomBytes(4).toString('hex')}`
 
   const next: StoredT3Runner = {
     id,
@@ -239,9 +242,11 @@ export async function savePairedT3Runner(input: {
     scopes: input.scopes,
     access: input.access,
     clientId: input.clientId,
+    autoRenewLocal:
+      input.autoRenewLocal ??
+      (existing?.kind === 't3' ? existing.autoRenewLocal : undefined),
     enabled: true,
-    createdAt:
-      existingIdx >= 0 ? runners[existingIdx].createdAt : new Date().toISOString(),
+    createdAt: existing ? existing.createdAt : new Date().toISOString(),
   }
 
   if (existingIdx >= 0) {

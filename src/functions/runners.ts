@@ -18,17 +18,79 @@ import {
   savePairedT3Runner,
   updateAgentRun,
   upsertAcpRunner,
+  type StoredT3Runner,
 } from '../server/runners'
 import {
+  createLocalT3PairingCode,
   discoverT3Environments,
   getT3Session,
   interruptT3Thread,
+  isLoopbackT3Url,
   launchT3Thread,
   pairT3Environment,
   pollT3Thread,
   revokeT3Token,
   sendT3ThreadMessage,
+  type T3McpSession,
 } from '../server/t3-client'
+
+const RENEW_WINDOW_MS = 24 * 60 * 60 * 1000
+
+async function renewLocalT3Runner(runner: StoredT3Runner): Promise<StoredT3Runner> {
+  if (!isLoopbackT3Url(runner.baseUrl)) {
+    throw new Error('Auto-renewal via local t3 CLI is only available for loopback URLs')
+  }
+  const code = await createLocalT3PairingCode({ ttl: '5m', label: 'repodeck' })
+  const creds = await pairT3Environment({
+    baseUrl: runner.baseUrl,
+    pairingCode: code,
+    access: runner.access,
+    clientName: 'repodeck',
+  })
+  await savePairedT3Runner({
+    label: runner.label,
+    ...creds,
+    autoRenewLocal: true,
+  })
+  const reloaded = await getStoredRunner(runner.id)
+  if (reloaded && reloaded.kind === 't3') return reloaded
+  return { ...runner, ...creds, autoRenewLocal: true }
+}
+
+async function withFreshT3Session<T>(
+  runner: StoredT3Runner,
+  fn: (session: T3McpSession, activeRunner: StoredT3Runner) => Promise<T>,
+): Promise<T> {
+  let active = runner
+  const expMs = Date.parse(active.expiresAt)
+  if (
+    active.autoRenewLocal &&
+    isLoopbackT3Url(active.baseUrl) &&
+    Number.isFinite(expMs) &&
+    expMs - Date.now() < RENEW_WINDOW_MS
+  ) {
+    try {
+      active = await renewLocalT3Runner(active)
+    } catch {
+      // Fall through and try existing token first
+    }
+  }
+
+  try {
+    return await fn(getT3Session(active.baseUrl, active.accessToken), active)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (
+      active.autoRenewLocal &&
+      isLoopbackT3Url(active.baseUrl) &&
+      (msg.includes('HTTP 401') || msg.includes('rejected the credential'))
+    ) {
+      const renewed = await renewLocalT3Runner(active)
+      return fn(getT3Session(renewed.baseUrl, renewed.accessToken), renewed)
+    }
+    throw err
+  }
+}
 
 export const getRunners = createServerFn({ method: 'GET' }).handler(async () => {
   return listRunnerSummaries()
@@ -62,6 +124,7 @@ export const pairT3RunnerFn = createServerFn({ method: 'POST' })
       baseUrl: z.string().url(),
       pairingCode: z.string().min(4),
       access: t3AccessLevelSchema.optional(),
+      autoRenewLocal: z.boolean().optional(),
     }),
   )
   .handler(async ({ data }) => {
@@ -74,6 +137,37 @@ export const pairT3RunnerFn = createServerFn({ method: 'POST' })
     const saved = await savePairedT3Runner({
       label: data.label,
       ...creds,
+      autoRenewLocal: data.autoRenewLocal ?? isLoopbackT3Url(creds.baseUrl),
+    })
+    const runners = await listRunnerSummaries()
+    return { runner: saved, runners }
+  })
+
+export const autoPairLocalT3Fn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      label: z.string().min(1),
+      baseUrl: z.string().url(),
+      access: t3AccessLevelSchema.optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    if (!isLoopbackT3Url(data.baseUrl)) {
+      throw new Error(
+        'Auto-pairing via local `t3` CLI only works for loopback URLs (http://127.0.0.1:3773). For remote hubs, paste a pairing code or link them as peers to your local T3 hub.',
+      )
+    }
+    const code = await createLocalT3PairingCode({ ttl: '5m', label: 'repodeck' })
+    const creds = await pairT3Environment({
+      baseUrl: data.baseUrl,
+      pairingCode: code,
+      access: data.access ?? 'auto',
+      clientName: 'repodeck',
+    })
+    const saved = await savePairedT3Runner({
+      label: data.label,
+      ...creds,
+      autoRenewLocal: true,
     })
     const runners = await listRunnerSummaries()
     return { runner: saved, runners }
@@ -165,12 +259,11 @@ export const discoverT3HubFn = createServerFn({ method: 'GET' })
     if (!runner || runner.kind !== 't3') {
       throw new Error(`T3 runner "${data.runnerId}" not found`)
     }
-    const session = getT3Session(runner.baseUrl, runner.accessToken)
     try {
-      const { environments, projectsByEnv, providersByEnv } = await discoverT3Environments(
-        session,
-        runner.environmentId,
-        runner.label,
+      const { environments, projectsByEnv, providersByEnv } = await withFreshT3Session(
+        runner,
+        (session, active) =>
+          discoverT3Environments(session, active.environmentId, active.label),
       )
       return {
         runnerId: runner.id,
@@ -293,23 +386,24 @@ export const dispatchT3TaskFn = createServerFn({ method: 'POST' })
     if (!runner || runner.kind !== 't3') {
       throw new Error(`T3 runner "${data.runnerId}" not found`)
     }
-    const session = getT3Session(runner.baseUrl, runner.accessToken)
-    const launched = await launchT3Thread(session, {
-      environmentId: data.environmentId,
-      isHub: data.isHub,
-      projectId: data.projectId ?? null,
-      scratch: data.workspaceStrategy === 'scratch' || !data.projectId,
-      workspaceStrategy: data.workspaceStrategy,
-      baseRef: data.baseRef ?? null,
-      modelSelection: data.modelSelection
-        ? {
-            instanceId: data.modelSelection.instanceId,
-            model: data.modelSelection.model,
-          }
-        : null,
-      title: data.title,
-      message: data.prompt,
-    })
+    const launched = await withFreshT3Session(runner, (session) =>
+      launchT3Thread(session, {
+        environmentId: data.environmentId,
+        isHub: data.isHub,
+        projectId: data.projectId ?? null,
+        scratch: data.workspaceStrategy === 'scratch' || !data.projectId,
+        workspaceStrategy: data.workspaceStrategy,
+        baseRef: data.baseRef ?? null,
+        modelSelection: data.modelSelection
+          ? {
+              instanceId: data.modelSelection.instanceId,
+              model: data.modelSelection.model,
+            }
+          : null,
+        title: data.title,
+        message: data.prompt,
+      }),
+    )
 
     const fallbackLink = `${runner.baseUrl}/threads/${launched.threadId}`
     return createAgentRun({
@@ -380,14 +474,15 @@ export const pollT3RunFn = createServerFn({ method: 'GET' })
       }
     }
 
-    const session = getT3Session(runner.baseUrl, runner.accessToken)
     const isHub = !run.t3EnvironmentId || run.t3EnvironmentId === runner.environmentId
     try {
-      const polled = await pollT3Thread(session, {
-        environmentId: run.t3EnvironmentId,
-        isHub,
-        threadId: run.t3ThreadId,
-      })
+      const polled = await withFreshT3Session(runner, (session) =>
+        pollT3Thread(session, {
+          environmentId: run.t3EnvironmentId,
+          isHub,
+          threadId: run.t3ThreadId!,
+        }),
+      )
 
       const nextStatus = inferRunStatusFromT3(
         polled.threadStatus,
@@ -445,14 +540,15 @@ export const sendT3FollowUpFn = createServerFn({ method: 'POST' })
     if (!runner || runner.kind !== 't3') {
       throw new Error('T3 runner not found')
     }
-    const session = getT3Session(runner.baseUrl, runner.accessToken)
     const isHub = !run.t3EnvironmentId || run.t3EnvironmentId === runner.environmentId
-    const res = await sendT3ThreadMessage(session, {
-      environmentId: run.t3EnvironmentId,
-      isHub,
-      threadId: run.t3ThreadId,
-      message: data.message,
-    })
+    const res = await withFreshT3Session(runner, (session) =>
+      sendT3ThreadMessage(session, {
+        environmentId: run.t3EnvironmentId,
+        isHub,
+        threadId: run.t3ThreadId!,
+        message: data.message,
+      }),
+    )
     return updateAgentRun(run.id, {
       status: 'running',
       t3RunId: res.runId ?? run.t3RunId,
@@ -477,14 +573,15 @@ export const interruptT3RunFn = createServerFn({ method: 'POST' })
     if (!runner || runner.kind !== 't3') {
       throw new Error('T3 runner not found')
     }
-    const session = getT3Session(runner.baseUrl, runner.accessToken)
     const isHub = !run.t3EnvironmentId || run.t3EnvironmentId === runner.environmentId
-    await interruptT3Thread(session, {
-      environmentId: run.t3EnvironmentId,
-      isHub,
-      threadId: run.t3ThreadId,
-      runId: run.t3RunId,
-      force: data.force ?? false,
-    })
+    await withFreshT3Session(runner, (session) =>
+      interruptT3Thread(session, {
+        environmentId: run.t3EnvironmentId,
+        isHub,
+        threadId: run.t3ThreadId!,
+        runId: run.t3RunId,
+        force: data.force ?? false,
+      }),
+    )
     return updateAgentRun(run.id, { status: 'cancelled' })
   })

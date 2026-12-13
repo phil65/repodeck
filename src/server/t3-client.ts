@@ -9,7 +9,9 @@
  *   automatic single reopen on 404, JSON + SSE decoding, and no `Origin` header.
  */
 
+import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
+import { promisify } from 'node:util'
 import type {
   T3AccessLevel,
   T3EnvironmentInfo,
@@ -18,6 +20,8 @@ import type {
   T3ProviderInfo,
   T3ThreadItemSummary,
 } from '../lib/runner-types'
+
+const execFileAsync = promisify(execFile)
 
 export const T3_MCP_PROTOCOL_VERSION = '2025-06-18'
 const DEFAULT_CLIENT_NAME = 'repodeck'
@@ -54,6 +58,60 @@ export interface T3PairedCredentials {
 export function normalizeT3BaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, '')
   return trimmed.endsWith('/mcp') ? trimmed.slice(0, -4) : trimmed
+}
+
+export function isLoopbackT3Url(rawUrl: string): boolean {
+  try {
+    const u = new URL(normalizeT3BaseUrl(rawUrl))
+    const host = u.hostname.toLowerCase()
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Mints a short-lived one-time pairing code from the local `t3` CLI without touching
+ * `~/.t3/userdata` directly. Only intended for loopback T3 servers owned by the local user.
+ */
+export async function createLocalT3PairingCode(opts?: {
+  ttl?: string
+  label?: string
+}): Promise<string> {
+  const args = [
+    'auth',
+    'pairing',
+    'create',
+    '--ttl',
+    opts?.ttl ?? '5m',
+    '--label',
+    opts?.label ?? 'repodeck',
+    '--json',
+  ]
+  let stdout = ''
+  try {
+    const res = await execFileAsync('t3', args, { timeout: 10_000 })
+    stdout = res.stdout.trim()
+  } catch (err: any) {
+    const detail = [err?.stderr, err?.stdout, err?.message].filter(Boolean).join(' ').trim()
+    throw new Error(`Failed to run "t3 auth pairing create --json": ${detail}`)
+  }
+
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(stdout) as Record<string, unknown>
+  } catch {
+    throw new Error(`Unexpected non-JSON output from t3 CLI: ${stdout.slice(0, 200)}`)
+  }
+  const code =
+    (typeof parsed.credential === 'string' && parsed.credential) ||
+    (typeof parsed.code === 'string' && parsed.code) ||
+    (typeof parsed.token === 'string' && parsed.token) ||
+    ''
+  if (!code) {
+    throw new Error(`t3 CLI JSON output did not contain a "credential" field`)
+  }
+  return code
 }
 
 export function parseT3ApprovalCode(

@@ -9,12 +9,14 @@ import {
   Plus,
   RefreshCw,
   Server,
+  Sparkles,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
+  autoPairLocalT3Fn,
   discoverT3HubFn,
   getRunners,
   pairT3RunnerFn,
@@ -202,6 +204,16 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
     onError: (err) => setFormError(err instanceof Error ? err.message : String(err)),
   })
 
+  const autoPairT3Mutation = useMutation({
+    mutationFn: autoPairLocalT3Fn,
+    onSuccess: ({ runners }) => {
+      queryClient.setQueryData(['runners-list'], runners)
+      setT3Code('')
+      setFormError(null)
+    },
+    onError: (err) => setFormError(err instanceof Error ? err.message : String(err)),
+  })
+
   const removeMutation = useMutation({
     mutationFn: removeRunnerFn,
     onSuccess: (updated) => {
@@ -327,9 +339,20 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
                         </span>
                         <span className="font-semibold text-slate-100">{r.label}</span>
                         {r.kind === 't3' && (
-                          <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                            {r.access}
-                          </span>
+                          <>
+                            <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                              {r.access}
+                            </span>
+                            {r.autoRenewLocal && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300"
+                                title="Token auto-renews via local t3 CLI before 30-day expiry or on 401"
+                              >
+                                <Sparkles className="h-2.5 w-2.5" />
+                                auto-renew
+                              </span>
+                            )}
+                          </>
                         )}
                         {r.kind === 'acp' && r.hasToken && (
                           <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
@@ -451,12 +474,14 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
             {addKind === 't3' ? (
               <form onSubmit={handlePairT3} className="space-y-3">
                 <p className="text-[11px] text-slate-400">
-                  Pair once with any T3 Code hub using a one-time code from{' '}
+                  Paired OAuth tokens last <strong className="text-slate-200">30 days</strong>. For
+                  a local T3 server, click <strong className="text-violet-200">Auto-Pair Local</strong>{' '}
+                  — RepoDeck runs{' '}
                   <code className="rounded bg-white/6 px-1 py-0.5 text-violet-300">
-                    t3 auth pairing create
+                    t3 auth pairing create --json
                   </code>{' '}
-                  (or <em>Settings → Sharing &amp; access</em>). RepoDeck automatically discovers
-                  all linked peer machines on that hub.
+                  and silently auto-renews before expiry. Any remote machines linked to that local
+                  hub are discovered automatically.
                 </p>
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -489,13 +514,13 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                      One-time Pairing / Approval Code
+                      Pairing / Approval Code (remote hubs only)
                     </label>
                     <input
                       type="text"
                       value={t3Code}
                       onChange={(e) => setT3Code(e.target.value)}
-                      placeholder="AUTO-XXXX… or pairing code"
+                      placeholder="Not needed for Auto-Pair Local"
                       className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-violet-500/50"
                     />
                   </div>
@@ -523,10 +548,33 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
                   </div>
                 )}
 
-                <div className="flex justify-end">
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={autoPairT3Mutation.isPending || pairT3Mutation.isPending}
+                    onClick={() => {
+                      setFormError(null)
+                      autoPairT3Mutation.mutate({
+                        data: {
+                          label: t3Label.trim() || 'Local T3 Hub',
+                          baseUrl: t3Url.trim(),
+                          access: t3Access,
+                        },
+                      })
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 px-3.5 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/40 transition hover:bg-emerald-500/30 disabled:opacity-50"
+                    title="Mint a local code with `t3 auth pairing create --json` and enable silent auto-renewal"
+                  >
+                    {autoPairT3Mutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    Auto-Pair Local (no code needed)
+                  </button>
                   <button
                     type="submit"
-                    disabled={pairT3Mutation.isPending}
+                    disabled={pairT3Mutation.isPending || autoPairT3Mutation.isPending}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/25 px-3.5 py-1.5 text-xs font-semibold text-violet-100 ring-1 ring-violet-400/40 transition hover:bg-violet-500/35 disabled:opacity-50"
                   >
                     {pairT3Mutation.isPending ? (
@@ -534,7 +582,7 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
                     ) : (
                       <Cpu className="h-3.5 w-3.5" />
                     )}
-                    Pair T3 Hub
+                    Pair with Code
                   </button>
                 </div>
               </form>

@@ -39,6 +39,8 @@ export interface T3RunnerSummary {
   expiresAt: string
   clientId: string
   scopes: string[]
+  /** When true (local loopback T3), RepoDeck auto-renews via `t3 auth pairing create --json` on expiry/401. */
+  autoRenewLocal?: boolean
   enabled: boolean
   createdAt: string
 }
