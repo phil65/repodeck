@@ -1,5 +1,6 @@
 import {
   Archive,
+  Bot,
   GitBranch,
   Network,
   RotateCcw,
@@ -365,6 +366,21 @@ export function FilterBar({
             </button>
           </>
         )}
+
+        <button
+          type="button"
+          onClick={() => onToggleAttention('agents')}
+          title="No AGENTS.md, or instructions and skills that not every agent finds"
+          className={cn(
+            'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition',
+            attention.includes('agents')
+              ? 'border-amber-500/50 bg-amber-500/20 text-amber-200'
+              : 'border-white/8 bg-[#0b0e14] text-slate-400 hover:text-slate-200',
+          )}
+        >
+          <Bot className="h-3 w-3" />
+          Agent setup
+        </button>
       </div>
     </div>
   )

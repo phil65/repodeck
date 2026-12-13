@@ -97,6 +97,40 @@ export interface CommitSummary {
   url: string
 }
 
+export interface AgentSetupFile {
+  /** Path relative to the repo root */
+  path: string
+  lines: number
+  /** Repo-relative target when the file is a symlink */
+  linkTo: string | null
+}
+
+export interface AgentSkill {
+  name: string
+  description: string | null
+  /** Repo-relative path of its SKILL.md */
+  path: string
+  /** Folders it was found in: `.agents/skills`, `.claude/skills`, or `skills` (published) */
+  locations: string[]
+}
+
+export interface AgentMcpServer {
+  name: string
+  transport: string
+  /** Command name or URL host; never args, env, headers or paths, which can hold secrets */
+  target: string | null
+}
+
+/** Files that set a repo up for coding agents, by conventions most agents share. */
+export interface AgentSetup {
+  instructions: AgentSetupFile[]
+  skills: AgentSkill[]
+  mcpServers: AgentMcpServer[]
+  plans: AgentSetupFile[]
+  /** Places where agents would see nothing, or different things */
+  warnings: string[]
+}
+
 export interface RepoRecord {
   /** Canonical lowercase key: `owner/repo` (or `host/owner/repo` on cross-host collision) */
   key: string
@@ -147,6 +181,8 @@ export interface RepoRecord {
 
   /** Local workspace state (null if not cloned in workspace root) */
   local: LocalGitInfo | null
+  /** Null if not cloned in workspace root */
+  agentSetup: AgentSetup | null
 }
 
 export interface StackSummary {
@@ -284,6 +320,7 @@ export const attentionFilterSchema = z.enum([
   'issues',
   'dirty',
   'behind',
+  'agents',
 ])
 export type AttentionFilter = z.infer<typeof attentionFilterSchema>
 

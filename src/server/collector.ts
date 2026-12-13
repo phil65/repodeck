@@ -1,5 +1,6 @@
 import { getReachable } from '../lib/graph'
 import { loadAccounts, parseOwnerUrlMeta } from './accounts'
+import { scanAgentSetup } from './agent-setup'
 import { readCache, writeCache } from './cache'
 import { getWorkspaceRoot, SNAPSHOT_TTL_MS } from './config'
 import { syncForgeAccount } from './forges'
@@ -156,7 +157,7 @@ function computeStacks(repos: RepoRecord[]): {
   return { stacks, repoStacks }
 }
 
-const DASHBOARD_CACHE_KEY = 'dashboard_snapshot_v4'
+const DASHBOARD_CACHE_KEY = 'dashboard_snapshot_v5'
 let inFlightDashboard: Promise<DashboardSnapshot> | null = null
 
 /**
@@ -293,7 +294,7 @@ async function computeDashboardSnapshot(options?: {
       let unreleasedCommits = remote?.unreleasedCommits ?? null
       let unreleasedCapped = remote?.unreleasedCapped ?? false
 
-      const [exactUnreleased, manifestRes] = await Promise.all([
+      const [exactUnreleased, manifestRes, agentSetup] = await Promise.all([
         unreleasedCapped && remote?.latestRelease?.commitOid && remote.headCommit?.oid
           ? countLocalCommitsBetween(
               local.localPath,
@@ -302,6 +303,7 @@ async function computeDashboardSnapshot(options?: {
             )
           : Promise.resolve(null),
         readRepoManifest(local.localPath),
+        scanAgentSetup(local.localPath),
       ])
 
       if (exactUnreleased !== null) {
@@ -356,6 +358,7 @@ async function computeDashboardSnapshot(options?: {
         openIssueCount: remote?.openIssueCount ?? 0,
         openIssues: (remote?.openIssues ?? []).map((iss) => ({ ...iss, repoKey: key })),
         local: local.git,
+        agentSetup,
       }
     }),
   )
@@ -407,6 +410,7 @@ async function computeDashboardSnapshot(options?: {
         openIssueCount: remote.openIssueCount,
         openIssues: remote.openIssues.map((iss) => ({ ...iss, repoKey: key })),
         local: null,
+        agentSetup: null,
       })
     }
   }

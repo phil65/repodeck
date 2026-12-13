@@ -252,7 +252,7 @@ function DashboardPage() {
     queryText,
   ])
 
-  // Step 2: Apply attention filters (failing, unreleased, prs, issues, dirty, behind)
+  // Step 2: Apply attention filters (failing, unreleased, prs, issues, dirty, behind, agents)
   const filteredRepos = useMemo(() => {
     if (activeAttention.length === 0) return structurallyFilteredRepos
     return structurallyFilteredRepos.filter((r) =>
@@ -272,6 +272,8 @@ function DashboardPage() {
             return (r.local?.dirtyCount ?? 0) > 0
           case 'behind':
             return (r.local?.behind ?? 0) > 0
+          case 'agents':
+            return (r.agentSetup?.warnings.length ?? 0) > 0
           default:
             return true
         }

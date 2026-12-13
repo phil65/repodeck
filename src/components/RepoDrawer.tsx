@@ -30,6 +30,7 @@ import {
   type DispatchDraft,
 } from '../lib/runner-types'
 import { formatRelativeTime, formatShortDate } from '../lib/utils'
+import { AgentSetupSection } from './AgentSetupSection'
 import { SeverityBadge } from './DepsView'
 import { RunStatusBadge } from './RunDrawer'
 import {
@@ -292,6 +293,10 @@ export function RepoDrawer({
                 )}
               </div>
             </section>
+          )}
+
+          {repo.agentSetup && (
+            <AgentSetupSection key={repo.key} repoKey={repo.key} setup={repo.agentSetup} />
           )}
 
           {/* Internal Dependencies */}

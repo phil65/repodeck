@@ -109,6 +109,7 @@ function filterRepos(
       if (opts.attention === 'issues' && r.openIssueCount <= 0) return false
       if (opts.attention === 'dirty' && (r.local?.dirtyCount ?? 0) <= 0) return false
       if (opts.attention === 'behind' && (r.local?.behind ?? 0) <= 0) return false
+      if (opts.attention === 'agents' && !r.agentSetup?.warnings.length) return false
     }
     return true
   })
@@ -134,8 +135,9 @@ const TOOLS: McpToolDefinition[] = [
         },
         attention: {
           type: 'string',
-          enum: ['failing', 'unreleased', 'prs', 'issues', 'dirty', 'behind'],
-          description: 'Filter to repos needing a specific kind of attention.',
+          enum: ['failing', 'unreleased', 'prs', 'issues', 'dirty', 'behind', 'agents'],
+          description:
+            'Filter to repos needing a specific kind of attention ("agents": no AGENTS.md, or instructions / skills that not every agent finds).',
         },
         repo: { type: 'string', description: 'Filter to a single repo key.' },
         workspaceOnly: {
@@ -195,6 +197,7 @@ const TOOLS: McpToolDefinition[] = [
                 path: r.local.localPath,
               }
             : null,
+          agentSetupWarnings: r.agentSetup?.warnings ?? [],
           driftedWatchers: driftedByRepo.get(r.key) ?? 0,
           outdatedDeps: deps?.outdatedCount ?? 0,
           uncheckedDeps: deps?.unchecked.length ?? 0,
@@ -422,7 +425,7 @@ const TOOLS: McpToolDefinition[] = [
     name: 'repodeck_repo_detail',
     title: 'Single Repo Deep Detail',
     description:
-      'Get a complete deep snapshot for one repo: local git state, remote workflow runs, unreleased commits, open PRs/issues, upstream watchers, outdated direct deps, and declared .repodeck.toml tasks.',
+      'Get a complete deep snapshot for one repo: local git state, remote workflow runs, unreleased commits, open PRs/issues, upstream watchers, outdated direct deps, agent setup (AGENTS.md, skills, MCP servers, plan files), and declared .repodeck.toml tasks.',
     inputSchema: {
       type: 'object',
       required: ['repo'],
