@@ -112,6 +112,7 @@ function filterRepos(
       if (opts.attention === 'dirty' && (r.local?.dirtyCount ?? 0) <= 0) return false
       if (opts.attention === 'behind' && (r.local?.behind ?? 0) <= 0) return false
       if (opts.attention === 'agents' && !r.agentSetup?.warnings.length) return false
+      if (opts.attention === 'mcp' && !r.publishedMcp) return false
     }
     return true
   })
@@ -137,9 +138,9 @@ const TOOLS: McpToolDefinition[] = [
         },
         attention: {
           type: 'string',
-          enum: ['failing', 'unreleased', 'prs', 'issues', 'dirty', 'behind', 'agents'],
+          enum: ['failing', 'unreleased', 'prs', 'issues', 'dirty', 'behind', 'agents', 'mcp'],
           description:
-            'Filter to repos needing a specific kind of attention ("agents": no AGENTS.md, or instructions / skills that not every agent finds).',
+            'Filter to repos needing a specific kind of attention ("agents": no AGENTS.md, or instructions / skills that not every agent finds), or to repos that provide an MCP server ("mcp": a server.json in the root).',
         },
         repo: { type: 'string', description: 'Filter to a single repo key.' },
         workspaceOnly: {
@@ -200,6 +201,9 @@ const TOOLS: McpToolDefinition[] = [
               }
             : null,
           agentSetupWarnings: r.agentSetup?.warnings ?? [],
+          publishedMcp: r.publishedMcp
+            ? { name: r.publishedMcp.name, problem: r.publishedMcp.problem }
+            : null,
           driftedWatchers: driftedByRepo.get(r.key) ?? 0,
           outdatedDeps: deps?.outdatedCount ?? 0,
           uncheckedDeps: deps?.unchecked.length ?? 0,

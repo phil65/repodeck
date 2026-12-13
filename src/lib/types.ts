@@ -131,6 +131,19 @@ export interface AgentSetup {
   warnings: string[]
 }
 
+/** The MCP server a repo provides, from its `server.json` (MCP Registry format) */
+export interface PublishedMcpServer {
+  /** Null if the file can't be read, see `problem` */
+  name: string | null
+  title: string | null
+  description: string | null
+  version: string | null
+  /** Where it comes from: `npm: app`, or the host of a remote server; never arguments or URL paths */
+  endpoints: Array<{ transport: string; target: string | null }>
+  /** The file can't be read, or its version is not the package's */
+  problem: string | null
+}
+
 export interface RepoRecord {
   /** Canonical lowercase key: `owner/repo` (or `host/owner/repo` on cross-host collision) */
   key: string
@@ -185,6 +198,8 @@ export interface RepoRecord {
   local: LocalGitInfo | null
   /** Null if not cloned in workspace root */
   agentSetup: AgentSetup | null
+  /** Null if the repo has no MCP `server.json`, or is not cloned in workspace root */
+  publishedMcp: PublishedMcpServer | null
 }
 
 export interface StackSummary {
@@ -323,6 +338,7 @@ export const attentionFilterSchema = z.enum([
   'dirty',
   'behind',
   'agents',
+  'mcp',
 ])
 export type AttentionFilter = z.infer<typeof attentionFilterSchema>
 

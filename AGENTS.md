@@ -21,8 +21,9 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
 ## Layout
 
 - `src/server/`: the work. `collector.ts` builds the dashboard snapshot; `deps.ts`, `watchers.ts`,
-  `agent-setup.ts`, `activity.ts` and `quota.ts` are one sensor each; `forges.ts` talks to forges
-  through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent runners.
+  `agent-setup.ts`, `published-mcp.ts`, `activity.ts` and `quota.ts` are one sensor each;
+  `forges.ts` talks to forges through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent
+  runners.
 - `src/server/mcp-server.ts`: the MCP tools, served by `scripts/mcp-stdio.ts` and `/api/mcp`.
 - `src/functions/`: thin TanStack server functions (zod validation, then a call into `src/server/`).
 - `src/lib/`: types and pure logic shared with the browser. `src/components/`, `src/routes/`: the UI.

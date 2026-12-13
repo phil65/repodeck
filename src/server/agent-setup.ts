@@ -22,7 +22,7 @@ const MAX_FILE_BYTES = 512 * 1024
  * Reads a file of the repo, or null if it is missing or too large. Links must stay in the repo and
  * keep the file type, so `TODO.md -> .env` is not served as Markdown.
  */
-async function readRepoFile(
+export async function readRepoFile(
   repoPath: string,
   relPath: string,
 ): Promise<{ text: string; realRelPath: string } | null> {

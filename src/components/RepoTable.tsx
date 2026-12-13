@@ -17,6 +17,7 @@ import {
   Network,
 } from 'lucide-react'
 import { cn, formatRelativeTime } from '../lib/utils'
+import { McpBadge } from './PublishedMcp'
 import { CiStatusBadge, ForgeBadge, StackBadge, TechBadge } from './StatusBadges'
 import type { SortingState } from '@tanstack/table-core'
 import type { RepoRecord } from '../lib/types'
@@ -88,6 +89,7 @@ export function RepoTable({
                     <Lock className="h-3 w-3 text-amber-400/70" />
                   </span>
                 )}
+                {r.publishedMcp && <McpBadge server={r.publishedMcp} />}
                 {r.isArchived && (
                   <span className="rounded bg-slate-700/60 px-1 py-0.2 text-[9px] uppercase text-slate-400">
                     archived

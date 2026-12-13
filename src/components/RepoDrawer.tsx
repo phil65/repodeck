@@ -35,6 +35,7 @@ import { formatRelativeTime, formatShortDate } from '../lib/utils'
 import { AgentSetupSection } from './AgentSetupSection'
 import { useSetReposHidden } from './HiddenReposModal'
 import { SeverityBadge } from './DepsView'
+import { PublishedMcpSection } from './PublishedMcp'
 import { RunStatusBadge } from './RunDrawer'
 import {
   CiStatusBadge,
@@ -312,6 +313,8 @@ export function RepoDrawer({
               </div>
             </section>
           )}
+
+          {repo.publishedMcp && <PublishedMcpSection server={repo.publishedMcp} />}
 
           {repo.agentSetup && (
             <AgentSetupSection key={repo.key} repoKey={repo.key} setup={repo.agentSetup} />

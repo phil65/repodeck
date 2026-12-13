@@ -4,6 +4,7 @@ import {
   EyeOff,
   GitBranch,
   Network,
+  Plug,
   RotateCcw,
   Search,
   X,
@@ -395,6 +396,21 @@ export function FilterBar({
         >
           <Bot className="h-3 w-3" />
           Agent setup
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onToggleAttention('mcp')}
+          title="Repos that provide an MCP server (server.json in the root)"
+          className={cn(
+            'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition',
+            attention.includes('mcp')
+              ? 'border-sky-500/50 bg-sky-500/20 text-sky-200'
+              : 'border-white/8 bg-[#0b0e14] text-slate-400 hover:text-slate-200',
+          )}
+        >
+          <Plug className="h-3 w-3" />
+          MCP server
         </button>
       </div>
     </div>
