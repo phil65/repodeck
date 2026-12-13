@@ -120,6 +120,19 @@ export function DepsView({
     return out
   }, [snapshot, repos, includeDev])
 
+  // Deps whose registry lookup failed, by `ecosystem:name`: they must not pass as up to date.
+  const unchecked = useMemo(() => {
+    const out = new Map<string, string>()
+    for (const r of repos) {
+      for (const u of snapshot?.byRepo[r.key]?.unchecked ?? []) {
+        if (!includeDev && (u.group === 'dev' || u.group === 'build')) continue
+        if (ecoFilter !== 'all' && u.ecosystem !== ecoFilter) continue
+        out.set(`${u.ecosystem}:${u.name.toLowerCase()}`, u.error)
+      }
+    }
+    return out
+  }, [snapshot, repos, includeDev, ecoFilter])
+
   const filteredEntries = useMemo(() => {
     return allEntries.filter((e) => {
       if (ecoFilter !== 'all' && e.ecosystem !== ecoFilter) return false
@@ -334,13 +347,27 @@ export function DepsView({
         </div>
       </div>
 
+      {unchecked.size > 0 && (
+        <div
+          className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-2 text-xs text-amber-200"
+          title={[...unchecked].map(([pkg, error]) => `${pkg}: ${error}`).join('\n')}
+        >
+          Registry lookup failed for {unchecked.size} package(s):{' '}
+          <span className="font-mono">{[...unchecked.keys()].slice(0, 6).join(', ')}</span>
+          {unchecked.size > 6 && ' and more'}. They may be outdated; use “Check registries” to try
+          again.
+        </div>
+      )}
+
       {isLoading && !snapshot ? (
         <div className="rounded-xl border border-white/8 bg-[#111622] py-16 text-center text-xs text-slate-400">
           Checking lockfiles against PyPI, crates.io sparse index, and npm...
         </div>
       ) : filteredEntries.length === 0 ? (
         <div className="rounded-xl border border-white/8 bg-[#111622] py-16 text-center text-xs text-slate-500">
-          All direct dependencies in the current filter are up to date.
+          {unchecked.size > 0
+            ? 'No outdated dependencies among the packages that could be checked.'
+            : 'All direct dependencies in the current filter are up to date.'}
         </div>
       ) : groupMode === 'by-repo' ? (
         <div className="space-y-3">

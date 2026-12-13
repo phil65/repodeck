@@ -239,8 +239,18 @@ export function RepoTable({
           if (!summary || summary.totalDirect === 0) {
             return <span className="text-xs text-slate-600">—</span>
           }
+          const unchecked = summary.unchecked.length > 0 && (
+            <span
+              title={`Registry lookup failed for ${summary.unchecked.map((u) => u.name).join(', ')}`}
+              className="text-amber-300"
+            >
+              {summary.unchecked.length}?
+            </span>
+          )
           if (summary.outdatedCount === 0) {
-            return <span className="font-mono text-[11px] text-emerald-400/70">ok</span>
+            return (
+              <span className="font-mono text-[11px] text-emerald-400/70">{unchecked || 'ok'}</span>
+            )
           }
           return (
             <div className="flex items-center gap-1 font-mono text-[11px]">
@@ -262,6 +272,7 @@ export function RepoTable({
               >
                 {summary.outdatedCount}
               </span>
+              {unchecked}
             </div>
           )
         },

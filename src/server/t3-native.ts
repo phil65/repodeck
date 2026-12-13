@@ -1,3 +1,6 @@
+import { Cause, Effect, Layer, Schema } from 'effect'
+import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc'
+import { Socket } from 'effect/socket'
 import type { QuotaMeter, QuotaPool, RunnerQuotaSnapshot } from '../lib/quota-types'
 import { createLocalT3PairingCode, isLoopbackT3Url } from './t3-client'
 import type { StoredT3Runner } from './runners'
@@ -5,7 +8,7 @@ import type { StoredT3Runner } from './runners'
 const ORCHESTRATION_PROTOCOL = 2
 const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange'
 const BOOTSTRAP_TOKEN_TYPE = 'urn:t3:params:oauth:token-type:environment-bootstrap'
-const ACCESS_TOKEN_TYPE = 'urn:t3:params:oauth:token-type:access_token'
+const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token'
 const RPC_TIMEOUT_MS = 12_000
 
 export interface T3NativeCredentials {
@@ -13,35 +16,48 @@ export interface T3NativeCredentials {
   nativeExpiresAt: string
 }
 
-export interface T3UsageLimitWindow {
-  id: string
-  kind: 'session' | 'weekly' | 'monthly' | 'other' | string
-  label: string
-  modelIds?: string[]
-  providerIds?: string[]
-  usedPercent: number
-  resetsAt?: string
-  windowDurationMins?: number
-}
+// Only the fields RepoDeck reads, and looser than T3's own schemas, so a new provider or
+// window kind in a newer T3 release does not make the whole answer fail to decode.
+const T3UsageLimitWindow = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  label: Schema.String,
+  modelIds: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  usedPercent: Schema.Number,
+  resetsAt: Schema.optional(Schema.NullOr(Schema.String)),
+  windowDurationMins: Schema.optional(Schema.NullOr(Schema.Number)),
+})
 
-export interface T3ProviderUsageLimits {
-  checkedAt: string
-  windows: T3UsageLimitWindow[]
-  zeroSpendCap?: boolean
-  needsUsageAccess?: boolean
-  unavailable?: { reason: string; message?: string }
-}
+const T3NativeProviderEntry = Schema.Struct({
+  instanceId: Schema.String,
+  driver: Schema.String,
+  displayName: Schema.optional(Schema.NullOr(Schema.String)),
+  enabled: Schema.optional(Schema.Boolean),
+  version: Schema.optional(Schema.NullOr(Schema.String)),
+  usageLimits: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        checkedAt: Schema.String,
+        windows: Schema.Array(T3UsageLimitWindow),
+      }),
+    ),
+  ),
+})
+export type T3NativeProviderEntry = typeof T3NativeProviderEntry.Type
 
-export interface T3NativeProviderEntry {
-  instanceId: string
-  driver: string
-  displayName?: string
-  enabled?: boolean
-  installed?: boolean
-  version?: string | null
-  status?: string
-  usageLimits?: T3ProviderUsageLimits | null
-}
+/** The two methods of T3's native RPC (`packages/contracts/src/rpc.ts`) that RepoDeck calls. */
+const T3Rpcs = RpcGroup.make(
+  Rpc.make('server.refreshProviders', {
+    payload: Schema.Struct({ limitsOnly: Schema.Boolean, fresh: Schema.Boolean }),
+    success: Schema.Unknown,
+    error: Schema.Unknown,
+  }),
+  Rpc.make('server.getConfig', {
+    payload: Schema.Struct({}),
+    success: Schema.Struct({ providers: Schema.Array(T3NativeProviderEntry) }),
+    error: Schema.Unknown,
+  }),
+)
 
 const DRIVER_LABELS: Record<string, string> = {
   claudeAgent: 'Claude Code',
@@ -125,101 +141,52 @@ async function fetchWebsocketUrl(baseUrl: string, nativeAccessToken: string): Pr
   return `${wsOrigin}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL}&wsTicket=${encodeURIComponent(data.ticket)}`
 }
 
-/**
- * Performs a single Effect-RPC request over T3's native WebSocket and closes cleanly.
- */
-async function callT3NativeRpc<T>(
-  baseUrl: string,
-  nativeAccessToken: string,
-  tag: string,
-  payload: Record<string, unknown>,
-): Promise<T> {
-  const wsUrl = await fetchWebsocketUrl(baseUrl, nativeAccessToken)
+const refreshAndReadProviders = Effect.gen(function* () {
+  const call = yield* RpcClient.make(T3Rpcs, { flatten: true })
+  // With `limitsOnly`, T3 waits for the refresh but always answers `{ providers: [] }`:
+  // the fresh limits are in the server config.
+  yield* call('server.refreshProviders', { limitsOnly: true, fresh: true })
+  const config = yield* call('server.getConfig', {})
+  return config.providers
+})
 
-  return new Promise<T>((resolve, reject) => {
-    let settled = false
-    const ws = new WebSocket(wsUrl)
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      try {
-        ws.close()
-      } catch {
-        // Ignore
-      }
-      reject(new Error(`T3 native RPC "${tag}" timed out after ${RPC_TIMEOUT_MS}ms`))
-    }, RPC_TIMEOUT_MS)
-
-    const finish = (fn: () => void) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      try {
-        ws.close()
-      } catch {
-        // Ignore
-      }
-      fn()
-    }
-
-    ws.addEventListener('open', () => {
-      ws.send(
-        JSON.stringify({
-          _tag: 'Request',
-          id: '1',
-          tag,
-          payload,
-          headers: [],
-        }),
-      )
-    })
-
-    ws.addEventListener('message', (ev) => {
-      try {
-        const raw = typeof ev.data === 'string' ? ev.data : String(ev.data)
-        const frame = JSON.parse(raw) as Record<string, unknown>
-        if (frame._tag === 'Ping') {
-          ws.send(JSON.stringify({ _tag: 'Pong' }))
-          return
-        }
-        if (frame._tag === 'Defect' || frame._tag === 'ClientProtocolError') {
-          finish(() => reject(new Error(`T3 RPC ${String(frame._tag)}: ${JSON.stringify(frame).slice(0, 240)}`)))
-          return
-        }
-        if (frame._tag === 'Exit' && String(frame.requestId) === '1') {
-          const exit = frame.exit as
-            | { _tag: 'Success'; value: T }
-            | { _tag: 'Failure'; cause?: Array<{ _tag?: string; error?: unknown; defect?: unknown }> }
-            | undefined
-          if (exit?._tag === 'Success') {
-            finish(() => resolve(exit.value))
-          } else {
-            const first = exit?.cause?.[0]
-            const errObj = first?.error as { message?: string } | undefined
-            const msg = errObj?.message ?? JSON.stringify(first ?? exit).slice(0, 240)
-            finish(() => reject(new Error(`T3 RPC "${tag}" failed: ${msg}`)))
-          }
-        }
-      } catch {
-        // Ignore non-JSON frames
-      }
-    })
-
-    ws.addEventListener('error', () => {
-      finish(() => reject(new Error(`T3 native WebSocket error connecting to ${normalizeOrigin(baseUrl)}`)))
-    })
-
-    ws.addEventListener('close', (ev) => {
-      if (!settled) {
-        finish(() =>
-          reject(new Error(`T3 native WebSocket closed before response (code ${ev.code})`)),
-        )
-      }
-    })
-  })
+function describeRpcFailure(cause: Cause.Cause<unknown>): string {
+  const err = Cause.squash(cause)
+  if (err && typeof err === 'object' && 'message' in err && err.message) return String(err.message)
+  return typeof err === 'string' ? err : String(JSON.stringify(err)).slice(0, 240)
 }
 
-function minsToIsoDuration(mins?: number, kind?: string): string | null {
+/** Refreshes T3's provider usage limits and reads them over one native WebSocket. */
+async function fetchT3ProviderLimits(
+  baseUrl: string,
+  nativeAccessToken: string,
+): Promise<readonly T3NativeProviderEntry[]> {
+  const wsUrl = await fetchWebsocketUrl(baseUrl, nativeAccessToken)
+  const protocol = RpcClient.layerProtocolSocket().pipe(
+    Layer.provide([
+      RpcSerialization.layerJson,
+      Socket.layerWebSocket(wsUrl).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
+    ]),
+  )
+  return refreshAndReadProviders.pipe(
+    Effect.scoped, // closes the client before the socket below it
+    Effect.provide(protocol),
+    Effect.timeoutOrElse({
+      duration: RPC_TIMEOUT_MS,
+      orElse: () => Effect.fail(new Error(`timed out after ${RPC_TIMEOUT_MS}ms`)),
+    }),
+    Effect.catchCause((cause) =>
+      Effect.fail(
+        new Error(
+          `T3 native RPC to ${normalizeOrigin(baseUrl)} failed: ${describeRpcFailure(cause)}`,
+        ),
+      ),
+    ),
+    Effect.runPromise,
+  )
+}
+
+function minsToIsoDuration(mins?: number | null, kind?: string): string | null {
   if (typeof mins === 'number' && mins > 0) {
     if (mins % (24 * 60) === 0) return `P${mins / (24 * 60)}D`
     if (mins % 60 === 0) return `PT${mins / 60}H`
@@ -345,18 +312,10 @@ export async function probeT3RunnerQuotas(
     ]
   }
 
-  const fetchLimits = async (token: string) =>
-    callT3NativeRpc<{ providers?: T3NativeProviderEntry[] }>(
-      runner.baseUrl,
-      token,
-      'server.refreshProviders',
-      { limitsOnly: true, fresh: true },
-    )
-
   try {
-    let result: { providers?: T3NativeProviderEntry[] }
+    let providers: readonly T3NativeProviderEntry[]
     try {
-      result = await fetchLimits(nativeToken)
+      providers = await fetchT3ProviderLimits(runner.baseUrl, nativeToken)
     } catch (err) {
       if (
         err instanceof Error &&
@@ -371,13 +330,12 @@ export async function probeT3RunnerQuotas(
           label: 'repodeck-quota',
         })
         await opts?.onRenewedNativeCreds?.(creds)
-        result = await fetchLimits(creds.nativeAccessToken)
+        providers = await fetchT3ProviderLimits(runner.baseUrl, creds.nativeAccessToken)
       } else {
         throw err
       }
     }
 
-    const providers = Array.isArray(result?.providers) ? result.providers : []
     const snaps: RunnerQuotaSnapshot[] = []
 
     for (const p of providers) {

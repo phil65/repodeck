@@ -279,7 +279,10 @@ async function githubRestEtag<T>(endpoint: string, cacheKey: string): Promise<T 
       'User-Agent': 'repodeck',
     }
     if (cached?.etag) headers['If-None-Match'] = cached.etag
-    const res = await fetch(`https://api.github.com${endpoint}`, { headers })
+    const res = await fetch(`https://api.github.com${endpoint}`, {
+      headers,
+      signal: AbortSignal.timeout(12_000),
+    })
     if (res.status === 304 && cached) return cached.data
     if (!res.ok) return cached?.data ?? null
     const data = (await res.json()) as T

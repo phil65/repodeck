@@ -39,6 +39,16 @@ export interface OutdatedDepEntry {
   registryUrl: string
 }
 
+/** A dep whose registry lookup failed, so whether it is up to date is unknown. */
+export interface UncheckedDepEntry {
+  repoKey: string
+  ecosystem: DepEcosystem
+  name: string
+  group: DepGroup
+  locked: string
+  error: string
+}
+
 export interface RepoDepsSummary {
   repoKey: string
   ecosystems: DepEcosystem[]
@@ -47,6 +57,7 @@ export interface RepoDepsSummary {
   ownStackOutdatedCount: number
   majorOutdatedCount: number
   outdated: OutdatedDepEntry[]
+  unchecked: UncheckedDepEntry[]
 }
 
 export interface OutdatedDepsSnapshot {
@@ -433,19 +444,28 @@ function cratesSparseIndexUrl(crateName: string): string {
   return `https://index.crates.io/${lower.slice(0, 2)}/${lower.slice(2, 4)}/${lower}`
 }
 
+/** `version: null` means the registry answered, but has no (stable) release of that name. */
+type RegistryLookup = { version: string | null } | { error: string }
+
+function failedLookup(res: Response): RegistryLookup {
+  // Not on the registry (e.g. a git or private package): there is nothing to compare with.
+  if (res.status === 404) return { version: null }
+  return { error: `HTTP ${res.status}` }
+}
+
 async function fetchLatestFromRegistry(
   ecosystem: DepEcosystem,
   name: string,
-): Promise<string | null> {
+): Promise<RegistryLookup> {
   try {
     if (ecosystem === 'pypi') {
       const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, {
         headers: { 'User-Agent': 'repodeck' },
         signal: AbortSignal.timeout(7000),
       })
-      if (!res.ok) return null
+      if (!res.ok) return failedLookup(res)
       const data = (await res.json()) as { info?: { version?: string } }
-      return data.info?.version ?? null
+      return { version: data.info?.version ?? null }
     }
 
     if (ecosystem === 'crates') {
@@ -453,7 +473,7 @@ async function fetchLatestFromRegistry(
         headers: { 'User-Agent': 'repodeck' },
         signal: AbortSignal.timeout(7000),
       })
-      if (!res.ok) return null
+      if (!res.ok) return failedLookup(res)
       const text = await res.text()
       let best: string | null = null
       for (const line of text.split('\n')) {
@@ -471,7 +491,7 @@ async function fetchLatestFromRegistry(
           // ignore bad line
         }
       }
-      return best
+      return { version: best }
     }
 
     // npm
@@ -482,11 +502,11 @@ async function fetchLatestFromRegistry(
         signal: AbortSignal.timeout(7000),
       },
     )
-    if (!res.ok) return null
+    if (!res.ok) return failedLookup(res)
     const data = (await res.json()) as { version?: string }
-    return data.version ?? null
-  } catch {
-    return null
+    return { version: data.version ?? null }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) }
   }
 }
 
@@ -513,7 +533,7 @@ async function runPool<T, R>(
   return results
 }
 
-const DEPS_CACHE_KEY = 'outdated_deps_snapshot_v2'
+const DEPS_CACHE_KEY = 'outdated_deps_snapshot_v3'
 let inFlightDeps: Promise<OutdatedDepsSnapshot> | null = null
 
 /** Reads the cached outdated-deps snapshot from disk without triggering registry checks. */
@@ -632,14 +652,17 @@ async function computeOutdatedDepsSnapshot(options?: {
     toFetch.push({ key, ...meta })
   }
 
+  const lookupErrors = new Map<string, string>()
   if (toFetch.length > 0) {
     const fetched = await runPool(toFetch, 18, async (item) => {
-      const version = await fetchLatestFromRegistry(item.ecosystem, item.name)
-      return { key: item.key, version }
+      const lookup = await fetchLatestFromRegistry(item.ecosystem, item.name)
+      return { key: item.key, lookup }
     })
-    for (const { key, version } of fetched) {
-      if (version) {
-        regMap[key] = { version, checkedAt: now }
+    for (const { key, lookup } of fetched) {
+      if ('error' in lookup) {
+        lookupErrors.set(key, lookup.error)
+      } else if (lookup.version) {
+        regMap[key] = { version: lookup.version, checkedAt: now }
       }
     }
     await writeCache(regCacheKey, regMap)
@@ -653,13 +676,27 @@ async function computeOutdatedDepsSnapshot(options?: {
   for (const { repoKey, deps } of perRepoDeps) {
     const ecosystems = [...new Set(deps.map((d) => d.ecosystem))]
     const outdated: OutdatedDepEntry[] = []
+    const unchecked: UncheckedDepEntry[] = []
 
     for (const d of deps) {
       if (!d.locked) continue
       const regKey = `${d.ecosystem}:${d.name.toLowerCase()}`
       const latest = regMap[regKey]?.version
-      if (!latest) continue
-      if (compareVersions(latest, d.locked, d.ecosystem) <= 0) continue
+      if (!latest || compareVersions(latest, d.locked, d.ecosystem) <= 0) {
+        // Not known to be outdated. An older cached version can't vouch for "up to date" either.
+        const error = lookupErrors.get(regKey)
+        if (error) {
+          unchecked.push({
+            repoKey,
+            ecosystem: d.ecosystem,
+            name: d.name,
+            group: d.group,
+            locked: d.locked,
+            error,
+          })
+        }
+        continue
+      }
 
       const severity = classifyBump(d.locked, latest)
       const constrained = isLatestConstrained(d.ecosystem, d.spec, latest)
@@ -707,6 +744,7 @@ async function computeOutdatedDepsSnapshot(options?: {
       ownStackOutdatedCount,
       majorOutdatedCount,
       outdated,
+      unchecked,
     }
   }
 

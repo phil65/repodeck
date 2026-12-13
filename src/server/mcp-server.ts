@@ -17,6 +17,8 @@ import {
   type DepEcosystem,
   type DepGroup,
   type DepUpdateMode,
+  type OutdatedDepEntry,
+  type UncheckedDepEntry,
 } from './deps'
 import { fetchForgeRepoDetail } from './forges'
 import { getQuotaOverview } from './quota'
@@ -195,6 +197,7 @@ const TOOLS: McpToolDefinition[] = [
             : null,
           driftedWatchers: driftedByRepo.get(r.key) ?? 0,
           outdatedDeps: deps?.outdatedCount ?? 0,
+          uncheckedDeps: deps?.unchecked.length ?? 0,
           ownStackOutdatedDeps: deps?.ownStackOutdatedCount ?? 0,
         }
       })
@@ -316,12 +319,18 @@ const TOOLS: McpToolDefinition[] = [
       const includeDev = boolArg(args, 'includeDev')
 
       const snap = await collectOutdatedDepsSnapshot({ force: boolArg(args, 'force') })
+      const inScope = (e: OutdatedDepEntry | UncheckedDepEntry) => {
+        if (repo && e.repoKey.toLowerCase() !== repo) return false
+        if (eco && e.ecosystem !== eco) return false
+        return includeDev || (e.group !== 'dev' && e.group !== 'build')
+      }
+      const unchecked = Object.values(snap.byRepo)
+        .flatMap((s) => s.unchecked)
+        .filter(inScope)
       const entries = Object.values(snap.byRepo)
         .flatMap((s) => s.outdated)
         .filter((e) => {
-          if (repo && e.repoKey.toLowerCase() !== repo) return false
-          if (eco && e.ecosystem !== eco) return false
-          if (!includeDev && (e.group === 'dev' || e.group === 'build')) return false
+          if (!inScope(e)) return false
           if (ownStackOnly && !e.isOwnStack) return false
           if (majorOnly && e.severity !== 'major') return false
           if (inRangeOnly && e.constrained) return false
@@ -334,6 +343,9 @@ const TOOLS: McpToolDefinition[] = [
         uniquePackagesChecked: snap.uniquePackagesChecked,
         matchedCount: entries.length,
         entries,
+        // Registry lookup failed: not known to be up to date (first 25 listed).
+        uncheckedCount: unchecked.length,
+        unchecked: unchecked.slice(0, 25),
       }
     },
   },

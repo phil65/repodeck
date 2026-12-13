@@ -356,7 +356,8 @@ export function RepoDrawer({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
                   <Package className="h-3.5 w-3.5" />
-                  Outdated Direct Deps ({depsSummary.outdatedCount}/{depsSummary.totalDirect})
+                  Outdated Direct Deps ({depsSummary.outdatedCount}/{depsSummary.totalDirect}
+                  {depsSummary.unchecked.length > 0 && `, ${depsSummary.unchecked.length} not checked`})
                 </h3>
                 {!isServerMirror && (
                   <div className="flex flex-wrap items-center gap-1">
