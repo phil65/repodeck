@@ -4,6 +4,8 @@ import {
   createHttpSseTransport,
   createWebSocketTransport,
   type AcpUiMessage,
+  type CreateElicitationRequest,
+  type CreateElicitationResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionUpdate,
@@ -42,10 +44,13 @@ import {
   updateAgentRunFn,
 } from '../functions/runners'
 import {
+  getInitialFieldValue,
+  getMultiSelectOptions,
+  getSingleSelectOptions,
+  isFormElicitation,
   isSafeHttpUrl,
-  wrapTransportWithElicitation,
-  type CreateElicitationRequest,
-  type CreateElicitationResponse,
+  isUrlElicitation,
+  observeElicitationComplete,
 } from '../lib/acp-elicitation'
 import { cn, formatRelativeTime } from '../lib/utils'
 import type {
@@ -84,27 +89,15 @@ function AcpElicitationCard({
 }) {
   const req = item.request
   const [values, setValues] = useState<Record<string, unknown>>(() => {
-    if (req.mode !== 'form') return {}
+    if (!isFormElicitation(req)) return {}
     const init: Record<string, unknown> = {}
     for (const [k, prop] of Object.entries(req.requestedSchema?.properties ?? {})) {
-      if (prop.default !== undefined) {
-        init[k] = prop.default
-      } else if (prop.type === 'boolean') {
-        init[k] = false
-      } else if (prop.type === 'array') {
-        init[k] = []
-      } else if (prop.oneOf && prop.oneOf.length > 0) {
-        init[k] = prop.oneOf[0].const
-      } else if (prop.enum && prop.enum.length > 0) {
-        init[k] = prop.enum[0]
-      } else {
-        init[k] = ''
-      }
+      init[k] = getInitialFieldValue(prop)
     }
     return init
   })
 
-  if (req.mode === 'url') {
+  if (isUrlElicitation(req)) {
     const safe = isSafeHttpUrl(req.url)
     return (
       <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs">
@@ -147,6 +140,34 @@ function AcpElicitationCard({
             type="button"
             onClick={() => onResolve(item.id, { action: 'cancel' })}
             className="rounded-md bg-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-white/15"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (!isFormElicitation(req)) {
+    return (
+      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
+        <div className="flex items-center gap-2 font-semibold text-amber-200">
+          <Bot className="h-4 w-4 text-amber-400" />
+          Unsupported Elicitation Mode ({req.mode})
+        </div>
+        <p className="mt-1 text-slate-200">{req.message}</p>
+        <div className="mt-2.5 flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => onResolve(item.id, { action: 'decline' })}
+            className="rounded-md bg-rose-500/20 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/30"
+          >
+            Decline
+          </button>
+          <button
+            type="button"
+            onClick={() => onResolve(item.id, { action: 'cancel' })}
+            className="rounded-md bg-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/15"
           >
             Cancel
           </button>
@@ -210,10 +231,8 @@ function AcpElicitationCard({
             )
           }
 
-          if (prop.type === 'array' && prop.items) {
-            const multiOpts: Array<{ value: string; label: string }> = prop.items.anyOf
-              ? prop.items.anyOf.map((o) => ({ value: o.const, label: o.title }))
-              : (prop.items.enum ?? []).map((v) => ({ value: v, label: v }))
+          const multiOpts = getMultiSelectOptions(prop)
+          if (prop.type === 'array' && multiOpts.length > 0) {
             const selected = Array.isArray(values[key]) ? (values[key] as string[]) : []
             return (
               <div key={key} className="space-y-1">
@@ -255,10 +274,8 @@ function AcpElicitationCard({
             )
           }
 
-          if ((prop.oneOf && prop.oneOf.length > 0) || (prop.enum && prop.enum.length > 0)) {
-            const opts = prop.oneOf
-              ? prop.oneOf.map((o) => ({ value: o.const, label: o.title }))
-              : (prop.enum ?? []).map((v) => ({ value: v, label: v }))
+          const singleOpts = getSingleSelectOptions(prop)
+          if (singleOpts.length > 0) {
             return (
               <div key={key} className="space-y-1">
                 <label className="block text-[11px] font-medium text-slate-200">
@@ -273,7 +290,7 @@ function AcpElicitationCard({
                   onChange={(e) => setValues((p) => ({ ...p, [key]: e.target.value }))}
                   className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
                 >
-                  {opts.map((opt) => (
+                  {singleOpts.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>
@@ -283,14 +300,18 @@ function AcpElicitationCard({
             )
           }
 
+          const propRec = prop as Record<string, unknown>
+          const format = typeof propRec.format === 'string' ? propRec.format : undefined
+          const minVal = typeof propRec.minimum === 'number' ? propRec.minimum : undefined
+          const maxVal = typeof propRec.maximum === 'number' ? propRec.maximum : undefined
           const inputType =
             prop.type === 'number' || prop.type === 'integer'
               ? 'number'
-              : prop.format === 'email'
+              : format === 'email'
                 ? 'email'
-                : prop.format === 'uri'
+                : format === 'uri'
                   ? 'url'
-                  : prop.format === 'date'
+                  : format === 'date'
                     ? 'date'
                     : 'text'
 
@@ -304,8 +325,8 @@ function AcpElicitationCard({
               <input
                 type={inputType}
                 required={isReq}
-                min={prop.minimum ?? undefined}
-                max={prop.maximum ?? undefined}
+                min={minVal}
+                max={maxVal}
                 step={prop.type === 'integer' ? 1 : undefined}
                 value={String(values[key] ?? '')}
                 onChange={(e) => setValues((p) => ({ ...p, [key]: e.target.value }))}
@@ -678,7 +699,7 @@ function AcpRunSessionView({
   const handleElicitationComplete = useCallback((elicitationId: string) => {
     setPendingElicits((prev) =>
       prev.filter((item) => {
-        if (item.request.mode === 'url' && item.request.elicitationId === elicitationId) {
+        if (isUrlElicitation(item.request) && item.request.elicitationId === elicitationId) {
           item.resolve({ action: 'accept' })
           return false
         }
@@ -695,20 +716,18 @@ function AcpRunSessionView({
     })
   }
 
-  const createTransport = useCallback(() => {
+  const createRawTransport = useCallback(() => {
     if (!runner) {
       throw new Error('Associated ACP runner was deleted')
     }
-    const raw =
-      runner.transport === 'websocket'
-        ? createWebSocketTransport(runner.url)
-        : createHttpSseTransport(`/api/acp-proxy?runnerId=${encodeURIComponent(runner.id)}`)
-    return wrapTransportWithElicitation(
-      raw,
-      handleElicitationRequest,
-      handleElicitationComplete,
-    )
-  }, [runner, handleElicitationRequest, handleElicitationComplete])
+    return runner.transport === 'websocket'
+      ? createWebSocketTransport(runner.url)
+      : createHttpSseTransport(`/api/acp-proxy?runnerId=${encodeURIComponent(runner.id)}`)
+  }, [runner])
+
+  const createTransport = useCallback(() => {
+    return observeElicitationComplete(createRawTransport(), handleElicitationComplete)
+  }, [createRawTransport, handleElicitationComplete])
 
   const acp = useAcpSession({
     createTransport,
@@ -717,6 +736,7 @@ function AcpRunSessionView({
     clientOptions: {
       clientInfo: { name: 'repodeck', version: '0.1.0' },
       onPermissionRequest: handlePermissionRequest,
+      onElicitationRequest: handleElicitationRequest,
     },
     sessionParams: run.acpCwd ? { cwd: run.acpCwd } : undefined,
   })
@@ -780,10 +800,12 @@ function AcpRunSessionView({
     resumedMessagesRef.current = []
     setResumedState({ status: 'connecting', messages: [], error: null })
     try {
-      const client = new AcpClient(createTransport(), {
+      const client = new AcpClient(createRawTransport(), {
         clientInfo: { name: 'repodeck', version: '0.1.0' },
         onPermissionRequest: handlePermissionRequest,
+        onElicitationRequest: handleElicitationRequest,
       })
+      client.onElicitationComplete((n) => handleElicitationComplete(n.elicitationId))
       resumedClientRef.current = client
       let sawRunningState = false
       const persistResumedIdle = (msgs: AcpUiMessage[]) => {
@@ -843,7 +865,18 @@ function AcpRunSessionView({
         error: err instanceof Error ? err.message : String(err),
       }))
     }
-  }, [runner, run.id, run.status, run.acpSessionId, run.acpCwd, createTransport, handlePermissionRequest, queryClient])
+  }, [
+    runner,
+    run.id,
+    run.status,
+    run.acpSessionId,
+    run.acpCwd,
+    createRawTransport,
+    handlePermissionRequest,
+    handleElicitationRequest,
+    handleElicitationComplete,
+    queryClient,
+  ])
 
   // Dispose resumed ACP client when switching runs or unmounting
   useEffect(() => {

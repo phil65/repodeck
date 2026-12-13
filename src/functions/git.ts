@@ -2,14 +2,20 @@ import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import {
   applyGitHunk,
+  applyGitStash,
   checkoutGitBranch,
   commitGitChanges,
+  createGitStash,
   deleteGitBranch,
   discardGitFile,
+  draftGitCommitMessage,
   getGitBranches,
   getGitCommitDetail,
   getGitFileDiff,
   getGitRepoState,
+  getGitStashDetail,
+  getGitStashFileDiff,
+  getGitStashes,
   runGitRemoteOp,
   stageGitFiles,
   unstageGitFiles,
@@ -107,9 +113,63 @@ export const runGitRemoteOpFn = createServerFn({ method: 'POST' })
     z.object({
       repoKey: z.string().min(1),
       op: z.enum(['fetch', 'pull', 'push']),
+      setUpstream: z.boolean().optional(),
     }),
   )
   .handler(async ({ data }) => runGitRemoteOp(data))
+
+export const getGitStashesFn = createServerFn({ method: 'GET' })
+  .validator(
+    z.object({
+      repoKey: z.string().min(1),
+      limit: z.number().int().min(10).max(500).optional(),
+    }),
+  )
+  .handler(async ({ data }) => getGitStashes(data.repoKey, data.limit))
+
+export const getGitStashDetailFn = createServerFn({ method: 'GET' })
+  .validator(
+    z.object({
+      repoKey: z.string().min(1),
+      stashRef: z.string().min(1),
+    }),
+  )
+  .handler(async ({ data }) => getGitStashDetail(data.repoKey, data.stashRef))
+
+export const getGitStashFileDiffFn = createServerFn({ method: 'GET' })
+  .validator(
+    z.object({
+      repoKey: z.string().min(1),
+      stashRef: z.string().min(1),
+      filePath: z.string().min(1),
+      ignoreWhitespace: z.boolean().optional(),
+    }),
+  )
+  .handler(async ({ data }) => getGitStashFileDiff(data))
+
+export const createGitStashFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      repoKey: z.string().min(1),
+      message: z.string().optional(),
+      includeUntracked: z.boolean().optional(),
+    }),
+  )
+  .handler(async ({ data }) => createGitStash(data))
+
+export const applyGitStashFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      repoKey: z.string().min(1),
+      stashRef: z.string().min(1),
+      action: z.enum(['apply', 'pop', 'drop']),
+    }),
+  )
+  .handler(async ({ data }) => applyGitStash(data))
+
+export const draftGitCommitMessageFn = createServerFn({ method: 'GET' })
+  .validator(z.object({ repoKey: z.string().min(1) }))
+  .handler(async ({ data }) => draftGitCommitMessage(data.repoKey))
 
 export const checkoutGitBranchFn = createServerFn({ method: 'POST' })
   .validator(

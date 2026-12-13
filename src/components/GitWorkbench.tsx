@@ -1,18 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  Archive,
   ArrowDownToLine,
   ArrowUpFromLine,
   CheckCircle2,
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
+  GitPullRequest,
   Info,
+  Keyboard,
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Tag,
   Terminal,
   Trash2,
@@ -22,14 +26,20 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   applyGitHunkFn,
+  applyGitStashFn,
   checkoutGitBranchFn,
   commitGitChangesFn,
+  createGitStashFn,
   deleteGitBranchFn,
   discardGitFileFn,
+  draftGitCommitMessageFn,
   getGitBranchesFn,
   getGitCommitDetailFn,
   getGitFileDiffFn,
   getGitRepoStateFn,
+  getGitStashDetailFn,
+  getGitStashFileDiffFn,
+  getGitStashesFn,
   runGitRemoteOpFn,
   stageGitFilesFn,
   unstageGitFilesFn,
@@ -86,18 +96,27 @@ export function GitWorkbench({
   const [showingStagedDiff, setShowingStagedDiff] = useState(false)
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false)
 
-  // Toggleable panels (Branches, Commit, Output)
+  // Toggleable panels (Branches, Stashes, Commit, Output, Shortcuts)
   const [branchesOpen, setBranchesOpen] = useState(false)
+  const [stashesOpen, setStashesOpen] = useState(false)
   const [commitOpen, setCommitOpen] = useState(false)
   const [outputOpen, setOutputOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
 
   // Commit composer state
   const [commitMsg, setCommitMsg] = useState('')
   const [amendMode, setAmendMode] = useState(false)
+  const commitTextareaRef = useRef<HTMLTextAreaElement | null>(null)
 
-  // Branches panel state
+  // Branches & Stashes panel state
   const [branchFilter, setBranchFilter] = useState('')
   const [newBranchName, setNewBranchName] = useState('')
+  const [stashMessage, setStashMessage] = useState('')
+  const [stashIncludeUntracked, setStashIncludeUntracked] = useState(false)
+  const [confirmStashAction, setConfirmStashAction] = useState<{
+    ref: string
+    action: 'pop' | 'drop'
+  } | null>(null)
 
   // Output log history
   const [outputLog, setOutputLog] = useState<Array<GitActionResult & { repoKey: string }>>([])
@@ -181,16 +200,36 @@ export function GitWorkbench({
   }, [repoState, activeRepoKey])
 
   const isWorkingMode = selectedTarget === 'WORKING_TREE'
+  const activeStashRef = selectedTarget.startsWith('STASH:')
+    ? selectedTarget.slice('STASH:'.length)
+    : null
+  const activeRepoRecord = useMemo(
+    () => sortedRepos.find((r) => r.key === activeRepoKey) ?? null,
+    [sortedRepos, activeRepoKey],
+  )
 
   const commitDetailQuery = useQuery({
     queryKey: ['git-commit-detail', activeRepoKey, selectedTarget],
-    enabled: Boolean(activeRepoKey && !isWorkingMode),
+    enabled: Boolean(activeRepoKey && !isWorkingMode && !activeStashRef),
     staleTime: 60_000,
     queryFn: () =>
       getGitCommitDetailFn({
         data: {
           repoKey: activeRepoKey!,
           oid: selectedTarget,
+        },
+      }),
+  })
+
+  const stashDetailQuery = useQuery({
+    queryKey: ['git-stash-detail', activeRepoKey, activeStashRef],
+    enabled: Boolean(activeRepoKey && activeStashRef),
+    staleTime: 30_000,
+    queryFn: () =>
+      getGitStashDetailFn({
+        data: {
+          repoKey: activeRepoKey!,
+          stashRef: activeStashRef!,
         },
       }),
   })
@@ -202,10 +241,18 @@ export function GitWorkbench({
     queryFn: () => getGitBranchesFn({ data: { repoKey: activeRepoKey! } }),
   })
 
+  const stashesQuery = useQuery({
+    queryKey: ['git-stashes', activeRepoKey],
+    enabled: Boolean(activeRepoKey && stashesOpen),
+    staleTime: 15_000,
+    queryFn: () => getGitStashesFn({ data: { repoKey: activeRepoKey!, limit: 100 } }),
+  })
+
   const activeFiles: GitChangedFile[] = useMemo(() => {
     if (isWorkingMode) return repoState?.workingFiles ?? []
+    if (activeStashRef) return stashDetailQuery.data?.files ?? []
     return commitDetailQuery.data?.files ?? []
-  }, [isWorkingMode, repoState?.workingFiles, commitDetailQuery.data?.files])
+  }, [isWorkingMode, activeStashRef, repoState?.workingFiles, stashDetailQuery.data?.files, commitDetailQuery.data?.files])
 
   // Auto-select first file when switching target or when selected file disappears
   useEffect(() => {
@@ -245,8 +292,18 @@ export function GitWorkbench({
     ],
     enabled: Boolean(activeRepoKey && selectedFile),
     staleTime: 5_000,
-    queryFn: () =>
-      getGitFileDiffFn({
+    queryFn: () => {
+      if (activeStashRef) {
+        return getGitStashFileDiffFn({
+          data: {
+            repoKey: activeRepoKey!,
+            stashRef: activeStashRef,
+            filePath: selectedFile!.path,
+            ignoreWhitespace,
+          },
+        })
+      }
+      return getGitFileDiffFn({
         data: {
           repoKey: activeRepoKey!,
           filePath: selectedFile!.path,
@@ -255,7 +312,8 @@ export function GitWorkbench({
           untracked: selectedFile!.untracked,
           ignoreWhitespace,
         },
-      }),
+      })
+    },
   })
 
   const recordOutput = useCallback(
@@ -274,6 +332,8 @@ export function GitWorkbench({
     queryClient.invalidateQueries({ queryKey: ['git-repo-state', activeRepoKey] })
     queryClient.invalidateQueries({ queryKey: ['git-file-diff', activeRepoKey] })
     queryClient.invalidateQueries({ queryKey: ['git-branches', activeRepoKey] })
+    queryClient.invalidateQueries({ queryKey: ['git-stashes', activeRepoKey] })
+    queryClient.invalidateQueries({ queryKey: ['git-stash-detail', activeRepoKey] })
     queryClient.invalidateQueries({ queryKey: ['dashboard-snapshot'] })
   }, [activeRepoKey, queryClient])
 
@@ -339,11 +399,49 @@ export function GitWorkbench({
   })
 
   const remoteOpMutation = useMutation({
-    mutationFn: (op: 'fetch' | 'pull' | 'push') =>
-      runGitRemoteOpFn({ data: { repoKey: activeRepoKey!, op } }),
+    mutationFn: (vars: { op: 'fetch' | 'pull' | 'push'; setUpstream?: boolean }) =>
+      runGitRemoteOpFn({ data: { repoKey: activeRepoKey!, ...vars } }),
     onSuccess: (res) => {
       recordOutput(res)
       refreshGitState()
+    },
+  })
+
+  const createStashMutation = useMutation({
+    mutationFn: (vars: { message?: string; includeUntracked?: boolean }) =>
+      createGitStashFn({ data: { repoKey: activeRepoKey!, ...vars } }),
+    onSuccess: (res) => {
+      recordOutput(res)
+      if (res.ok) {
+        setStashMessage('')
+        setStashIncludeUntracked(false)
+      }
+      refreshGitState()
+    },
+  })
+
+  const applyStashMutation = useMutation({
+    mutationFn: (vars: { stashRef: string; action: 'apply' | 'pop' | 'drop' }) =>
+      applyGitStashFn({ data: { repoKey: activeRepoKey!, ...vars } }),
+    onSuccess: (res, vars) => {
+      recordOutput(res)
+      if (res.ok && (vars.action === 'pop' || vars.action === 'drop')) {
+        if (selectedTarget === `STASH:${vars.stashRef}`) {
+          setSelectedTarget('WORKING_TREE')
+          setSelectedFilePath(null)
+        }
+      }
+      refreshGitState()
+    },
+  })
+
+  const draftCommitMutation = useMutation({
+    mutationFn: () => draftGitCommitMessageFn({ data: { repoKey: activeRepoKey! } }),
+    onSuccess: ({ message }) => {
+      if (message) {
+        setCommitMsg(message)
+        commitTextareaRef.current?.focus()
+      }
     },
   })
 
@@ -376,7 +474,135 @@ export function GitWorkbench({
     commitMutation.isPending ||
     remoteOpMutation.isPending ||
     checkoutMutation.isPending ||
-    deleteBranchMutation.isPending
+    deleteBranchMutation.isPending ||
+    createStashMutation.isPending ||
+    applyStashMutation.isPending
+
+  // SmartGit-style keyboard shortcuts (ignored when typing inside inputs/textareas/selects)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const el = document.activeElement
+      const tag = el?.tagName.toLowerCase()
+      const isEditing =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        (el instanceof HTMLElement && el.isContentEditable)
+
+      if (e.key === 'Escape') {
+        if (shortcutsOpen) setShortcutsOpen(false)
+        else if (branchesOpen) setBranchesOpen(false)
+        else if (stashesOpen) setStashesOpen(false)
+        else if (commitOpen) setCommitOpen(false)
+        else if (outputOpen) setOutputOpen(false)
+        return
+      }
+      if (isEditing) return
+
+      const commits = repoState?.commits ?? []
+      if (e.key === 'j' || e.key === 'ArrowDown') {
+        e.preventDefault()
+        if (selectedTarget === 'WORKING_TREE') {
+          if (commits.length > 0) {
+            setSelectedTarget(commits[0]!.oid)
+            setSelectedFilePath(null)
+          }
+        } else {
+          const idx = commits.findIndex((c) => c.oid === selectedTarget)
+          if (idx >= 0 && idx + 1 < commits.length) {
+            setSelectedTarget(commits[idx + 1]!.oid)
+            setSelectedFilePath(null)
+          }
+        }
+      } else if (e.key === 'k' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const idx = commits.findIndex((c) => c.oid === selectedTarget)
+        if (idx === 0) {
+          setSelectedTarget('WORKING_TREE')
+          setSelectedFilePath(null)
+        } else if (idx > 0) {
+          setSelectedTarget(commits[idx - 1]!.oid)
+          setSelectedFilePath(null)
+        }
+      } else if (e.key === ']') {
+        if (activeFiles.length > 0) {
+          e.preventDefault()
+          const idx = activeFiles.findIndex((f) => f.path === selectedFilePath)
+          const next = activeFiles[(idx + 1) % activeFiles.length]!
+          setSelectedFilePath(next.path)
+          if (isWorkingMode) setShowingStagedDiff(next.staged && !next.unstaged)
+        }
+      } else if (e.key === '[') {
+        if (activeFiles.length > 0) {
+          e.preventDefault()
+          const idx = activeFiles.findIndex((f) => f.path === selectedFilePath)
+          const prev = activeFiles[(idx - 1 + activeFiles.length) % activeFiles.length]!
+          setSelectedFilePath(prev.path)
+          if (isWorkingMode) setShowingStagedDiff(prev.staged && !prev.unstaged)
+        }
+      } else if (e.key === 'w') {
+        e.preventDefault()
+        setSelectedTarget('WORKING_TREE')
+        setSelectedFilePath(null)
+      } else if (e.key === 's' && isWorkingMode && selectedFile && !busyAction) {
+        e.preventDefault()
+        if (selectedFile.staged && !selectedFile.unstaged) {
+          unstageMutation.mutate([selectedFile.path])
+        } else {
+          stageMutation.mutate([selectedFile.path])
+        }
+      } else if (e.key === 'c') {
+        e.preventDefault()
+        setCommitOpen((v) => {
+          const next = !v
+          if (next) {
+            setBranchesOpen(false)
+            setStashesOpen(false)
+            setTimeout(() => commitTextareaRef.current?.focus(), 0)
+          }
+          return next
+        })
+      } else if (e.key === 'b') {
+        e.preventDefault()
+        setBranchesOpen((v) => !v)
+        setCommitOpen(false)
+        setStashesOpen(false)
+      } else if (e.key === 't') {
+        e.preventDefault()
+        setStashesOpen((v) => !v)
+        setCommitOpen(false)
+        setBranchesOpen(false)
+      } else if (e.key === 'o') {
+        e.preventDefault()
+        setOutputOpen((v) => !v)
+      } else if (e.key === 'r') {
+        e.preventDefault()
+        refreshGitState()
+      } else if (e.key === '?') {
+        e.preventDefault()
+        setShortcutsOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    activeFiles,
+    branchesOpen,
+    busyAction,
+    commitOpen,
+    isWorkingMode,
+    outputOpen,
+    refreshGitState,
+    repoState?.commits,
+    selectedFile,
+    selectedFilePath,
+    selectedTarget,
+    shortcutsOpen,
+    stageMutation,
+    stashesOpen,
+    unstageMutation,
+  ])
 
   const hasMultipleOwners = useMemo(
     () => new Set(sortedRepos.map((r) => r.owner.toLowerCase())).size > 1,
@@ -567,11 +793,11 @@ export function GitWorkbench({
             <button
               type="button"
               disabled={busyAction}
-              onClick={() => remoteOpMutation.mutate('fetch')}
+              onClick={() => remoteOpMutation.mutate({ op: 'fetch' })}
               className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-white/20 hover:bg-white/5 disabled:opacity-50"
               title="git fetch --all --prune"
             >
-              {remoteOpMutation.isPending && remoteOpMutation.variables === 'fetch' ? (
+              {remoteOpMutation.isPending && remoteOpMutation.variables?.op === 'fetch' ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
               ) : (
                 <RefreshCw className="h-3 w-3 text-sky-400" />
@@ -581,11 +807,11 @@ export function GitWorkbench({
             <button
               type="button"
               disabled={busyAction}
-              onClick={() => remoteOpMutation.mutate('pull')}
+              onClick={() => remoteOpMutation.mutate({ op: 'pull' })}
               className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-white/20 hover:bg-white/5 disabled:opacity-50"
               title="git pull --ff-only"
             >
-              {remoteOpMutation.isPending && remoteOpMutation.variables === 'pull' ? (
+              {remoteOpMutation.isPending && remoteOpMutation.variables?.op === 'pull' ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
               ) : (
                 <ArrowDownToLine className="h-3 w-3 text-emerald-400" />
@@ -595,25 +821,58 @@ export function GitWorkbench({
             <button
               type="button"
               disabled={busyAction}
-              onClick={() => remoteOpMutation.mutate('push')}
+              onClick={() =>
+                remoteOpMutation.mutate({
+                  op: 'push',
+                  setUpstream: Boolean(repoState && !repoState.upstream && !repoState.isDetached),
+                })
+              }
               className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-white/20 hover:bg-white/5 disabled:opacity-50"
-              title="git push"
+              title={
+                repoState && !repoState.upstream && !repoState.isDetached
+                  ? `git push -u origin ${repoState.branch} (sets upstream)`
+                  : 'git push'
+              }
             >
-              {remoteOpMutation.isPending && remoteOpMutation.variables === 'push' ? (
+              {remoteOpMutation.isPending && remoteOpMutation.variables?.op === 'push' ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
               ) : (
                 <ArrowUpFromLine className="h-3 w-3 text-violet-400" />
               )}
-              Push
+              {repoState && !repoState.upstream && !repoState.isDetached ? 'Push -u' : 'Push'}
             </button>
+
+            {repoState &&
+              !repoState.isDetached &&
+              activeRepoRecord &&
+              activeRepoRecord.defaultBranch &&
+              repoState.branch !== activeRepoRecord.defaultBranch && (
+                <a
+                  href={`${activeRepoRecord.url}/compare/${encodeURIComponent(activeRepoRecord.defaultBranch)}...${encodeURIComponent(repoState.branch)}?expand=1`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/15 px-2 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-500/25"
+                  title={`Open Pull Request for ${repoState.branch} -> ${activeRepoRecord.defaultBranch}`}
+                >
+                  <GitPullRequest className="h-3 w-3" />
+                  New PR
+                </a>
+              )}
 
             <div className="mx-0.5 h-4 w-px bg-white/10" />
 
             <button
               type="button"
               onClick={() => {
-                setCommitOpen((v) => !v)
-                setBranchesOpen(false)
+                setCommitOpen((v) => {
+                  const next = !v
+                  if (next) {
+                    setBranchesOpen(false)
+                    setStashesOpen(false)
+                    setTimeout(() => commitTextareaRef.current?.focus(), 0)
+                  }
+                  return next
+                })
               }}
               className={cn(
                 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition',
@@ -623,6 +882,7 @@ export function GitWorkbench({
                     ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                     : 'border-white/10 bg-[#0b0e14] text-slate-200 hover:border-white/20',
               )}
+              title="Toggle Commit composer (shortcut: c)"
             >
               <GitCommitHorizontal className="h-3 w-3" />
               Commit
@@ -638,6 +898,7 @@ export function GitWorkbench({
               onClick={() => {
                 setBranchesOpen((v) => !v)
                 setCommitOpen(false)
+                setStashesOpen(false)
               }}
               className={cn(
                 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition',
@@ -645,10 +906,29 @@ export function GitWorkbench({
                   ? 'border-sky-400/50 bg-sky-500/20 text-sky-100'
                   : 'border-white/10 bg-[#0b0e14] text-slate-200 hover:border-white/20',
               )}
-              title="Browse, checkout, create, or delete branches & tags"
+              title="Browse, checkout, create, or delete branches & tags (shortcut: b)"
             >
               <GitBranch className="h-3 w-3 text-sky-400" />
               Branches
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setStashesOpen((v) => !v)
+                setCommitOpen(false)
+                setBranchesOpen(false)
+              }}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition',
+                stashesOpen || activeStashRef
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-100'
+                  : 'border-white/10 bg-[#0b0e14] text-slate-200 hover:border-white/20',
+              )}
+              title="Inspect, create, apply, pop, or drop stashes (shortcut: t)"
+            >
+              <Archive className="h-3 w-3 text-amber-400" />
+              Stashes
             </button>
 
             <button
@@ -662,13 +942,27 @@ export function GitWorkbench({
                     ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
                     : 'border-white/10 bg-[#0b0e14] text-slate-300 hover:border-white/20',
               )}
-              title="Show Git command output log"
+              title="Show Git command output log (shortcut: o)"
             >
               <Terminal className="h-3 w-3" />
               Output
               {outputLog.length > 0 && (
                 <span className="font-mono text-[10px] opacity-80">{outputLog.length}</span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen((v) => !v)}
+              className={cn(
+                'rounded-md border p-1 transition',
+                shortcutsOpen
+                  ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                  : 'border-white/10 bg-[#0b0e14] text-slate-400 hover:text-white',
+              )}
+              title="Keyboard shortcuts (?)"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
             </button>
 
             <button
@@ -713,23 +1007,40 @@ export function GitWorkbench({
                     {repoState?.stagedCount ?? 0} staged file
                     {(repoState?.stagedCount ?? 0) === 1 ? '' : 's'})
                   </span>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={amendMode}
-                      onChange={(e) => {
-                        const checked = e.target.checked
-                        setAmendMode(checked)
-                        if (checked && !commitMsg.trim() && repoState?.lastCommitMessage) {
-                          setCommitMsg(repoState.lastCommitMessage)
-                        }
-                      }}
-                      className="rounded border-white/20 bg-[#0b0e14]"
-                    />
-                    Amend last commit
-                  </label>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={draftCommitMutation.isPending || (repoState?.stagedCount ?? 0) === 0}
+                      onClick={() => draftCommitMutation.mutate()}
+                      className="inline-flex items-center gap-1 rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 text-[10.5px] font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                      title="Generate a conventional commit draft from staged files"
+                    >
+                      {draftCommitMutation.isPending ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      Auto-draft
+                    </button>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={amendMode}
+                        onChange={(e) => {
+                          const checked = e.target.checked
+                          setAmendMode(checked)
+                          if (checked && !commitMsg.trim() && repoState?.lastCommitMessage) {
+                            setCommitMsg(repoState.lastCommitMessage)
+                          }
+                        }}
+                        className="rounded border-white/20 bg-[#0b0e14]"
+                      />
+                      Amend last commit
+                    </label>
+                  </div>
                 </div>
                 <textarea
+                  ref={commitTextareaRef}
                   rows={2}
                   value={commitMsg}
                   onChange={(e) => setCommitMsg(e.target.value)}
@@ -806,8 +1117,30 @@ export function GitWorkbench({
               <GitFilesPane
                 mode={isWorkingMode ? 'working' : 'commit'}
                 files={activeFiles}
-                commitDetail={commitDetailQuery.data}
-                isLoading={isWorkingMode ? repoStateQuery.isLoading : commitDetailQuery.isLoading}
+                commitDetail={
+                  activeStashRef && stashDetailQuery.data
+                    ? {
+                        oid: activeStashRef,
+                        shortOid: activeStashRef,
+                        parents: [],
+                        subject: stashDetailQuery.data.message,
+                        body: '',
+                        authorName: 'Stash',
+                        authorEmail: '',
+                        committedAt:
+                          stashesQuery.data?.find((s) => s.ref === activeStashRef)?.createdAt ??
+                          new Date().toISOString(),
+                        files: stashDetailQuery.data.files,
+                      }
+                    : commitDetailQuery.data
+                }
+                isLoading={
+                  isWorkingMode
+                    ? repoStateQuery.isLoading
+                    : activeStashRef
+                      ? stashDetailQuery.isLoading
+                      : commitDetailQuery.isLoading
+                }
                 selectedFilePath={selectedFilePath}
                 busyAction={busyAction}
                 onSelectFile={(file) => {
@@ -993,6 +1326,224 @@ export function GitWorkbench({
                     )
                   })
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Slide-over Stashes Drawer (hidden behind Stashes button) */}
+          {stashesOpen && (
+            <div className="absolute right-0 top-0 z-30 flex h-full w-96 max-w-full flex-col border-l border-white/12 bg-[#0e131e] shadow-2xl">
+              <div className="flex items-center justify-between border-b border-white/8 bg-[#111622] px-3 py-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-white">
+                  <Archive className="h-3.5 w-3.5 text-amber-400" />
+                  Stashes ({stashesQuery.data?.length ?? 0})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStashesOpen(false)}
+                  className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Create stash form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  createStashMutation.mutate({
+                    message: stashMessage.trim() || undefined,
+                    includeUntracked: stashIncludeUntracked,
+                  })
+                }}
+                className="space-y-1.5 border-b border-white/8 p-2.5 text-xs"
+              >
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={stashMessage}
+                    onChange={(e) => setStashMessage(e.target.value)}
+                    placeholder="Optional stash message..."
+                    className="min-w-0 flex-1 rounded border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-amber-500/50 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      createStashMutation.isPending || (repoState?.workingFiles.length ?? 0) === 0
+                    }
+                    className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/20 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
+                    title="Push current working tree changes onto the stash stack"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Stash
+                  </button>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] text-slate-400">
+                  <input
+                    type="checkbox"
+                    checked={stashIncludeUntracked}
+                    onChange={(e) => setStashIncludeUntracked(e.target.checked)}
+                    className="rounded border-white/20 bg-[#0b0e14]"
+                  />
+                  Include untracked files (-u)
+                </label>
+              </form>
+
+              <div className="min-h-0 flex-1 divide-y divide-white/6 overflow-y-auto text-xs">
+                {stashesQuery.isLoading ? (
+                  <div className="py-8 text-center text-slate-500">Loading stashes...</div>
+                ) : (stashesQuery.data ?? []).length === 0 ? (
+                  <div className="py-10 text-center text-slate-500">No stashes in this repo.</div>
+                ) : (
+                  (stashesQuery.data ?? []).map((st) => {
+                    const isSelected = activeStashRef === st.ref
+                    const isConfirmingPop =
+                      confirmStashAction?.ref === st.ref && confirmStashAction.action === 'pop'
+                    const isConfirmingDrop =
+                      confirmStashAction?.ref === st.ref && confirmStashAction.action === 'drop'
+                    return (
+                      <div
+                        key={st.ref}
+                        onClick={() => {
+                          setSelectedTarget(`STASH:${st.ref}`)
+                          setSelectedFilePath(null)
+                        }}
+                        className={cn(
+                          'cursor-pointer px-3 py-2 transition',
+                          isSelected ? 'bg-amber-500/15' : 'hover:bg-white/[0.03]',
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10.5px] font-semibold text-amber-300">
+                            {st.ref}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {formatRelativeTime(st.createdAt)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11.5px] text-slate-200" title={st.message}>
+                          {st.message}
+                        </p>
+                        <div
+                          className="mt-1.5 flex items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            disabled={applyStashMutation.isPending}
+                            onClick={() =>
+                              applyStashMutation.mutate({ stashRef: st.ref, action: 'apply' })
+                            }
+                            className="rounded border border-emerald-500/30 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                            title="Apply stash without removing it from stack"
+                          >
+                            Apply
+                          </button>
+                          {isConfirmingPop ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmStashAction(null)
+                                  applyStashMutation.mutate({ stashRef: st.ref, action: 'pop' })
+                                }}
+                                className="font-semibold text-amber-200 hover:underline"
+                              >
+                                Confirm Pop
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmStashAction(null)}
+                                className="text-slate-400 hover:text-white"
+                              >
+                                ✕
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={applyStashMutation.isPending}
+                              onClick={() =>
+                                setConfirmStashAction({ ref: st.ref, action: 'pop' })
+                              }
+                              className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10 disabled:opacity-50"
+                            >
+                              Pop
+                            </button>
+                          )}
+                          {isConfirmingDrop ? (
+                            <span className="ml-auto inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmStashAction(null)
+                                  applyStashMutation.mutate({ stashRef: st.ref, action: 'drop' })
+                                }}
+                                className="font-semibold text-rose-200 hover:underline"
+                              >
+                                Drop?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmStashAction(null)}
+                                className="text-slate-400 hover:text-white"
+                              >
+                                ✕
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={applyStashMutation.isPending}
+                              onClick={() =>
+                                setConfirmStashAction({ ref: st.ref, action: 'drop' })
+                              }
+                              className="ml-auto rounded p-0.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-50"
+                              title="Drop this stash permanently"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Keyboard Shortcuts Popover */}
+          {shortcutsOpen && (
+            <div className="absolute right-3 top-3 z-40 w-64 rounded-xl border border-white/15 bg-[#0e131e] p-3 text-xs shadow-2xl">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-semibold text-white">Keyboard Shortcuts</span>
+                <button
+                  type="button"
+                  onClick={() => setShortcutsOpen(false)}
+                  className="rounded p-0.5 text-slate-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1 text-[11px] text-slate-300">
+                {[
+                  ['j / k or ↓ / ↑', 'Next / prev commit'],
+                  ['[ / ]', 'Prev / next file'],
+                  ['w', 'Jump to Working Tree'],
+                  ['s', 'Stage / unstage file'],
+                  ['c', 'Commit composer'],
+                  ['b / t / o', 'Branches / Stashes / Output'],
+                  ['r', 'Refresh repo'],
+                  ['Esc', 'Close active drawer'],
+                ].map(([keys, desc]) => (
+                  <div key={keys} className="flex items-center justify-between gap-2">
+                    <kbd className="rounded border border-white/15 bg-[#0b0e14] px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                      {keys}
+                    </kbd>
+                    <span className="text-slate-400">{desc}</span>
+                  </div>
+                ))}
               </div>
             </div>
           )}

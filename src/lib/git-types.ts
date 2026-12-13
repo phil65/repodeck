@@ -115,3 +115,17 @@ export interface GitActionResult {
   durationMs: number
   ranAt: string
 }
+
+export interface GitStashEntry {
+  ref: string
+  oid: string
+  shortOid: string
+  message: string
+  createdAt: string
+}
+
+export interface GitStashDetail {
+  ref: string
+  message: string
+  files: GitChangedFile[]
+}

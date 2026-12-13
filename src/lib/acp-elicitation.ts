@@ -1,128 +1,88 @@
-import type { AcpTransport, JsonRpcMessage, JsonRpcRequest } from 'acp-web'
+import type {
+  AcpTransport,
+  CreateElicitationRequest,
+  ElicitationEnumOption,
+  ElicitationPropertySchema,
+  FormElicitationRequest,
+  JsonRpcMessage,
+  UrlElicitationRequest,
+} from 'acp-web'
 
-export interface ElicitationEnumOption {
-  const: string
-  title: string
-  description?: string | null
+export function isFormElicitation(
+  req: CreateElicitationRequest,
+): req is FormElicitationRequest {
+  return req.mode === 'form' && 'requestedSchema' in req
 }
 
-export interface ElicitationPropertySchema {
-  type: string
-  title?: string | null
-  description?: string | null
-  format?: string | null
-  default?: unknown
-  enum?: string[] | null
-  oneOf?: ElicitationEnumOption[] | null
-  minimum?: number | null
-  maximum?: number | null
-  items?: {
-    type?: string
-    enum?: string[]
-    anyOf?: ElicitationEnumOption[]
+export function isUrlElicitation(
+  req: CreateElicitationRequest,
+): req is UrlElicitationRequest {
+  return req.mode === 'url' && typeof req.url === 'string' && typeof req.elicitationId === 'string'
+}
+
+export interface SelectOption {
+  value: string
+  label: string
+}
+
+export function getSingleSelectOptions(prop: ElicitationPropertySchema): SelectOption[] {
+  const rec = prop as Record<string, unknown>
+  if (Array.isArray(rec.oneOf) && rec.oneOf.length > 0) {
+    return (rec.oneOf as ElicitationEnumOption[]).map((o) => ({
+      value: o.const,
+      label: o.title,
+    }))
   }
-  [key: string]: unknown
+  if (Array.isArray(rec.enum) && rec.enum.length > 0) {
+    return (rec.enum as string[]).map((v) => ({ value: v, label: v }))
+  }
+  return []
 }
 
-export interface ElicitationSchema {
-  type: 'object'
-  title?: string | null
-  description?: string | null
-  properties: Record<string, ElicitationPropertySchema>
-  required?: string[] | null
+export function getMultiSelectOptions(prop: ElicitationPropertySchema): SelectOption[] {
+  if (prop.type !== 'array' || !('items' in prop) || !prop.items || typeof prop.items !== 'object') {
+    return []
+  }
+  const items = prop.items as Record<string, unknown>
+  if (Array.isArray(items.anyOf)) {
+    return (items.anyOf as ElicitationEnumOption[]).map((o) => ({
+      value: o.const,
+      label: o.title,
+    }))
+  }
+  if (Array.isArray(items.enum)) {
+    return (items.enum as string[]).map((v) => ({ value: v, label: v }))
+  }
+  return []
 }
 
-export interface FormElicitationRequest {
-  mode: 'form'
-  message: string
-  sessionId?: string
-  toolCallId?: string | null
-  requestedSchema: ElicitationSchema
+export function getInitialFieldValue(prop: ElicitationPropertySchema): unknown {
+  const rec = prop as Record<string, unknown>
+  if (rec.default !== undefined && rec.default !== null) return rec.default
+  if (prop.type === 'boolean') return false
+  if (prop.type === 'array') return []
+  const opts = getSingleSelectOptions(prop)
+  if (opts.length > 0) return opts[0].value
+  return ''
 }
-
-export interface UrlElicitationRequest {
-  mode: 'url'
-  message: string
-  sessionId?: string
-  toolCallId?: string | null
-  elicitationId: string
-  url: string
-}
-
-export type CreateElicitationRequest = FormElicitationRequest | UrlElicitationRequest
-
-export type CreateElicitationResponse =
-  | { action: 'accept'; content?: Record<string, unknown> }
-  | { action: 'decline' }
-  | { action: 'cancel' }
 
 /**
- * Wraps an `AcpTransport` to:
- * 1. Advertise `capabilities.elicitation = { form: {}, url: {} }` on outgoing `initialize`.
- * 2. Intercept incoming ACP v2 `elicitation/create` requests and reply directly with the
- *    user's form/URL response (compatible with both `acp-web@0.12` and `@0.13+`).
- * 3. Forward `elicitation/complete` notifications so URL elicitation cards auto-dismiss.
+ * Passive observer for ACP v2 `elicitation/complete` notifications when using
+ * `AcpSessionStore` (which wraps `AcpClient` internally without exposing its
+ * `onElicitationComplete` subscription method). All `initialize` capabilities
+ * and `elicitation/create` requests are handled natively by `acp-web >= 0.13`.
  */
-export function wrapTransportWithElicitation(
+export function observeElicitationComplete(
   inner: AcpTransport,
-  onElicitationRequest: (
-    params: CreateElicitationRequest,
-  ) => Promise<CreateElicitationResponse>,
-  onElicitationComplete?: (elicitationId: string) => void,
+  onComplete: (elicitationId: string) => void,
 ): AcpTransport {
   return {
     get ready() {
       return inner.ready
     },
-    async send(message: JsonRpcMessage): Promise<void> {
-      if (
-        'method' in message &&
-        message.method === 'initialize' &&
-        message.params &&
-        typeof message.params === 'object'
-      ) {
-        const params = message.params as Record<string, unknown>
-        const existingCaps =
-          params.capabilities && typeof params.capabilities === 'object'
-            ? (params.capabilities as Record<string, unknown>)
-            : {}
-        const patched: JsonRpcMessage = {
-          ...message,
-          params: {
-            ...params,
-            capabilities: {
-              ...existingCaps,
-              elicitation: existingCaps.elicitation ?? { form: {}, url: {} },
-            },
-          },
-        }
-        return inner.send(patched)
-      }
-      return inner.send(message)
-    },
+    send: (message: JsonRpcMessage) => inner.send(message),
     onMessage(handler: (message: JsonRpcMessage) => void): () => void {
       return inner.onMessage((msg) => {
-        if ('method' in msg && 'id' in msg && msg.method === 'elicitation/create') {
-          const req = msg as JsonRpcRequest
-          const params = (req.params ?? {}) as unknown as CreateElicitationRequest
-          void (async () => {
-            try {
-              const result = await onElicitationRequest(params)
-              await inner.send({ jsonrpc: '2.0', id: req.id, result })
-            } catch (err) {
-              await inner.send({
-                jsonrpc: '2.0',
-                id: req.id,
-                error: {
-                  code: -32603,
-                  message: err instanceof Error ? err.message : String(err),
-                },
-              })
-            }
-          })()
-          return
-        }
-
         if (
           'method' in msg &&
           !('id' in msg) &&
@@ -132,10 +92,9 @@ export function wrapTransportWithElicitation(
         ) {
           const eid = (msg.params as { elicitationId?: unknown }).elicitationId
           if (typeof eid === 'string' && eid) {
-            onElicitationComplete?.(eid)
+            onComplete(eid)
           }
         }
-
         handler(msg)
       })
     },

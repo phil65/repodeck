@@ -15,6 +15,8 @@ import type {
   GitFileStatusCode,
   GitRef,
   GitRepoState,
+  GitStashDetail,
+  GitStashEntry,
 } from '../lib/git-types'
 
 const execFileAsync = promisify(execFile)
@@ -834,16 +836,253 @@ export async function commitGitChanges(opts: {
 export async function runGitRemoteOp(opts: {
   repoKey: string
   op: 'fetch' | 'pull' | 'push'
+  setUpstream?: boolean
 }): Promise<GitActionResult> {
   const localPath = await resolveSafeRepoPath(opts.repoKey)
-  const args =
-    opts.op === 'fetch'
-      ? ['fetch', '--all', '--prune']
-      : opts.op === 'pull'
-        ? ['pull', '--ff-only']
-        : ['push']
+  let args: string[]
+  if (opts.op === 'fetch') {
+    args = ['fetch', '--all', '--prune']
+  } else if (opts.op === 'pull') {
+    args = ['pull', '--ff-only']
+  } else if (opts.setUpstream) {
+    const brRes = await runGit(localPath, ['symbolic-ref', '--short', 'HEAD'])
+    const branch = brRes.stdout.trim()
+    args = branch ? ['push', '-u', 'origin', branch] : ['push']
+  } else {
+    args = ['push']
+  }
   const res = await runGit(localPath, args, 60_000)
   return toActionResult(args, res)
+}
+
+function assertSafeStashRef(ref: string): string {
+  const trimmed = ref.trim()
+  if (!/^stash@\{\d+\}$/.test(trimmed)) {
+    throw new Error(`Invalid stash ref: "${ref}"`)
+  }
+  return trimmed
+}
+
+export async function getGitStashes(repoKey: string, limit = 100): Promise<GitStashEntry[]> {
+  const localPath = await resolveSafeRepoPath(repoKey)
+  const cap = Math.min(Math.max(limit, 10), 500)
+  const res = await runGit(localPath, [
+    'stash',
+    'list',
+    `-n`,
+    String(cap),
+    '--pretty=format:%gd%x1f%H%x1f%h%x1f%gs%x1f%aI',
+  ])
+  if (res.exitCode !== 0) return []
+  const out: GitStashEntry[] = []
+  for (const line of res.stdout.split('\n')) {
+    if (!line.trim()) continue
+    const [ref, oid, shortOid, message, createdAt] = line.split('\x1f')
+    if (!ref || !oid) continue
+    out.push({
+      ref: ref.trim(),
+      oid: oid.trim(),
+      shortOid: (shortOid ?? oid.slice(0, 7)).trim(),
+      message: (message ?? '').trim(),
+      createdAt: (createdAt ?? '').trim(),
+    })
+  }
+  return out
+}
+
+export async function getGitStashDetail(
+  repoKey: string,
+  stashRef: string,
+): Promise<GitStashDetail> {
+  const localPath = await resolveSafeRepoPath(repoKey)
+  const ref = assertSafeStashRef(stashRef)
+
+  const [msgRes, statusRes, numstatRes] = await Promise.all([
+    runGit(localPath, ['show', '-s', '--pretty=format:%gs', ref]),
+    runGit(localPath, ['stash', 'show', '--include-untracked', '--name-status', ref]),
+    runGit(localPath, ['stash', 'show', '--include-untracked', '--numstat', ref]),
+  ])
+
+  const statsMap = new Map<string, { additions: number | null; deletions: number | null }>()
+  for (const line of numstatRes.stdout.split('\n')) {
+    if (!line.trim()) continue
+    const [addStr, delStr, ...rest] = line.split('\t')
+    const filePath = rest.join('\t').trim()
+    if (!filePath) continue
+    statsMap.set(filePath, {
+      additions: addStr === '-' ? null : Number(addStr),
+      deletions: delStr === '-' ? null : Number(delStr),
+    })
+  }
+
+  const files: GitChangedFile[] = []
+  const seen = new Set<string>()
+  for (const line of statusRes.stdout.split('\n')) {
+    if (!line.trim()) continue
+    const parts = line.split('\t')
+    const code = normalizeStatusCode((parts[0] ?? 'M')[0] ?? 'M')
+    const effectiveCode: GitFileStatusCode = code === ' ' ? 'M' : code
+    const filePath = (parts[2] ?? parts[1] ?? '').trim()
+    if (!filePath || seen.has(filePath)) continue
+    seen.add(filePath)
+    const st = statsMap.get(filePath)
+    files.push({
+      path: filePath,
+      oldPath: parts[2] ? parts[1] : undefined,
+      indexStatus: effectiveCode,
+      worktreeStatus: ' ',
+      status: effectiveCode,
+      staged: false,
+      unstaged: false,
+      untracked: false,
+      additions: st?.additions ?? null,
+      deletions: st?.deletions ?? null,
+    })
+  }
+
+  return {
+    ref,
+    message: msgRes.stdout.trim() || ref,
+    files,
+  }
+}
+
+export async function getGitStashFileDiff(opts: {
+  repoKey: string
+  stashRef: string
+  filePath: string
+  ignoreWhitespace?: boolean
+}): Promise<GitFileDiff> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const ref = assertSafeStashRef(opts.stashRef)
+  const relPath = assertSafeRelativeFilePath(opts.filePath)
+  const wsArgs = opts.ignoreWhitespace ? ['-w'] : []
+  // First try diffing against base commit (tracked changes); fall back to 3rd parent (untracked files)
+  let res = await runGit(localPath, ['diff', '-U4', ...wsArgs, `${ref}^1`, ref, '--', relPath])
+  if (!res.stdout.trim()) {
+    res = await runGit(localPath, ['show', '--format=', '-U4', ...wsArgs, `${ref}^3`, '--', relPath])
+  }
+  return parseUnifiedDiff(res.stdout, relPath)
+}
+
+export async function createGitStash(opts: {
+  repoKey: string
+  message?: string
+  includeUntracked?: boolean
+}): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const args = ['stash', 'push']
+  if (opts.includeUntracked) args.push('-u')
+  if (opts.message?.trim()) {
+    args.push('-m', opts.message.trim())
+  }
+  return toActionResult(args, await runGit(localPath, args))
+}
+
+export async function applyGitStash(opts: {
+  repoKey: string
+  stashRef: string
+  action: 'apply' | 'pop' | 'drop'
+}): Promise<GitActionResult> {
+  const localPath = await resolveSafeRepoPath(opts.repoKey)
+  const ref = assertSafeStashRef(opts.stashRef)
+  const args = ['stash', opts.action, ref]
+  return toActionResult(args, await runGit(localPath, args))
+}
+
+/**
+ * Generates a clean conventional-commit draft directly from the staged diff
+ * (`git diff --cached --name-status` + `--numstat`) with zero external API calls.
+ */
+export async function draftGitCommitMessage(repoKey: string): Promise<{ message: string }> {
+  const localPath = await resolveSafeRepoPath(repoKey)
+  const [statusRes, numstatRes] = await Promise.all([
+    runGit(localPath, ['diff', '--cached', '--name-status']),
+    runGit(localPath, ['diff', '--cached', '--numstat']),
+  ])
+
+  const files: Array<{ status: string; path: string }> = []
+  for (const line of statusRes.stdout.split('\n')) {
+    if (!line.trim()) continue
+    const parts = line.split('\t')
+    const status = (parts[0] ?? 'M')[0] ?? 'M'
+    const filePath = (parts[2] ?? parts[1] ?? '').trim()
+    if (filePath) files.push({ status, path: filePath })
+  }
+
+  if (files.length === 0) {
+    return { message: '' }
+  }
+
+  let totalAdd = 0
+  let totalDel = 0
+  for (const line of numstatRes.stdout.split('\n')) {
+    const [a, d] = line.split('\t')
+    if (a && a !== '-') totalAdd += Number(a) || 0
+    if (d && d !== '-') totalDel += Number(d) || 0
+  }
+
+  const allDocs = files.every((f) => /\.(md|mdx|rst|txt)$/i.test(f.path) || f.path.startsWith('docs/'))
+  const allTests = files.every(
+    (f) => /(^|\/)(test|tests|__tests__)\//.test(f.path) || /\.(test|spec)\.[a-z]+$/i.test(f.path),
+  )
+  const allConfig = files.every((f) =>
+    /^(package\.json|bun\.lock|pyproject\.toml|uv\.lock|Cargo\.toml|Cargo\.lock|tsconfig\.json|\.github\/)/.test(
+      f.path,
+    ),
+  )
+  const allAdded = files.every((f) => f.status === 'A')
+
+  const type = allDocs
+    ? 'docs'
+    : allTests
+      ? 'test'
+      : allConfig
+        ? 'chore'
+        : allAdded
+          ? 'feat'
+          : totalDel > totalAdd * 1.5
+            ? 'refactor'
+            : 'feat'
+
+  // Pick a concise scope from the most common top/second directory segment
+  const scopeCounts = new Map<string, number>()
+  for (const f of files) {
+    const segs = f.path.split('/')
+    const scope =
+      segs.length >= 3 && (segs[0] === 'src' || segs[0] === 'packages' || segs[0] === 'crates')
+        ? segs[1]!
+        : segs.length >= 2
+          ? segs[0]!
+          : ''
+    if (scope && !scope.startsWith('.')) {
+      scopeCounts.set(scope, (scopeCounts.get(scope) ?? 0) + 1)
+    }
+  }
+  const topScope = [...scopeCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+  const scopePart = topScope ? `(${topScope})` : ''
+
+  const basenames = files.slice(0, 3).map((f) => path.basename(f.path))
+  const subjectVerb =
+    allAdded
+      ? 'add'
+      : files.every((f) => f.status === 'D')
+        ? 'remove'
+        : 'update'
+  const subjectTarget =
+    files.length === 1
+      ? basenames[0]
+      : files.length <= 3
+        ? basenames.join(', ')
+        : `${basenames.slice(0, 2).join(', ')} and ${files.length - 2} more files`
+
+  const subject = `${type}${scopePart}: ${subjectVerb} ${subjectTarget}`
+  if (files.length === 1) {
+    return { message: subject }
+  }
+  const bullets = files.slice(0, 10).map((f) => `- ${f.status} ${f.path}`)
+  if (files.length > 10) bullets.push(`- ...and ${files.length - 10} more files`)
+  return { message: `${subject}\n\n${bullets.join('\n')}` }
 }
 
 export async function checkoutGitBranch(opts: {
