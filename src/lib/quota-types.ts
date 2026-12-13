@@ -30,7 +30,7 @@ export type RunnerQuotaProbeStatus = 'ok' | 'unsupported' | 'error' | 'never_che
 export interface RunnerQuotaSnapshot {
   runnerId: string
   runnerLabel: string
-  transport: 'http-sse' | 'websocket'
+  transport: 'http-sse' | 'websocket' | 'stdio'
   status: RunnerQuotaProbeStatus
   /** Agent name/version from ACP initialize response, when available. */
   agentName?: string | null

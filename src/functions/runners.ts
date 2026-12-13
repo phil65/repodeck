@@ -9,6 +9,12 @@ import {
   type T3RunPollResult,
 } from '../lib/runner-types'
 import {
+  assertStdioRunnersAllowed,
+  installAcpRegistryAgent,
+  listAcpRegistryAgents,
+} from '../server/acp-registry'
+import { probeStdioAcpRunner } from '../server/acp-stdio'
+import {
   createAgentRun,
   deleteAgentRun,
   getStoredRunner,
@@ -46,7 +52,13 @@ export const saveAcpRunnerFn = createServerFn({ method: 'POST' })
       id: z.string().min(1).optional(),
       label: z.string().min(1),
       transport: acpTransportKindSchema,
-      url: z.string().url(),
+      url: z.string().optional(),
+      command: z.string().optional(),
+      args: z.array(z.string()).optional(),
+      env: z.record(z.string(), z.string()).optional(),
+      unsetEnv: z.array(z.string()).optional(),
+      registryId: z.string().optional(),
+      registryVersion: z.string().optional(),
       tokenEnv: z
         .string()
         .regex(/^[A-Z0-9_]*$/)
@@ -57,8 +69,35 @@ export const saveAcpRunnerFn = createServerFn({ method: 'POST' })
     }),
   )
   .handler(async ({ data }) => {
+    if (data.transport === 'stdio') {
+      assertStdioRunnersAllowed()
+    } else if (!data.url || !/^https?:\/\/|^wss?:\/\//i.test(data.url.trim())) {
+      throw new Error(`Invalid URL for ${data.transport} ACP runner`)
+    }
     await upsertAcpRunner(data)
     return listRunnerSummaries()
+  })
+
+export const listAcpRegistryFn = createServerFn({ method: 'GET' })
+  .validator(z.object({ force: z.boolean().optional() }).optional())
+  .handler(async ({ data }) => {
+    return listAcpRegistryAgents(Boolean(data?.force))
+  })
+
+export const installAcpRegistryAgentFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      agentId: z.string().min(1),
+      via: z.enum(['binary', 'npx', 'uvx']).optional(),
+      label: z.string().optional(),
+      unsetEnv: z.array(z.string()).optional(),
+      defaultCwd: z.string().optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const runner = await installAcpRegistryAgent(data)
+    const runners = await listRunnerSummaries()
+    return { runner, runners }
   })
 
 export const pairT3RunnerFn = createServerFn({ method: 'POST' })
@@ -138,6 +177,10 @@ export const testAcpRunnerFn = createServerFn({ method: 'POST' })
     const runner = await getStoredRunner(data.id)
     if (!runner || runner.kind !== 'acp') {
       throw new Error('ACP runner not found')
+    }
+
+    if (runner.transport === 'stdio') {
+      return probeStdioAcpRunner(runner)
     }
 
     if (runner.transport === 'websocket') {

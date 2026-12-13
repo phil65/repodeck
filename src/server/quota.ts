@@ -6,6 +6,7 @@ import {
   createWebSocketTransport,
   type QuotaPool as AcpQuotaPool,
 } from 'acp-web'
+import { createStdioTransport } from 'acp-web/stdio'
 import { z } from 'zod'
 import { evaluateQuotaPolicy, extractPrimaryWindows } from '../lib/quota-policy'
 import {
@@ -16,7 +17,8 @@ import {
   type QuotaPool,
   type RunnerQuotaSnapshot,
 } from '../lib/quota-types'
-import { getCacheDir } from './config'
+import { isStdioRunnersAllowed } from './acp-registry'
+import { getCacheDir, getWorkspaceRoot } from './config'
 import { atomicWriteJson, withFileLock } from './json-store'
 import {
   loadStoredRunners,
@@ -201,13 +203,52 @@ export async function probeAcpRunnerQuota(
   runner: StoredAcpRunner,
 ): Promise<RunnerQuotaSnapshot> {
   const checkedAt = new Date().toISOString()
+
+  if (runner.transport === 'stdio') {
+    if (!isStdioRunnersAllowed()) {
+      return {
+        runnerId: runner.id,
+        runnerLabel: runner.label,
+        transport: runner.transport,
+        status: 'error',
+        agentName: null,
+        agentVersion: null,
+        pools: [],
+        checkedAt,
+        error: 'Local stdio runners are disabled in server mirror mode.',
+      }
+    }
+    if (!runner.command) {
+      return {
+        runnerId: runner.id,
+        runnerLabel: runner.label,
+        transport: runner.transport,
+        status: 'error',
+        agentName: null,
+        agentVersion: null,
+        pools: [],
+        checkedAt,
+        error: 'Stdio runner is missing a command.',
+      }
+    }
+  }
+
   const token = resolveAcpBearerToken(runner)
   const transport =
-    runner.transport === 'websocket'
-      ? createWebSocketTransport(runner.url)
-      : createHttpSseTransport(runner.url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    runner.transport === 'stdio'
+      ? createStdioTransport({
+          command: runner.command!,
+          args: runner.args ?? [],
+          cwd: runner.defaultCwd || getWorkspaceRoot(),
+          env: runner.env,
+          unsetEnv: runner.unsetEnv,
+          onWarning: () => {},
         })
+      : runner.transport === 'websocket'
+        ? createWebSocketTransport(runner.url)
+        : createHttpSseTransport(runner.url, {
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
 
   const client = new AcpClient(transport, {
     clientInfo: { name: 'repodeck-quota', version: '0.1.0' },

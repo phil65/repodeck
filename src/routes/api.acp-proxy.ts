@@ -1,9 +1,20 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { closeStdioBridge, handleStdioAcpProxyPost } from '../server/acp-stdio'
 import { getStoredRunner, resolveAcpBearerToken } from '../server/runners'
 
 export const Route = createFileRoute('/api/acp-proxy')({
   server: {
     handlers: {
+      DELETE: async ({ request }) => {
+        const bridgeId =
+          request.headers.get('acp-session-id') ??
+          request.headers.get('mcp-session-id') ??
+          request.headers.get('x-acp-session-id')
+        if (bridgeId) {
+          closeStdioBridge(bridgeId)
+        }
+        return new Response(null, { status: 204 })
+      },
       POST: async ({ request }) => {
         const url = new URL(request.url)
         const runnerId = url.searchParams.get('runnerId')
@@ -20,6 +31,9 @@ export const Route = createFileRoute('/api/acp-proxy')({
             status: 404,
             headers: { 'content-type': 'application/json' },
           })
+        }
+        if (runner.transport === 'stdio') {
+          return handleStdioAcpProxyPost(runner, request)
         }
         if (runner.transport !== 'http-sse') {
           return new Response(

@@ -3,23 +3,30 @@ import {
   Bot,
   CheckCircle2,
   Cpu,
+  Download,
+  ExternalLink,
   KeyRound,
   Loader2,
   Network,
+  Package,
   Plus,
   RefreshCw,
+  Search,
   Server,
   Sparkles,
+  Terminal,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   autoPairLocalT3Fn,
   detectLocalRunnersFn,
   discoverT3HubFn,
   getRunners,
+  installAcpRegistryAgentFn,
+  listAcpRegistryFn,
   pairT3RunnerFn,
   removeRunnerFn,
   saveAcpRunnerFn,
@@ -42,20 +49,35 @@ interface RunnersModalProps {
 const ACP_PRESETS: Array<{
   label: string
   transport: AcpTransportKind
-  url: string
+  url?: string
+  command?: string
+  args?: string[]
+  unsetEnv?: string[]
+  localOnly?: boolean
   hint: string
 }> = [
+  {
+    label: 'Antigravity (agy acp)',
+    transport: 'stdio',
+    command: 'agy',
+    args: ['acp'],
+    localOnly: true,
+    hint: 'Local Antigravity CLI over stdio ACP (OAuth login)',
+  },
+  {
+    label: 'agentpool (stdio)',
+    transport: 'stdio',
+    command: 'uvx',
+    args: ['agentpool', 'serve-acp'],
+    localOnly: true,
+    hint: 'Local agentpool ACP server over stdio',
+  },
   {
     label: 'Local acp-web bridge',
     transport: 'websocket',
     url: 'ws://127.0.0.1:4174',
+    localOnly: true,
     hint: 'Run: bunx acp-web bridge --agent claude-agent-acp',
-  },
-  {
-    label: 'Local agentpool (WS)',
-    transport: 'websocket',
-    url: 'ws://127.0.0.1:8765/acp',
-    hint: 'agentpool serve-acp --transport websocket',
   },
   {
     label: 'phil65.cloud agentpool (tailnet WS)',
@@ -146,12 +168,23 @@ function T3HubPeersPreview({ runner }: { runner: T3RunnerSummary }) {
 
 export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersModalProps) {
   const queryClient = useQueryClient()
-  const [addKind, setAddKind] = useState<'acp' | 't3'>('t3')
+  const [addKind, setAddKind] = useState<'t3' | 'registry' | 'acp'>(
+    isServerMirror ? 't3' : 'registry',
+  )
+
+  // ACP Registry browser state
+  const [registrySearch, setRegistrySearch] = useState('')
+  const [installingId, setInstallingId] = useState<string | null>(null)
 
   // ACP form
   const [acpLabel, setAcpLabel] = useState('')
-  const [acpTransport, setAcpTransport] = useState<AcpTransportKind>('websocket')
+  const [acpTransport, setAcpTransport] = useState<AcpTransportKind>(
+    isServerMirror ? 'websocket' : 'stdio',
+  )
   const [acpUrl, setAcpUrl] = useState('')
+  const [acpCommand, setAcpCommand] = useState('')
+  const [acpArgsText, setAcpArgsText] = useState('')
+  const [acpUnsetEnvText, setAcpUnsetEnvText] = useState('')
   const [acpTokenEnv, setAcpTokenEnv] = useState('')
   const [acpBearerToken, setAcpBearerToken] = useState('')
   const [acpDefaultCwd, setAcpDefaultCwd] = useState('')
@@ -189,13 +222,42 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
     staleTime: 10_000,
   })
 
+  const registryQuery = useQuery({
+    queryKey: ['acp-registry'],
+    queryFn: () => listAcpRegistryFn({ data: { force: false } }),
+    enabled: open && !isServerMirror && addKind === 'registry',
+    staleTime: 5 * 60_000,
+  })
+
+  const installRegistryMutation = useMutation({
+    mutationFn: (payload: { agentId: string; via?: 'binary' | 'npx' | 'uvx' }) => {
+      setInstallingId(payload.agentId)
+      return installAcpRegistryAgentFn({ data: payload })
+    },
+    onSuccess: ({ runners }) => {
+      setInstallingId(null)
+      queryClient.setQueryData(['runners-list'], runners)
+      queryClient.invalidateQueries({ queryKey: ['acp-registry'] })
+      queryClient.invalidateQueries({ queryKey: ['quota-overview'] })
+      setFormError(null)
+    },
+    onError: (err) => {
+      setInstallingId(null)
+      setFormError(err instanceof Error ? err.message : String(err))
+    },
+  })
+
   const saveAcpMutation = useMutation({
     mutationFn: saveAcpRunnerFn,
     onSuccess: (updated) => {
       queryClient.setQueryData(['runners-list'], updated)
       queryClient.invalidateQueries({ queryKey: ['detected-local-runners'] })
+      queryClient.invalidateQueries({ queryKey: ['quota-overview'] })
       setAcpLabel('')
       setAcpUrl('')
+      setAcpCommand('')
+      setAcpArgsText('')
+      setAcpUnsetEnvText('')
       setAcpTokenEnv('')
       setAcpBearerToken('')
       setAcpDefaultCwd('')
@@ -241,6 +303,18 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
     },
   })
 
+  const filteredRegistryAgents = useMemo(() => {
+    const agents = registryQuery.data?.agents ?? []
+    const q = registrySearch.trim().toLowerCase()
+    if (!q) return agents
+    return agents.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) ||
+        a.id.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q),
+    )
+  }, [registryQuery.data?.agents, registrySearch])
+
   if (!open) return null
 
   const runners: RunnerSummary[] = runnersQuery.data ?? []
@@ -248,6 +322,31 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
   const handleAddAcp = (e: React.FormEvent) => {
     e.preventDefault()
     setFormError(null)
+    if (acpTransport === 'stdio') {
+      if (!acpLabel.trim() || !acpCommand.trim()) {
+        setFormError('Label and command are required for a stdio ACP runner.')
+        return
+      }
+      const args = acpArgsText
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+      const unsetEnv = acpUnsetEnvText
+        .split(/[,\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      saveAcpMutation.mutate({
+        data: {
+          label: acpLabel.trim(),
+          transport: 'stdio',
+          command: acpCommand.trim(),
+          args: args.length > 0 ? args : undefined,
+          unsetEnv: unsetEnv.length > 0 ? unsetEnv : undefined,
+          defaultCwd: acpDefaultCwd.trim() || undefined,
+        },
+      })
+      return
+    }
     if (!acpLabel.trim() || !acpUrl.trim()) {
       setFormError('Label and endpoint URL are required.')
       return
@@ -413,6 +512,11 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                               <Network className="h-2.5 w-2.5" />
                               T3 Network
                             </>
+                          ) : r.transport === 'stdio' ? (
+                            <>
+                              <Terminal className="h-2.5 w-2.5" />
+                              ACP · stdio
+                            </>
                           ) : (
                             <>
                               <Server className="h-2.5 w-2.5" />
@@ -421,6 +525,12 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                           )}
                         </span>
                         <span className="font-semibold text-slate-100">{r.label}</span>
+                        {r.kind === 'acp' && r.registryId && (
+                          <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                            <Package className="h-2.5 w-2.5" />
+                            registry{r.registryVersion ? ` ${r.registryVersion}` : ''}
+                          </span>
+                        )}
                         {r.kind === 't3' && (
                           <>
                             <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
@@ -443,10 +553,19 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                             {r.tokenEnv ? `$${r.tokenEnv}` : 'Bearer'}
                           </span>
                         )}
+                        {r.kind === 'acp' && r.unsetEnv && r.unsetEnv.length > 0 && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                            unset {r.unsetEnv.join(', ')}
+                          </span>
+                        )}
                       </div>
 
-                      <div className="mt-1 font-mono text-[11px] text-slate-400">
-                        {r.kind === 't3' ? r.baseUrl : r.url}
+                      <div className="mt-1 truncate font-mono text-[11px] text-slate-400">
+                        {r.kind === 't3'
+                          ? r.baseUrl
+                          : r.transport === 'stdio'
+                            ? `${r.command ?? ''}${r.args?.length ? ` ${r.args.join(' ')}` : ''}`
+                            : r.url}
                         {r.kind === 'acp' && r.defaultCwd && (
                           <span className="ml-2 text-slate-500">cwd: {r.defaultCwd}</span>
                         )}
@@ -520,7 +639,24 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                 <Plus className="h-3.5 w-3.5 text-sky-400" />
                 Add Runner
               </span>
-              <div className="flex items-center rounded-lg border border-white/10 bg-[#0b0e14] p-0.5 text-[11px]">
+              <div className="flex flex-wrap items-center rounded-lg border border-white/10 bg-[#0b0e14] p-0.5 text-[11px]">
+                {!isServerMirror && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddKind('registry')
+                      setFormError(null)
+                    }}
+                    className={cn(
+                      'rounded-md px-2.5 py-1 font-medium transition',
+                      addKind === 'registry'
+                        ? 'bg-emerald-500/25 text-emerald-200'
+                        : 'text-slate-400 hover:text-slate-200',
+                    )}
+                  >
+                    ACP Registry
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -534,7 +670,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       : 'text-slate-400 hover:text-slate-200',
                   )}
                 >
-                  T3 Code Network
+                  T3 Network
                 </button>
                 <button
                   type="button"
@@ -549,12 +685,163 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       : 'text-slate-400 hover:text-slate-200',
                   )}
                 >
-                  ACP Server / Bridge
+                  ACP Custom
                 </button>
               </div>
             </div>
 
-            {addKind === 't3' ? (
+            {addKind === 'registry' && !isServerMirror ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>
+                    Official{' '}
+                    <a
+                      href="https://github.com/agentclientprotocol/registry"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-sky-300 hover:underline"
+                    >
+                      ACP Agent Registry
+                    </a>{' '}
+                    — spawns locally over stdio via{' '}
+                    <code className="text-emerald-300">acp-web/stdio</code> (no manual bridge).
+                  </span>
+                  {registryQuery.data?.platform && (
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {registryQuery.data.platform}
+                      {registryQuery.data.availableLaunchers.length > 0
+                        ? ` · ${registryQuery.data.availableLaunchers.join(', ')}`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                    <input
+                      type="text"
+                      value={registrySearch}
+                      onChange={(e) => setRegistrySearch(e.target.value)}
+                      placeholder="Filter agents (Claude, Codex, Gemini, OpenCode, Goose...)"
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] py-1.5 pr-3 pl-8 text-xs text-slate-100 outline-none focus:border-emerald-500/50"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => registryQuery.refetch()}
+                    disabled={registryQuery.isFetching}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-white/20"
+                  >
+                    <RefreshCw
+                      className={cn('h-3 w-3', registryQuery.isFetching && 'animate-spin')}
+                    />
+                    Refresh
+                  </button>
+                </div>
+
+                {formError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {formError}
+                  </div>
+                )}
+
+                {registryQuery.isLoading ? (
+                  <div className="flex items-center gap-2 py-6 text-xs text-slate-400">
+                    <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                    Fetching official ACP Agent Registry…
+                  </div>
+                ) : registryQuery.data?.error ? (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {registryQuery.data.error}
+                  </div>
+                ) : (
+                  <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                    {filteredRegistryAgents.map((agent) => {
+                      const isInstalling =
+                        installRegistryMutation.isPending && installingId === agent.id
+                      const alreadyAdded = Boolean(agent.installedRunnerId)
+                      return (
+                        <div
+                          key={agent.id}
+                          className="flex items-start justify-between gap-3 rounded-lg border border-white/8 bg-[#0b0e14] p-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-semibold text-white">
+                                {agent.name}
+                              </span>
+                              <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                                v{agent.version}
+                              </span>
+                              {agent.via ? (
+                                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                                  {agent.via}
+                                </span>
+                              ) : (
+                                <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                                  unsupported on host
+                                </span>
+                              )}
+                              {alreadyAdded && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                  Added
+                                </span>
+                              )}
+                              {(agent.website || agent.repository) && (
+                                <a
+                                  href={agent.repository ?? agent.website}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-slate-500 hover:text-sky-300"
+                                  title="Open project page"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
+                            </div>
+                            {agent.description && (
+                              <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">
+                                {agent.description}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!agent.via || installRegistryMutation.isPending}
+                            onClick={() =>
+                              installRegistryMutation.mutate({
+                                agentId: agent.id,
+                                via: agent.via ?? undefined,
+                              })
+                            }
+                            className={cn(
+                              'inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40',
+                              alreadyAdded
+                                ? 'border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10'
+                                : 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/30 hover:bg-emerald-500/30',
+                            )}
+                          >
+                            {isInstalling ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Download className="h-3 w-3" />
+                            )}
+                            {alreadyAdded ? 'Update' : 'Add'}
+                          </button>
+                        </div>
+                      )
+                    })}
+                    {filteredRegistryAgents.length === 0 && (
+                      <div className="py-4 text-center text-xs text-slate-500">
+                        No matching agents in the ACP registry.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : addKind === 't3' ? (
               <form onSubmit={handlePairT3} className="space-y-3">
                 <p className="text-[11px] text-slate-400">
                   Paired OAuth tokens last <strong className="text-slate-200">30 days</strong>.{' '}
@@ -687,14 +974,17 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
             ) : (
               <form onSubmit={handleAddAcp} className="space-y-3">
                 <div className="flex flex-wrap gap-1.5">
-                  {ACP_PRESETS.map((preset) => (
+                  {ACP_PRESETS.filter((p) => !isServerMirror || !p.localOnly).map((preset) => (
                     <button
                       key={preset.label}
                       type="button"
                       onClick={() => {
                         setAcpLabel(preset.label)
                         setAcpTransport(preset.transport)
-                        setAcpUrl(preset.url)
+                        setAcpUrl(preset.url ?? '')
+                        setAcpCommand(preset.command ?? '')
+                        setAcpArgsText((preset.args ?? []).join(' '))
+                        setAcpUnsetEnvText((preset.unsetEnv ?? []).join(', '))
                       }}
                       title={preset.hint}
                       className="rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200"
@@ -713,7 +1003,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       type="text"
                       value={acpLabel}
                       onChange={(e) => setAcpLabel(e.target.value)}
-                      placeholder="agentpool (phil65.cloud)"
+                      placeholder={acpTransport === 'stdio' ? 'Antigravity (agy)' : 'agentpool (phil65.cloud)'}
                       className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
                     />
                   </div>
@@ -726,6 +1016,9 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       onChange={(e) => setAcpTransport(e.target.value as AcpTransportKind)}
                       className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
                     >
+                      {!isServerMirror && (
+                        <option value="stdio">Stdio (local CLI command)</option>
+                      )}
                       <option value="websocket">WebSocket (direct / acp-web bridge)</option>
                       <option value="http-sse">HTTP / SSE (server-proxied)</option>
                     </select>
@@ -744,22 +1037,65 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    Endpoint URL
-                  </label>
-                  <input
-                    type="url"
-                    value={acpUrl}
-                    onChange={(e) => setAcpUrl(e.target.value)}
-                    placeholder={
-                      acpTransport === 'websocket'
-                        ? 'ws://127.0.0.1:4174'
-                        : 'https://phil65.cloud/api/acp'
-                    }
-                    className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
-                  />
-                </div>
+                {acpTransport === 'stdio' ? (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          Command
+                        </label>
+                        <input
+                          type="text"
+                          value={acpCommand}
+                          onChange={(e) => setAcpCommand(e.target.value)}
+                          placeholder="agy / claude-agent-acp / npx"
+                          className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          Arguments (space-separated)
+                        </label>
+                        <input
+                          type="text"
+                          value={acpArgsText}
+                          onChange={(e) => setAcpArgsText(e.target.value)}
+                          placeholder="acp  (or: -y @zed-industries/claude-agent-acp)"
+                          className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        Unset Env Vars (optional, comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        value={acpUnsetEnvText}
+                        onChange={(e) => setAcpUnsetEnvText(e.target.value)}
+                        placeholder="ANTHROPIC_API_KEY (forces Claude subscription OAuth login)"
+                        className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Endpoint URL
+                    </label>
+                    <input
+                      type="url"
+                      value={acpUrl}
+                      onChange={(e) => setAcpUrl(e.target.value)}
+                      placeholder={
+                        acpTransport === 'websocket'
+                          ? 'ws://127.0.0.1:4174'
+                          : 'https://phil65.cloud/api/acp'
+                      }
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                    />
+                  </div>
+                )}
 
                 {acpTransport === 'http-sse' && (
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -798,10 +1134,9 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] text-slate-500">
-                    For local stdio agents: run{' '}
-                    <code className="text-slate-300">
-                      bunx acp-web bridge --agent claude-agent-acp
-                    </code>
+                    {acpTransport === 'stdio'
+                      ? 'Spawned on demand via acp-web/stdio & bridged over /api/acp-proxy'
+                      : 'Or switch to ACP Registry to add official agents in one click'}
                   </span>
                   <button
                     type="submit"

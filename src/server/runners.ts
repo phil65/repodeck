@@ -21,7 +21,13 @@ const storedAcpRunnerSchema = z.object({
   kind: z.literal('acp'),
   label: z.string().min(1),
   transport: acpTransportKindSchema,
-  url: z.string().url(),
+  url: z.string().default(''),
+  command: z.string().min(1).optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  unsetEnv: z.array(z.string()).optional(),
+  registryId: z.string().min(1).optional(),
+  registryVersion: z.string().min(1).optional(),
   tokenEnv: z
     .string()
     .regex(/^[A-Z0-9_]+$/)
@@ -124,6 +130,12 @@ export function toRunnerSummary(runner: StoredRunner): RunnerSummary {
       label: runner.label,
       transport: runner.transport,
       url: runner.url,
+      command: runner.command,
+      args: runner.args,
+      env: runner.env,
+      unsetEnv: runner.unsetEnv,
+      registryId: runner.registryId,
+      registryVersion: runner.registryVersion,
       tokenEnv: runner.tokenEnv,
       hasToken: Boolean(resolveAcpBearerToken(runner)),
       defaultCwd: runner.defaultCwd,
@@ -162,13 +174,29 @@ export async function getStoredRunner(id: string): Promise<StoredRunner | null> 
 export async function upsertAcpRunner(input: {
   id?: string
   label: string
-  transport: 'http-sse' | 'websocket'
-  url: string
+  transport: 'http-sse' | 'websocket' | 'stdio'
+  url?: string
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  unsetEnv?: string[]
+  registryId?: string
+  registryVersion?: string
   tokenEnv?: string
   bearerToken?: string
   defaultCwd?: string
   enabled?: boolean
 }): Promise<AcpRunnerSummary> {
+  if (input.transport === 'stdio') {
+    if (!input.command?.trim()) {
+      throw new Error('Stdio ACP runner requires a command')
+    }
+  } else {
+    if (!input.url?.trim()) {
+      throw new Error(`${input.transport} ACP runner requires a URL`)
+    }
+  }
+
   return updateValidatedListStore(
     getRunnersJsonPath(),
     'runners',
@@ -183,7 +211,22 @@ export async function upsertAcpRunner(input: {
         kind: 'acp',
         label: input.label.trim(),
         transport: input.transport,
-        url: input.url.trim(),
+        url: input.transport === 'stdio' ? '' : (input.url ?? '').trim(),
+        command: input.transport === 'stdio' ? input.command?.trim() : undefined,
+        args:
+          input.transport === 'stdio' && input.args && input.args.length > 0
+            ? input.args
+            : undefined,
+        env:
+          input.transport === 'stdio' && input.env && Object.keys(input.env).length > 0
+            ? input.env
+            : undefined,
+        unsetEnv:
+          input.transport === 'stdio' && input.unsetEnv && input.unsetEnv.length > 0
+            ? input.unsetEnv
+            : undefined,
+        registryId: input.registryId?.trim() || undefined,
+        registryVersion: input.registryVersion?.trim() || undefined,
         tokenEnv: input.tokenEnv?.trim() || undefined,
         bearerToken:
           input.bearerToken !== undefined

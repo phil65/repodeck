@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { ResolvedTask, WatchCheckResult } from './manifest-schema'
 
-export const acpTransportKindSchema = z.enum(['http-sse', 'websocket'])
+export const acpTransportKindSchema = z.enum(['http-sse', 'websocket', 'stdio'])
 export type AcpTransportKind = z.infer<typeof acpTransportKindSchema>
 
 export const t3AccessLevelSchema = z.enum([
@@ -18,7 +18,19 @@ export interface AcpRunnerSummary {
   kind: 'acp'
   label: string
   transport: AcpTransportKind
+  /** Endpoint URL for `http-sse` / `websocket` runners (empty for `stdio`). */
   url: string
+  /** Executable command for `stdio` runners (e.g. `claude-agent-acp`, `npx`, `agy`). */
+  command?: string
+  /** Arguments for `stdio` runners (e.g. `["acp"]`). */
+  args?: string[]
+  /** Extra environment variables for `stdio` runners. */
+  env?: Record<string, string>
+  /** Environment variable names stripped before launching `stdio` runners (e.g. `["ANTHROPIC_API_KEY"]`). */
+  unsetEnv?: string[]
+  /** ACP Agent Registry ID if installed from the official registry. */
+  registryId?: string
+  registryVersion?: string
   /** Optional env var name (e.g. AGENTPOOL_TOKEN) for server-side Bearer header injection. */
   tokenEnv?: string
   /** True if a bearer token is stored server-side or resolved via tokenEnv. */
@@ -27,6 +39,32 @@ export interface AcpRunnerSummary {
   defaultCwd?: string
   enabled: boolean
   createdAt: string
+}
+
+export interface AcpRegistryAgentSummary {
+  id: string
+  name: string
+  version: string
+  description: string
+  icon?: string
+  website?: string
+  repository?: string
+  license?: string
+  /** Best available launch method on this host (`npx`, `uvx`, `binary`), or null if unsupported. */
+  via: 'binary' | 'npx' | 'uvx' | null
+  availableVias: Array<'binary' | 'npx' | 'uvx'>
+  /** True if already added as a runner in RepoDeck. */
+  installedRunnerId?: string | null
+  installedVersion?: string | null
+}
+
+export interface AcpRegistryResponse {
+  agents: AcpRegistryAgentSummary[]
+  platform: string | null
+  availableLaunchers: string[]
+  fetchedAt: string
+  fromCache: boolean
+  error?: string | null
 }
 
 export interface T3RunnerSummary {
