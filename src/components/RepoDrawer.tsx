@@ -561,7 +561,13 @@ export function RepoDrawer({
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {(() => {
-                        const r = runs.find((run) => run.watcherId === w.id)
+                        const r = runs.find(
+                          (run) =>
+                            run.watcherId &&
+                            (run.watcherId.toLowerCase() === w.id.toLowerCase() ||
+                              `${run.repoKey}::${run.watcherId}`.toLowerCase() ===
+                                w.id.toLowerCase()),
+                        )
                         if (!r) return null
                         return (
                           <button

@@ -265,9 +265,18 @@ export function CiRunsFeedView({ repos, onSelectRepo }: FeedCommonProps) {
   )
 }
 
-export function ReleasesFeedView({ repos, onSelectRepo }: FeedCommonProps) {
-  const readyRepos = topologicalReleaseOrder(
-    repos.filter((r) => (r.unreleasedCommits ?? 0) > 0),
+export function ReleasesFeedView({
+  repos,
+  allRepos,
+  onSelectRepo,
+}: FeedCommonProps & { allRepos?: RepoRecord[] }) {
+  // Sort the full dependency graph first so transitive edges through repos without
+  // unreleased commits (or filtered-out intermediate repos) still determine release order.
+  const filteredReadyKeys = new Set(
+    repos.filter((r) => (r.unreleasedCommits ?? 0) > 0).map((r) => r.key),
+  )
+  const readyRepos = topologicalReleaseOrder(allRepos ?? repos).filter((r) =>
+    filteredReadyKeys.has(r.key),
   )
 
   const recentReleases = repos

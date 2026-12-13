@@ -235,7 +235,7 @@ function DashboardPage() {
         }
       }),
     )
-  }, [structurallyFilteredRepos, activeAttention])
+  }, [structurallyFilteredRepos, activeAttention, depsSnapshot])
 
   const selectedRepo = useMemo(
     () => (search.repo ? allRepos.find((r) => r.key === search.repo) ?? null : null),
@@ -724,6 +724,7 @@ function DashboardPage() {
         {activeView === 'releases' && (
           <ReleasesFeedView
             repos={filteredRepos}
+            allRepos={allRepos}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
           />
         )}

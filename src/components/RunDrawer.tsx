@@ -598,6 +598,16 @@ function foldSessionUpdate(prev: AcpUiMessage[], update: SessionUpdate): AcpUiMe
   return prev
 }
 
+function deriveAcpTurnStatus(
+  stopReason: string | undefined,
+  error: string | null | undefined,
+  cancelledByUser: boolean,
+): 'completed' | 'cancelled' | 'failed' {
+  if (error || stopReason === 'error') return 'failed'
+  if (cancelledByUser || stopReason === 'cancelled') return 'cancelled'
+  return 'completed'
+}
+
 function AcpRunSessionView({
   run,
   runner,
@@ -616,9 +626,20 @@ function AcpRunSessionView({
     error: string | null
   }>({ status: 'idle', messages: [], error: null })
   const resumedClientRef = useRef<AcpClient | null>(null)
+  const resumedMessagesRef = useRef<AcpUiMessage[]>([])
   const autoResumedForRef = useRef<Set<string>>(new Set())
   const sentInitialForRunRef = useRef<Set<string>>(new Set())
+  const cancelledByUserRef = useRef(false)
+  const mountedRunIdRef = useRef(run.id)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    mountedRunIdRef.current = run.id
+    cancelledByUserRef.current = false
+    return () => {
+      mountedRunIdRef.current = ''
+    }
+  }, [run.id])
 
   const handlePermissionRequest = useCallback(
     (request: RequestPermissionRequest): Promise<RequestPermissionResponse> => {
@@ -709,26 +730,38 @@ function AcpRunSessionView({
 
     void (async () => {
       try {
+        cancelledByUserRef.current = false
         const sid = await acp.connect()
+        if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
         await updateAgentRunFn({
           data: { id: run.id, status: 'running', acpSessionId: sid, error: null },
         })
         queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
         await acp.send(run.prompt)
+        // If drawer closed or switched runs while streaming, the session store was disposed:
+        // do not falsely mark a still-running remote session as completed.
+        if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
         const snap = acp.store.getSnapshot()
         const lastAssistant = [...snap.messages]
           .reverse()
           .find((m) => m.role === 'assistant')
+        const finalStatus = deriveAcpTurnStatus(
+          lastAssistant?.stopReason,
+          snap.error,
+          cancelledByUserRef.current,
+        )
+        cancelledByUserRef.current = false
         await updateAgentRunFn({
           data: {
             id: run.id,
-            status: snap.error ? 'failed' : 'completed',
+            status: finalStatus,
             lastMessagePreview: lastAssistant?.text.slice(0, 220) ?? null,
             error: snap.error ?? null,
           },
         })
         queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
       } catch (err) {
+        if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
         await updateAgentRunFn({
           data: {
             id: run.id,
@@ -744,6 +777,7 @@ function AcpRunSessionView({
   const handleResumeDetached = useCallback(async () => {
     if (!runner || !run.acpSessionId) return
     resumedClientRef.current?.dispose()
+    resumedMessagesRef.current = []
     setResumedState({ status: 'connecting', messages: [], error: null })
     try {
       const client = new AcpClient(createTransport(), {
@@ -751,18 +785,42 @@ function AcpRunSessionView({
         onPermissionRequest: handlePermissionRequest,
       })
       resumedClientRef.current = client
+      let sawRunningState = false
+      const persistResumedIdle = (msgs: AcpUiMessage[]) => {
+        if (mountedRunIdRef.current !== run.id) return
+        const lastAssistant = [...msgs].reverse().find((m) => m.role === 'assistant')
+        const finalStatus = deriveAcpTurnStatus(
+          lastAssistant?.stopReason,
+          null,
+          cancelledByUserRef.current,
+        )
+        cancelledByUserRef.current = false
+        void updateAgentRunFn({
+          data: {
+            id: run.id,
+            status: finalStatus,
+            lastMessagePreview: lastAssistant?.text.slice(0, 220) ?? null,
+            error: null,
+          },
+        }).then(() => queryClient.invalidateQueries({ queryKey: ['agent-runs'] }))
+      }
       client.onUpdate((notif) => {
         if (notif.sessionId !== run.acpSessionId) return
+        const nextMsgs = foldSessionUpdate(resumedMessagesRef.current, notif.update)
+        resumedMessagesRef.current = nextMsgs
+        const isIdleUpdate =
+          notif.update.sessionUpdate === 'state_update' && notif.update.state === 'idle'
+        const isRunningUpdate =
+          notif.update.sessionUpdate === 'state_update' && notif.update.state === 'running'
+        if (isRunningUpdate) sawRunningState = true
         setResumedState((prev) => ({
           ...prev,
-          status:
-            notif.update.sessionUpdate === 'state_update' && notif.update.state === 'idle'
-              ? 'ready'
-              : notif.update.sessionUpdate === 'state_update' && notif.update.state === 'running'
-                ? 'streaming'
-                : prev.status,
-          messages: foldSessionUpdate(prev.messages, notif.update),
+          status: isIdleUpdate ? 'ready' : isRunningUpdate ? 'streaming' : prev.status,
+          messages: nextMsgs,
         }))
+        if (isIdleUpdate) {
+          persistResumedIdle(nextMsgs)
+        }
       })
       await client.initialize()
       await client.resumeSession({
@@ -774,6 +832,10 @@ function AcpRunSessionView({
         ...prev,
         status: prev.status === 'connecting' ? 'ready' : prev.status,
       }))
+      // If the replayed session is already idle after reload, sync the stored run status too
+      if (!sawRunningState && (run.status === 'running' || run.status === 'waiting')) {
+        persistResumedIdle(resumedMessagesRef.current)
+      }
     } catch (err) {
       setResumedState((prev) => ({
         ...prev,
@@ -781,7 +843,7 @@ function AcpRunSessionView({
         error: err instanceof Error ? err.message : String(err),
       }))
     }
-  }, [runner, run.acpSessionId, run.acpCwd, createTransport, handlePermissionRequest])
+  }, [runner, run.id, run.status, run.acpSessionId, run.acpCwd, createTransport, handlePermissionRequest, queryClient])
 
   // Dispose resumed ACP client when switching runs or unmounting
   useEffect(() => {
@@ -820,34 +882,41 @@ function AcpRunSessionView({
     if (!text) return
     setFollowUp('')
     try {
+      cancelledByUserRef.current = false
       await updateAgentRunFn({ data: { id: run.id, status: 'running', error: null } })
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
       if (usingResumed && resumedClientRef.current && run.acpSessionId) {
+        const userMsg: AcpUiMessage = {
+          id: `resumed-user-${Date.now()}`,
+          role: 'user',
+          text,
+          thoughts: '',
+          toolCalls: [],
+          images: [],
+          createdAt: Date.now(),
+        }
+        resumedMessagesRef.current = [...resumedMessagesRef.current, userMsg]
         setResumedState((prev) => ({
           ...prev,
           status: 'streaming',
           error: null,
-          messages: [
-            ...prev.messages,
-            {
-              id: `resumed-user-${Date.now()}`,
-              role: 'user',
-              text,
-              thoughts: '',
-              toolCalls: [],
-              images: [],
-              createdAt: Date.now(),
-            },
-          ],
+          messages: [...prev.messages, userMsg],
         }))
         const turn = await resumedClientRef.current.prompt(run.acpSessionId, text, {
           delivery,
         })
+        if (mountedRunIdRef.current !== run.id) return
+        const finalStatus = deriveAcpTurnStatus(
+          turn.stopReason,
+          null,
+          cancelledByUserRef.current,
+        )
+        cancelledByUserRef.current = false
         setResumedState((prev) => ({ ...prev, status: 'ready' }))
         await updateAgentRunFn({
           data: {
             id: run.id,
-            status: 'completed',
+            status: finalStatus,
             lastMessagePreview: turn.text.slice(0, 220) || null,
             error: null,
           },
@@ -856,16 +925,26 @@ function AcpRunSessionView({
         return
       }
       await acp.store.send(text, delivery ? { delivery } : undefined)
+      if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
       const snap = acp.store.getSnapshot()
+      const lastAssistant = [...snap.messages].reverse().find((m) => m.role === 'assistant')
+      const finalStatus = deriveAcpTurnStatus(
+        lastAssistant?.stopReason,
+        snap.error,
+        cancelledByUserRef.current,
+      )
+      cancelledByUserRef.current = false
       await updateAgentRunFn({
         data: {
           id: run.id,
-          status: snap.error ? 'failed' : 'completed',
+          status: finalStatus,
+          lastMessagePreview: lastAssistant?.text.slice(0, 220) ?? null,
           error: snap.error ?? null,
         },
       })
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
     } catch (err) {
+      if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
       const msg = err instanceof Error ? err.message : String(err)
       if (usingResumed) {
         setResumedState((prev) => ({ ...prev, status: 'error', error: msg }))
@@ -976,6 +1055,7 @@ function AcpRunSessionView({
             <button
               type="button"
               onClick={() => {
+                cancelledByUserRef.current = true
                 if (usingResumed && resumedClientRef.current && run.acpSessionId) {
                   void resumedClientRef.current.cancel(run.acpSessionId)
                 } else {

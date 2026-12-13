@@ -21,7 +21,7 @@ if (!process.env.REPODECK_CACHE_DIR) {
   process.env.REPODECK_CACHE_DIR = path.join(repoDeckRoot, '.repodeck-cache')
 }
 
-import { handleMcpJsonRpc, type JsonRpcRequest } from '../src/server/mcp-server'
+import { handleMcpJsonRpc } from '../src/server/mcp-server'
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -42,29 +42,48 @@ rl.on('line', (line) => {
   if (!trimmed) return
 
   void (async () => {
-    let parsed: unknown
     try {
-      parsed = JSON.parse(trimmed)
-    } catch {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(trimmed)
+      } catch {
+        writeJson({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32700, message: 'Parse error' },
+        })
+        return
+      }
+
+      if (Array.isArray(parsed)) {
+        if (parsed.length === 0) {
+          writeJson({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32600, message: 'Invalid Request' },
+          })
+          return
+        }
+        const results = []
+        for (const item of parsed) {
+          const res = await handleMcpJsonRpc(item)
+          if (res !== null) results.push(res)
+        }
+        if (results.length > 0) writeJson(results)
+        return
+      }
+
+      const res = await handleMcpJsonRpc(parsed)
+      if (res !== null) writeJson(res)
+    } catch (err) {
       writeJson({
         jsonrpc: '2.0',
         id: null,
-        error: { code: -32700, message: 'Parse error' },
+        error: {
+          code: -32603,
+          message: err instanceof Error ? err.message : 'Internal error',
+        },
       })
-      return
     }
-
-    if (Array.isArray(parsed)) {
-      const results = []
-      for (const item of parsed as JsonRpcRequest[]) {
-        const res = await handleMcpJsonRpc(item)
-        if (res !== null) results.push(res)
-      }
-      if (results.length > 0) writeJson(results)
-      return
-    }
-
-    const res = await handleMcpJsonRpc(parsed as JsonRpcRequest)
-    if (res !== null) writeJson(res)
   })()
 })

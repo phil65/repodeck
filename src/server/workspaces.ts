@@ -3,7 +3,14 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
+import { getAllowedHostOwners } from './accounts'
 import { getCacheDir, getWorkspaceRoot } from './config'
+import {
+  atomicWriteJson,
+  readValidatedListStore,
+  updateValidatedListStore,
+} from './json-store'
+import { scanWorkspace } from './workspace'
 import type { WorkspaceFolderConfig, WorkspaceFolderStatus } from '../lib/types'
 
 const workspaceFolderSchema = z.object({
@@ -11,10 +18,6 @@ const workspaceFolderSchema = z.object({
   label: z.string().min(1),
   path: z.string().min(1),
   enabled: z.boolean().default(true),
-})
-
-const workspacesFileSchema = z.object({
-  workspaces: z.array(workspaceFolderSchema).default([]),
 })
 
 export function isServerMirrorMode(): boolean {
@@ -66,26 +69,19 @@ export async function loadWorkspaceFolders(): Promise<WorkspaceFolderConfig[]> {
   if (isServerMirrorMode()) {
     return defaultWorkspaceFolders()
   }
-  try {
-    const raw = await fs.readFile(getWorkspacesJsonPath(), 'utf8')
-    const parsed = workspacesFileSchema.safeParse(JSON.parse(raw))
-    if (parsed.success) {
-      return parsed.data.workspaces
-    }
-  } catch {
-    // not created yet
+  const stored = await readValidatedListStore(
+    getWorkspacesJsonPath(),
+    'workspaces',
+    workspaceFolderSchema,
+  )
+  if (stored.exists && !stored.parseError) {
+    return stored.items
   }
   return defaultWorkspaceFolders()
 }
 
 export async function saveWorkspaceFolders(workspaces: WorkspaceFolderConfig[]): Promise<void> {
-  const dir = getCacheDir()
-  await fs.mkdir(dir, { recursive: true })
-  await fs.writeFile(
-    getWorkspacesJsonPath(),
-    JSON.stringify({ workspaces }, null, 2) + '\n',
-    'utf8',
-  )
+  await atomicWriteJson(getWorkspacesJsonPath(), { workspaces })
 }
 
 async function inspectFolderStatus(folder: WorkspaceFolderConfig): Promise<WorkspaceFolderStatus> {
@@ -131,19 +127,22 @@ export async function getEnabledWorkspaceRoots(): Promise<string[]> {
   return roots
 }
 
-export async function resolveRepoLocalPath(repoKey: string): Promise<string> {
-  const safeName = path.basename(repoKey)
-  const roots = await getEnabledWorkspaceRoots()
-  for (const root of roots) {
-    const candidate = path.join(root, safeName)
-    try {
-      await fs.stat(path.join(candidate, '.git'))
-      return candidate
-    } catch {
-      // try next root
-    }
-  }
-  return path.join(roots[0] ?? getWorkspaceRoot(), safeName)
+/**
+ * Strictly resolves a repoKey to its local checkout path by looking it up in
+ * the scanned workspace repos. Returns `null` if the repo is not cloned locally
+ * (never strips qualified remote-only keys like `github:other/one` to `one`).
+ */
+export async function resolveRepoLocalPath(repoKey: string): Promise<string | null> {
+  const keyLower = repoKey.trim().toLowerCase()
+  if (!keyLower) return null
+  const [roots, allowedHostOwners] = await Promise.all([
+    getEnabledWorkspaceRoots(),
+    getAllowedHostOwners(),
+  ])
+  if (roots.length === 0) return null
+  const ws = await scanWorkspace(roots, allowedHostOwners.size > 0 ? allowedHostOwners : null)
+  const match = ws.repos.find((r) => r.folderName.toLowerCase() === keyLower)
+  return match?.localPath ?? null
 }
 
 export async function addWorkspaceFolder(input: {
@@ -151,21 +150,28 @@ export async function addWorkspaceFolder(input: {
   path: string
 }): Promise<WorkspaceFolderStatus[]> {
   const resolved = expandHomePath(input.path)
-  const folders = await loadWorkspaceFolders()
-  const existingIdx = folders.findIndex((f) => expandHomePath(f.path) === resolved)
   const label = input.label?.trim() || path.basename(resolved) || resolved
-
-  if (existingIdx >= 0) {
-    folders[existingIdx] = { ...folders[existingIdx]!, label, path: resolved, enabled: true }
-  } else {
-    folders.push({
-      id: `ws-${crypto.randomBytes(4).toString('hex')}`,
-      label,
-      path: resolved,
-      enabled: true,
-    })
-  }
-  await saveWorkspaceFolders(folders)
+  const initial = await loadWorkspaceFolders()
+  await updateValidatedListStore(
+    getWorkspacesJsonPath(),
+    'workspaces',
+    workspaceFolderSchema,
+    (stored) => {
+      const folders = stored.length > 0 ? [...stored] : [...initial]
+      const existingIdx = folders.findIndex((f) => expandHomePath(f.path) === resolved)
+      if (existingIdx >= 0) {
+        folders[existingIdx] = { ...folders[existingIdx]!, label, path: resolved, enabled: true }
+      } else {
+        folders.push({
+          id: `ws-${crypto.randomBytes(4).toString('hex')}`,
+          label,
+          path: resolved,
+          enabled: true,
+        })
+      }
+      return { next: folders, result: folders }
+    },
+  )
   return listWorkspaceFolderStatuses()
 }
 
@@ -173,15 +179,31 @@ export async function toggleWorkspaceFolder(
   id: string,
   enabled: boolean,
 ): Promise<WorkspaceFolderStatus[]> {
-  const folders = await loadWorkspaceFolders()
-  const updated = folders.map((f) => (f.id === id ? { ...f, enabled } : f))
-  await saveWorkspaceFolders(updated)
+  const initial = await loadWorkspaceFolders()
+  await updateValidatedListStore(
+    getWorkspacesJsonPath(),
+    'workspaces',
+    workspaceFolderSchema,
+    (stored) => {
+      const base = stored.length > 0 ? stored : initial
+      const updated = base.map((f) => (f.id === id ? { ...f, enabled } : f))
+      return { next: updated, result: updated }
+    },
+  )
   return listWorkspaceFolderStatuses()
 }
 
 export async function removeWorkspaceFolder(id: string): Promise<WorkspaceFolderStatus[]> {
-  const folders = await loadWorkspaceFolders()
-  const updated = folders.filter((f) => f.id !== id)
-  await saveWorkspaceFolders(updated)
+  const initial = await loadWorkspaceFolders()
+  await updateValidatedListStore(
+    getWorkspacesJsonPath(),
+    'workspaces',
+    workspaceFolderSchema,
+    (stored) => {
+      const base = stored.length > 0 ? stored : initial
+      const updated = base.filter((f) => f.id !== id)
+      return { next: updated, result: updated }
+    },
+  )
   return listWorkspaceFolderStatuses()
 }

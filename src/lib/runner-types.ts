@@ -240,6 +240,7 @@ export function buildTaskDispatchDraft(
   repoFullName?: string | null,
   localPath?: string | null,
   repoUrl?: string | null,
+  resolvedWatcherId?: string | null,
 ): DispatchDraft {
   const fullName = repoFullName ?? task.repoFullName
   const resolvedPath = localPath ?? task.localPath
@@ -257,12 +258,14 @@ export function buildTaskDispatchDraft(
         ? `Run and verify \`${task.cmd}\` in \`${task.repoKey}\`, fix any issues found, and summarize the result.`
         : `Execute task "${task.name}" in \`${task.repoKey}\`.`),
   ]
+  const watcherId =
+    resolvedWatcherId ?? (task.watch ? `${task.repoKey}::${task.watch}` : null)
   return {
     repoKey: task.repoKey,
     repoFullName: fullName ?? null,
     repoUrl: repoUrl ?? null,
     localPath: resolvedPath ?? null,
-    watcherId: task.watch ?? null,
+    watcherId,
     taskId: task.id,
     title: `${task.repoKey}: ${task.name}`,
     prompt: lines.filter((l): l is string => l !== null).join('\n'),

@@ -3,8 +3,13 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
+import {
+  compareVersions,
+  getReleaseTuple,
+  satisfiesVersionSpec,
+} from '../lib/versions'
+import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
-import { getConfiguredOwner } from './config'
 import { scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
 
@@ -19,6 +24,8 @@ export interface OutdatedDepEntry {
   ecosystem: DepEcosystem
   name: string
   group: DepGroup
+  /** Real `[dependency-groups]` name for uv deps (e.g. "docs", "lint", "dev") */
+  depGroupName?: string
   spec: string
   locked: string
   latest: string
@@ -66,11 +73,18 @@ export interface DryRunResult {
 const DEPS_SNAPSHOT_TTL_MS = 20 * 60 * 1000 // 20 min
 const REGISTRY_CACHE_TTL_MS = 30 * 60 * 1000 // 30 min
 
+type CargoDepLocation =
+  | { kind: 'root' }
+  | { kind: 'workspace-deps'; depKey: string }
+  | { kind: 'member'; packageName: string }
+
 interface RawDirectDep {
   ecosystem: DepEcosystem
   name: string
   spec: string
   group: DepGroup
+  depGroupName?: string
+  cargoLocation?: CargoDepLocation
   locked: string | null
 }
 
@@ -78,36 +92,9 @@ function normPyName(name: string): string {
   return name.trim().replace(/[-_.]+/g, '-').toLowerCase()
 }
 
-function parseVersionParts(raw: string): { nums: number[]; isPre: boolean } | null {
-  const cleaned = raw.trim().replace(/^v/i, '').split('+')[0] ?? ''
-  const isPre =
-    /[-](?:alpha|beta|rc|dev|pre|a|b)/i.test(cleaned) ||
-    /(?:a|b|rc|dev)\d+$/i.test(cleaned) ||
-    cleaned.includes('-')
-  const base = cleaned.split(/[-a-zA-Z]/, 1)[0] ?? ''
-  if (!base) return null
-  const nums = base.split('.').map((p) => Number.parseInt(p, 10))
-  if (nums.length === 0 || nums.some((n) => Number.isNaN(n))) return null
-  return { nums, isPre }
-}
-
-function compareVersions(a: string, b: string): number {
-  const pa = parseVersionParts(a)
-  const pb = parseVersionParts(b)
-  if (!pa || !pb) return a.localeCompare(b)
-  const len = Math.max(pa.nums.length, pb.nums.length)
-  for (let i = 0; i < len; i++) {
-    const da = pa.nums[i] ?? 0
-    const db = pb.nums[i] ?? 0
-    if (da !== db) return da - db
-  }
-  if (pa.isPre !== pb.isPre) return pa.isPre ? -1 : 1
-  return 0
-}
-
 function classifyBump(locked: string, latest: string): BumpSeverity {
-  const pa = parseVersionParts(locked)
-  const pb = parseVersionParts(latest)
+  const pa = getReleaseTuple(locked)
+  const pb = getReleaseTuple(latest)
   if (!pa || !pb) return 'minor'
   if ((pb.nums[0] ?? 0) > (pa.nums[0] ?? 0)) return 'major'
   if ((pb.nums[1] ?? 0) > (pa.nums[1] ?? 0)) return 'minor'
@@ -117,40 +104,11 @@ function classifyBump(locked: string, latest: string): BumpSeverity {
 function isLatestConstrained(
   ecosystem: DepEcosystem,
   spec: string,
-  locked: string,
   latest: string,
-  severity: BumpSeverity,
 ): boolean {
   const s = spec.trim()
   if (!s || s === '*') return false
-
-  // Explicit upper-bound cap (<, <=, ==, ~=)
-  const ltMatch = s.match(/<=\s*([0-9][0-9.]*)|<\s*([0-9][0-9.]*)/)
-  if (ltMatch) {
-    const cap = ltMatch[1] ?? ltMatch[2]
-    if (cap) {
-      const cmp = compareVersions(latest, cap)
-      if (ltMatch[1] ? cmp > 0 : cmp >= 0) return true
-    }
-  }
-  if (/^==\s*[0-9]/.test(s) || /^=\s*[0-9]/.test(s)) {
-    return true
-  }
-
-  // Semver caret / bare Cargo version blocks major bumps (and 0.x minor bumps)
-  const pa = parseVersionParts(locked)
-  const pb = parseVersionParts(latest)
-  if (ecosystem === 'npm' || ecosystem === 'crates') {
-    if (s.startsWith('~') && (severity === 'major' || severity === 'minor')) return true
-    if (s.startsWith('^') || (ecosystem === 'crates' && /^[0-9]/.test(s))) {
-      if (severity === 'major') return true
-      if ((pa?.nums[0] ?? 0) === 0 && (pb?.nums[1] ?? 0) > (pa?.nums[1] ?? 0)) return true
-    }
-    // Exact pinned npm version (e.g. "16.5.1")
-    if (ecosystem === 'npm' && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(s)) return true
-  }
-
-  return false
+  return !satisfiesVersionSpec(ecosystem, latest, s)
 }
 
 async function fileExists(p: string): Promise<boolean> {
@@ -209,7 +167,7 @@ async function extractPythonDeps(repoPath: string): Promise<RawDirectDep[]> {
     const data = parseToml(raw) as Record<string, any>
     const seen = new Map<string, RawDirectDep>()
 
-    const add = (req: string, group: DepGroup) => {
+    const add = (req: string, group: DepGroup, depGroupName?: string) => {
       const parsed = parsePep508(req)
       if (!parsed) return
       if (seen.has(parsed.name)) return
@@ -218,6 +176,7 @@ async function extractPythonDeps(repoPath: string): Promise<RawDirectDep[]> {
         name: parsed.name,
         spec: parsed.spec,
         group,
+        depGroupName,
         locked: uvLocked.get(parsed.name) ?? null,
       })
     }
@@ -226,19 +185,19 @@ async function extractPythonDeps(repoPath: string): Promise<RawDirectDep[]> {
       if (typeof r === 'string') add(r, 'runtime')
     }
     if (data.project?.['optional-dependencies'] && typeof data.project['optional-dependencies'] === 'object') {
-      for (const list of Object.values(data.project['optional-dependencies'])) {
+      for (const [extraName, list] of Object.entries(data.project['optional-dependencies'])) {
         if (Array.isArray(list)) {
           for (const r of list) {
-            if (typeof r === 'string') add(r, 'optional')
+            if (typeof r === 'string') add(r, 'optional', extraName)
           }
         }
       }
     }
     if (data['dependency-groups'] && typeof data['dependency-groups'] === 'object') {
-      for (const list of Object.values(data['dependency-groups'])) {
+      for (const [groupName, list] of Object.entries(data['dependency-groups'])) {
         if (Array.isArray(list)) {
           for (const r of list) {
-            if (typeof r === 'string') add(r, 'dev')
+            if (typeof r === 'string') add(r, 'dev', groupName)
           }
         }
       }
@@ -280,7 +239,11 @@ async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
     const top = parseToml(raw) as Record<string, any>
     const seen = new Map<string, RawDirectDep>()
 
-    const collectTable = (table: unknown, group: DepGroup) => {
+    const collectTable = (
+      table: unknown,
+      group: DepGroup,
+      locationFactory: (depKey: string) => CargoDepLocation,
+    ) => {
       if (!table || typeof table !== 'object') return
       for (const [depName, val] of Object.entries(table as Record<string, any>)) {
         let pkgName = depName
@@ -295,23 +258,39 @@ async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
         const key = pkgName.toLowerCase()
         if (seen.has(key)) continue
         const versions = cargoLocked.get(key)
-        const locked = versions
-          ? versions.slice().sort(compareVersions).at(-1) ?? null
-          : null
+        let locked: string | null = null
+        if (versions && versions.length > 0) {
+          // Pick the highest locked version satisfying this manifest's requirement,
+          // so a newer transitive version of the same crate doesn't hide an outdated direct dep.
+          const matching = spec
+            ? versions.filter((v) => satisfiesVersionSpec('crates', v, spec))
+            : versions
+          const pool = matching.length > 0 ? matching : versions
+          locked = pool.slice().sort((a, b) => compareVersions(a, b, 'crates')).at(-1) ?? null
+        }
         seen.set(key, {
           ecosystem: 'crates',
           name: pkgName,
           spec,
           group,
+          cargoLocation: locationFactory(depName),
           locked,
         })
       }
     }
 
-    collectTable(top.dependencies, 'runtime')
-    collectTable(top.workspace?.dependencies, 'runtime')
-    collectTable(top['build-dependencies'], 'build')
-    collectTable(top['dev-dependencies'], 'dev')
+    const rootPkgName =
+      typeof top.package?.name === 'string' ? (top.package.name as string) : null
+    const rootLoc = (): CargoDepLocation =>
+      rootPkgName && top.workspace ? { kind: 'member', packageName: rootPkgName } : { kind: 'root' }
+
+    collectTable(top.dependencies, 'runtime', () => rootLoc())
+    collectTable(top.workspace?.dependencies, 'runtime', (depKey) => ({
+      kind: 'workspace-deps',
+      depKey,
+    }))
+    collectTable(top['build-dependencies'], 'build', () => rootLoc())
+    collectTable(top['dev-dependencies'], 'dev', () => rootLoc())
 
     // Also inspect workspace members for non-workspace direct crates
     const members: string[] = Array.isArray(top.workspace?.members)
@@ -339,8 +318,12 @@ async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
         try {
           const mRaw = await fs.readFile(path.join(mDir, 'Cargo.toml'), 'utf8')
           const mData = parseToml(mRaw) as Record<string, any>
-          collectTable(mData.dependencies, 'runtime')
-          collectTable(mData['dev-dependencies'], 'dev')
+          const mPkgName = typeof mData.package?.name === 'string' ? mData.package.name : ''
+          const memberLoc = (): CargoDepLocation =>
+            mPkgName ? { kind: 'member', packageName: mPkgName } : { kind: 'root' }
+          collectTable(mData.dependencies, 'runtime', memberLoc)
+          collectTable(mData['build-dependencies'], 'build', memberLoc)
+          collectTable(mData['dev-dependencies'], 'dev', memberLoc)
         } catch {
           // ignore
         }
@@ -479,9 +462,9 @@ async function fetchLatestFromRegistry(
         try {
           const entry = JSON.parse(trimmed) as { vers?: string; yanked?: boolean }
           if (!entry.vers || entry.yanked) continue
-          const parsed = parseVersionParts(entry.vers)
+          const parsed = getReleaseTuple(entry.vers)
           if (!parsed || parsed.isPre) continue
-          if (!best || compareVersions(entry.vers, best) > 0) {
+          if (!best || compareVersions(entry.vers, best, 'crates') > 0) {
             best = entry.vers
           }
         } catch {
@@ -544,16 +527,26 @@ export async function collectOutdatedDepsSnapshot(options?: {
   }
 
   const t0 = Date.now()
-  const workspaceRoots = await getEnabledWorkspaceRoots()
-  const owner = getConfiguredOwner() ?? 'phil65'
-  const ws = await scanWorkspace(workspaceRoots, owner)
+  const [workspaceRoots, allowedHostOwners] = await Promise.all([
+    getEnabledWorkspaceRoots(),
+    getAllowedHostOwners(),
+  ])
+  const ws = await scanWorkspace(
+    workspaceRoots,
+    allowedHostOwners.size > 0 ? allowedHostOwners : null,
+  )
 
-  // Map normalized package name -> local repo folderName for own-stack detection
+  // Map `ecosystem:normalizedName` -> local repo folderName for ecosystem-safe own-stack detection
   const ownPkgOwner = new Map<string, string>()
   for (const r of ws.repos) {
-    for (const pkg of r.providedPackages) {
-      ownPkgOwner.set(pkg.toLowerCase(), r.folderName)
-      ownPkgOwner.set(normPyName(pkg), r.folderName)
+    for (const entry of r.providedPackages) {
+      const colonIdx = entry.indexOf(':')
+      if (colonIdx > 0) {
+        const eco = entry.slice(0, colonIdx)
+        const pkg = entry.slice(colonIdx + 1)
+        const norm = eco === 'pypi' ? normPyName(pkg) : pkg.toLowerCase()
+        ownPkgOwner.set(`${eco}:${norm}`, r.folderName)
+      }
     }
   }
 
@@ -628,25 +621,12 @@ export async function collectOutdatedDepsSnapshot(options?: {
       const regKey = `${d.ecosystem}:${d.name.toLowerCase()}`
       const latest = regMap[regKey]?.version
       if (!latest) continue
-      if (compareVersions(latest, d.locked) <= 0) continue
-
-      // Ignore if locked is already a pre-release of a newer major/minor than latest stable
-      const lockedParts = parseVersionParts(d.locked)
-      const latestParts = parseVersionParts(latest)
-      if (lockedParts?.isPre && latestParts) {
-        const sameBase =
-          (lockedParts.nums[0] ?? 0) === (latestParts.nums[0] ?? 0) &&
-          (lockedParts.nums[1] ?? 0) === (latestParts.nums[1] ?? 0) &&
-          (lockedParts.nums[2] ?? 0) === (latestParts.nums[2] ?? 0)
-        if (!sameBase && compareVersions(latest, d.locked) <= 0) continue
-      }
+      if (compareVersions(latest, d.locked, d.ecosystem) <= 0) continue
 
       const severity = classifyBump(d.locked, latest)
-      const constrained = isLatestConstrained(d.ecosystem, d.spec, d.locked, latest, severity)
-      const ownRepoKey =
-        ownPkgOwner.get(d.name.toLowerCase()) ??
-        ownPkgOwner.get(normPyName(d.name)) ??
-        null
+      const constrained = isLatestConstrained(d.ecosystem, d.spec, latest)
+      const ecoNormName = d.ecosystem === 'pypi' ? normPyName(d.name) : d.name.toLowerCase()
+      const ownRepoKey = ownPkgOwner.get(`${d.ecosystem}:${ecoNormName}`) ?? null
       const isOwnStack = Boolean(ownRepoKey && ownRepoKey !== repoKey)
 
       outdated.push({
@@ -654,6 +634,7 @@ export async function collectOutdatedDepsSnapshot(options?: {
         ecosystem: d.ecosystem,
         name: d.name,
         group: d.group,
+        depGroupName: d.depGroupName,
         spec: d.spec || '*',
         locked: d.locked,
         latest,
@@ -705,11 +686,62 @@ export async function collectOutdatedDepsSnapshot(options?: {
   return snapshot
 }
 
+async function usesNpmInsteadOfBun(repoPath: string): Promise<boolean> {
+  const hasBun =
+    (await fileExists(path.join(repoPath, 'bun.lock'))) ||
+    (await fileExists(path.join(repoPath, 'bun.lockb')))
+  if (hasBun) return false
+  return fileExists(path.join(repoPath, 'package-lock.json'))
+}
+
+async function updateCargoWorkspaceDepVersion(
+  repoPath: string,
+  depKey: string,
+  newVersion: string,
+): Promise<boolean> {
+  const cargoPath = path.join(repoPath, 'Cargo.toml')
+  const raw = await fs.readFile(cargoPath, 'utf8')
+  const lines = raw.split('\n')
+  let inWorkspaceDeps = false
+  let updated = false
+  const escaped = depKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const stringFormRe = new RegExp(`^(\\s*${escaped}\\s*=\\s*)(["'])([^"']*)(["'])(.*)$`)
+  const tableFormRe = new RegExp(`^(\\s*${escaped}\\s*=\\s*\\{[^}]*version\\s*=\\s*)(["'])([^"']*)(["'])(.*)$`)
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    const trimmed = line.trim()
+    if (trimmed.startsWith('[')) {
+      inWorkspaceDeps = trimmed === '[workspace.dependencies]'
+      continue
+    }
+    if (!inWorkspaceDeps) continue
+    if (stringFormRe.test(line)) {
+      lines[i] = line.replace(stringFormRe, `$1$2${newVersion}$4$5`)
+      updated = true
+      break
+    }
+    if (tableFormRe.test(line)) {
+      lines[i] = line.replace(tableFormRe, `$1$2${newVersion}$4$5`)
+      updated = true
+      break
+    }
+  }
+
+  if (updated) {
+    await fs.writeFile(cargoPath, lines.join('\n'), 'utf8')
+  }
+  return updated
+}
+
 export async function runSolverDryRun(params: {
   repoKey: string
   ecosystem: DepEcosystem
 }): Promise<DryRunResult> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
+  if (!repoPath) {
+    throw new Error(`Repository "${params.repoKey}" has no local checkout in enabled workspaces`)
+  }
 
   let bin: string
   let args: string[]
@@ -723,6 +755,10 @@ export async function runSolverDryRun(params: {
     bin = 'cargo'
     args = ['update', '--dry-run']
     cmd = 'cargo update --dry-run'
+  } else if (await usesNpmInsteadOfBun(repoPath)) {
+    bin = 'npm'
+    args = ['outdated']
+    cmd = 'npm outdated'
   } else {
     bin = 'bun'
     args = ['outdated']
@@ -782,8 +818,12 @@ export async function runDepUpdate(params: {
   packageName?: string
   targetVersion?: string
   group?: DepGroup
+  depGroupName?: string
 }): Promise<DepUpdateResult> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
+  if (!repoPath) {
+    throw new Error(`Repository "${params.repoKey}" has no local checkout in enabled workspaces`)
+  }
   const mode: DepUpdateMode = params.mode ?? 'in-range'
   const pkg = params.packageName?.trim() || null
   const ver = params.targetVersion?.trim() || null
@@ -797,12 +837,26 @@ export async function runDepUpdate(params: {
 
   let bin: string
   let args: string[]
+  let cmdPrefixNote = ''
 
   if (params.ecosystem === 'pypi') {
     bin = 'uv'
     if (pkg && mode === 'latest' && ver && params.group !== 'optional') {
       args = ['add']
-      if (params.group === 'dev') args.push('--dev')
+      if (params.group === 'dev') {
+        // Resolve the real `[dependency-groups]` group name so e.g. `docs` doesn't get duplicated into `dev`
+        let realGroup = params.depGroupName?.trim()
+        if (!realGroup) {
+          const pyDeps = await extractPythonDeps(repoPath)
+          const match = pyDeps.find((d) => normPyName(d.name) === normPyName(pkg))
+          realGroup = match?.depGroupName
+        }
+        if (realGroup && realGroup !== 'dev') {
+          args.push('--group', realGroup)
+        } else {
+          args.push('--dev')
+        }
+      }
       args.push(`${pkg}>=${ver}`)
     } else if (pkg) {
       args = ['lock', '--refresh-package', pkg, '--upgrade-package', pkg]
@@ -812,12 +866,46 @@ export async function runDepUpdate(params: {
   } else if (params.ecosystem === 'crates') {
     bin = 'cargo'
     if (pkg && mode === 'latest' && ver) {
-      args = ['add']
-      if (params.group === 'dev') args.push('--dev')
-      else if (params.group === 'build') args.push('--build')
+      const rsDeps = await extractRustDeps(repoPath)
+      const match = rsDeps.find((d) => d.name.toLowerCase() === pkg.toLowerCase())
+      if (match?.cargoLocation?.kind === 'workspace-deps') {
+        const edited = await updateCargoWorkspaceDepVersion(
+          repoPath,
+          match.cargoLocation.depKey,
+          ver,
+        )
+        if (!edited) {
+          throw new Error(
+            `Could not update "${match.cargoLocation.depKey}" in [workspace.dependencies] of Cargo.toml`,
+          )
+        }
+        cmdPrefixNote = `[updated workspace.dependencies.${match.cargoLocation.depKey} = "${ver}"] && `
+        args = ['update', '-p', match.locked ? `${pkg}@${match.locked}` : pkg]
+      } else {
+        args = ['add']
+        if (match?.cargoLocation?.kind === 'member') {
+          args.push('--package', match.cargoLocation.packageName)
+        }
+        if (params.group === 'dev') args.push('--dev')
+        else if (params.group === 'build') args.push('--build')
+        args.push(`${pkg}@${ver}`)
+      }
+    } else if (pkg) {
+      // Disambiguate multi-version crates in Cargo.lock via `<pkg>@<locked>`
+      const rsDeps = await extractRustDeps(repoPath)
+      const match = rsDeps.find((d) => d.name.toLowerCase() === pkg.toLowerCase())
+      args = ['update', '-p', match?.locked ? `${pkg}@${match.locked}` : pkg]
+    } else {
+      args = ['update']
+    }
+  } else if (await usesNpmInsteadOfBun(repoPath)) {
+    bin = 'npm'
+    if (pkg && mode === 'latest' && ver) {
+      args = ['install']
+      if (params.group === 'dev') args.push('--save-dev')
       args.push(`${pkg}@${ver}`)
     } else if (pkg) {
-      args = ['update', '-p', pkg]
+      args = ['update', pkg]
     } else {
       args = ['update']
     }
@@ -828,7 +916,7 @@ export async function runDepUpdate(params: {
     if (pkg) args.push(pkg)
   }
 
-  const cmd = [bin, ...args].join(' ')
+  const cmd = `${cmdPrefixNote}${[bin, ...args].join(' ')}`
   const t0 = Date.now()
   let exitCode = 0
   let output = ''

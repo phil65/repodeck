@@ -27,21 +27,22 @@ export interface MirrorSyncSummary {
 }
 
 function buildGitAuthArgs(repoUrl: string, tokenEnv?: string): string[] {
-  const token =
-    (tokenEnv ? process.env[tokenEnv]?.trim() : undefined) ||
-    process.env.GITHUB_TOKEN?.trim() ||
-    process.env.GH_TOKEN?.trim()
-  if (!token) return []
   try {
     const u = new URL(repoUrl)
-    if (u.protocol === 'https:') {
-      const b64 = Buffer.from(`x-access-token:${token}`).toString('base64')
-      return ['-c', `http.${u.origin}/.extraheader=AUTHORIZATION: basic ${b64}`]
-    }
+    if (u.protocol !== 'https:') return []
+    const host = u.hostname.toLowerCase()
+    const explicitToken = tokenEnv ? process.env[tokenEnv]?.trim() : undefined
+    const githubFallback =
+      host === 'github.com'
+        ? process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim()
+        : undefined
+    const token = explicitToken || githubFallback
+    if (!token) return []
+    const b64 = Buffer.from(`x-access-token:${token}`).toString('base64')
+    return ['-c', `http.${u.origin}/.extraheader=AUTHORIZATION: basic ${b64}`]
   } catch {
-    // ignore
+    return []
   }
-  return []
 }
 
 async function syncSingleRepo(

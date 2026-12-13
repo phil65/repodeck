@@ -1,8 +1,12 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import { getCacheDir } from './config'
+import {
+  atomicWriteJson,
+  readValidatedListStore,
+  updateValidatedListStore,
+} from './json-store'
 import {
   acpTransportKindSchema,
   t3AccessLevelSchema,
@@ -53,10 +57,6 @@ export type StoredAcpRunner = z.infer<typeof storedAcpRunnerSchema>
 export type StoredT3Runner = z.infer<typeof storedT3RunnerSchema>
 export type StoredRunner = z.infer<typeof storedRunnerSchema>
 
-const runnersFileSchema = z.object({
-  runners: z.array(storedRunnerSchema).default([]),
-})
-
 const agentRunSchema = z.object({
   id: z.string().min(1),
   runnerId: z.string().min(1),
@@ -86,10 +86,6 @@ const agentRunSchema = z.object({
   error: z.string().nullable().optional(),
 })
 
-const runsFileSchema = z.object({
-  runs: z.array(agentRunSchema).default([]),
-})
-
 function getRunnersJsonPath(): string {
   return path.join(getCacheDir(), 'runners.json')
 }
@@ -100,23 +96,15 @@ function getRunsJsonPath(): string {
 
 export async function loadStoredRunners(): Promise<StoredRunner[]> {
   try {
-    const raw = await fs.readFile(getRunnersJsonPath(), 'utf8')
-    const parsed = runnersFileSchema.safeParse(JSON.parse(raw))
-    if (parsed.success) return parsed.data.runners
+    const res = await readValidatedListStore(getRunnersJsonPath(), 'runners', storedRunnerSchema)
+    return res.items
   } catch {
-    // not created yet
+    return []
   }
-  return []
 }
 
 export async function saveStoredRunners(runners: StoredRunner[]): Promise<void> {
-  const dir = getCacheDir()
-  await fs.mkdir(dir, { recursive: true })
-  await fs.writeFile(
-    getRunnersJsonPath(),
-    JSON.stringify({ runners }, null, 2) + '\n',
-    { encoding: 'utf8', mode: 0o600 },
-  )
+  await atomicWriteJson(getRunnersJsonPath(), { runners }, { mode: 0o600 })
 }
 
 export function resolveAcpBearerToken(runner: StoredAcpRunner): string | null {
@@ -181,36 +169,42 @@ export async function upsertAcpRunner(input: {
   defaultCwd?: string
   enabled?: boolean
 }): Promise<AcpRunnerSummary> {
-  const runners = await loadStoredRunners()
-  const existingIdx = input.id ? runners.findIndex((r) => r.id === input.id) : -1
-  const existing = existingIdx >= 0 ? runners[existingIdx] : null
-  const id = input.id ?? `acp-${crypto.randomBytes(4).toString('hex')}`
+  return updateValidatedListStore(
+    getRunnersJsonPath(),
+    'runners',
+    storedRunnerSchema,
+    (runners) => {
+      const existingIdx = input.id ? runners.findIndex((r) => r.id === input.id) : -1
+      const existing = existingIdx >= 0 ? runners[existingIdx] : null
+      const id = input.id ?? `acp-${crypto.randomBytes(4).toString('hex')}`
 
-  const next: StoredAcpRunner = {
-    id,
-    kind: 'acp',
-    label: input.label.trim(),
-    transport: input.transport,
-    url: input.url.trim(),
-    tokenEnv: input.tokenEnv?.trim() || undefined,
-    bearerToken:
-      input.bearerToken !== undefined
-        ? input.bearerToken.trim() || undefined
-        : existing?.kind === 'acp'
-          ? existing.bearerToken
-          : undefined,
-    defaultCwd: input.defaultCwd?.trim() || undefined,
-    enabled: input.enabled ?? true,
-    createdAt: existing?.createdAt ?? new Date().toISOString(),
-  }
+      const next: StoredAcpRunner = {
+        id,
+        kind: 'acp',
+        label: input.label.trim(),
+        transport: input.transport,
+        url: input.url.trim(),
+        tokenEnv: input.tokenEnv?.trim() || undefined,
+        bearerToken:
+          input.bearerToken !== undefined
+            ? input.bearerToken.trim() || undefined
+            : existing?.kind === 'acp'
+              ? existing.bearerToken
+              : undefined,
+        defaultCwd: input.defaultCwd?.trim() || undefined,
+        enabled: input.enabled ?? true,
+        createdAt: existing?.createdAt ?? new Date().toISOString(),
+      }
 
-  if (existingIdx >= 0) {
-    runners[existingIdx] = next
-  } else {
-    runners.push(next)
-  }
-  await saveStoredRunners(runners)
-  return toRunnerSummary(next) as AcpRunnerSummary
+      if (existingIdx >= 0) {
+        runners[existingIdx] = next
+      } else {
+        runners.push(next)
+      }
+      return { next: runners, result: toRunnerSummary(next) as AcpRunnerSummary }
+    },
+    { mode: 0o600 },
+  )
 }
 
 export async function savePairedT3Runner(input: {
@@ -224,47 +218,59 @@ export async function savePairedT3Runner(input: {
   clientId: string
   autoRenewLocal?: boolean
 }): Promise<T3RunnerSummary> {
-  const runners = await loadStoredRunners()
-  const existingIdx = runners.findIndex(
-    (r) => r.kind === 't3' && r.environmentId === input.environmentId,
+  return updateValidatedListStore(
+    getRunnersJsonPath(),
+    'runners',
+    storedRunnerSchema,
+    (runners) => {
+      const existingIdx = runners.findIndex(
+        (r) => r.kind === 't3' && r.environmentId === input.environmentId,
+      )
+      const existing = existingIdx >= 0 ? runners[existingIdx] : null
+      const id = existing ? existing.id : `t3-${crypto.randomBytes(4).toString('hex')}`
+
+      const next: StoredT3Runner = {
+        id,
+        kind: 't3',
+        label: input.label.trim(),
+        baseUrl: input.baseUrl,
+        environmentId: input.environmentId,
+        accessToken: input.accessToken,
+        expiresAt: input.expiresAt,
+        scopes: input.scopes,
+        access: input.access,
+        clientId: input.clientId,
+        autoRenewLocal:
+          input.autoRenewLocal ??
+          (existing?.kind === 't3' ? existing.autoRenewLocal : undefined),
+        enabled: true,
+        createdAt: existing ? existing.createdAt : new Date().toISOString(),
+      }
+
+      if (existingIdx >= 0) {
+        runners[existingIdx] = next
+      } else {
+        runners.push(next)
+      }
+      return { next: runners, result: toRunnerSummary(next) as T3RunnerSummary }
+    },
+    { mode: 0o600 },
   )
-  const existing = existingIdx >= 0 ? runners[existingIdx] : null
-  const id = existing ? existing.id : `t3-${crypto.randomBytes(4).toString('hex')}`
-
-  const next: StoredT3Runner = {
-    id,
-    kind: 't3',
-    label: input.label.trim(),
-    baseUrl: input.baseUrl,
-    environmentId: input.environmentId,
-    accessToken: input.accessToken,
-    expiresAt: input.expiresAt,
-    scopes: input.scopes,
-    access: input.access,
-    clientId: input.clientId,
-    autoRenewLocal:
-      input.autoRenewLocal ??
-      (existing?.kind === 't3' ? existing.autoRenewLocal : undefined),
-    enabled: true,
-    createdAt: existing ? existing.createdAt : new Date().toISOString(),
-  }
-
-  if (existingIdx >= 0) {
-    runners[existingIdx] = next
-  } else {
-    runners.push(next)
-  }
-  await saveStoredRunners(runners)
-  return toRunnerSummary(next) as T3RunnerSummary
 }
 
 export async function removeStoredRunner(id: string): Promise<StoredRunner | null> {
-  const runners = await loadStoredRunners()
-  const idx = runners.findIndex((r) => r.id === id)
-  if (idx < 0) return null
-  const [removed] = runners.splice(idx, 1)
-  await saveStoredRunners(runners)
-  return removed
+  return updateValidatedListStore(
+    getRunnersJsonPath(),
+    'runners',
+    storedRunnerSchema,
+    (runners) => {
+      const idx = runners.findIndex((r) => r.id === id)
+      if (idx < 0) return { next: runners, result: null, skipWrite: true }
+      const [removed] = runners.splice(idx, 1)
+      return { next: runners, result: removed }
+    },
+    { mode: 0o600 },
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -275,20 +281,11 @@ const MAX_STORED_RUNS = 80
 
 export async function loadAgentRuns(): Promise<AgentRunRecord[]> {
   try {
-    const raw = await fs.readFile(getRunsJsonPath(), 'utf8')
-    const parsed = runsFileSchema.safeParse(JSON.parse(raw))
-    if (parsed.success) return parsed.data.runs
+    const res = await readValidatedListStore(getRunsJsonPath(), 'runs', agentRunSchema)
+    return res.items
   } catch {
-    // not created yet
+    return []
   }
-  return []
-}
-
-async function saveAgentRuns(runs: AgentRunRecord[]): Promise<void> {
-  const dir = getCacheDir()
-  await fs.mkdir(dir, { recursive: true })
-  const trimmed = runs.slice(0, MAX_STORED_RUNS)
-  await fs.writeFile(getRunsJsonPath(), JSON.stringify({ runs: trimmed }, null, 2) + '\n', 'utf8')
 }
 
 export async function createAgentRun(
@@ -301,31 +298,33 @@ export async function createAgentRun(
     createdAt: now,
     updatedAt: now,
   }
-  const runs = await loadAgentRuns()
-  runs.unshift(run)
-  await saveAgentRuns(runs)
-  return run
+  return updateValidatedListStore(getRunsJsonPath(), 'runs', agentRunSchema, (runs) => {
+    runs.unshift(run)
+    return { next: runs.slice(0, MAX_STORED_RUNS), result: run }
+  })
 }
 
 export async function updateAgentRun(
   id: string,
   patch: Partial<AgentRunRecord>,
 ): Promise<AgentRunRecord | null> {
-  const runs = await loadAgentRuns()
-  const idx = runs.findIndex((r) => r.id === id)
-  if (idx < 0) return null
-  const updated: AgentRunRecord = {
-    ...runs[idx],
-    ...patch,
-    id: runs[idx].id,
-    updatedAt: new Date().toISOString(),
-  }
-  runs[idx] = updated
-  await saveAgentRuns(runs)
-  return updated
+  return updateValidatedListStore(getRunsJsonPath(), 'runs', agentRunSchema, (runs) => {
+    const idx = runs.findIndex((r) => r.id === id)
+    if (idx < 0) return { next: runs, result: null, skipWrite: true }
+    const updated: AgentRunRecord = {
+      ...runs[idx],
+      ...patch,
+      id: runs[idx].id,
+      updatedAt: new Date().toISOString(),
+    }
+    runs[idx] = updated
+    return { next: runs.slice(0, MAX_STORED_RUNS), result: updated }
+  })
 }
 
 export async function deleteAgentRun(id: string): Promise<void> {
-  const runs = await loadAgentRuns()
-  await saveAgentRuns(runs.filter((r) => r.id !== id))
+  await updateValidatedListStore(getRunsJsonPath(), 'runs', agentRunSchema, (runs) => {
+    const next = runs.filter((r) => r.id !== id)
+    return { next, result: undefined, skipWrite: next.length === runs.length }
+  })
 }

@@ -5,6 +5,11 @@ import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { z } from 'zod'
 import { getCacheDir, getConfiguredOwner, getWorkspaceRoot } from './config'
+import {
+  atomicWriteJson,
+  readValidatedListStore,
+  updateValidatedListStore,
+} from './json-store'
 import type { ForgeAccountConfig, ForgeKind } from '../lib/types'
 
 const execFileAsync = promisify(execFile)
@@ -66,7 +71,7 @@ function getAccountsJsonPath(): string {
   return path.join(getCacheDir(), 'accounts.json')
 }
 
-async function detectDefaultGithubOwner(): Promise<string> {
+async function detectDefaultGithubOwner(): Promise<string | null> {
   const envOwner = getConfiguredOwner()
   if (envOwner) return envOwner
   try {
@@ -78,7 +83,7 @@ async function detectDefaultGithubOwner(): Promise<string> {
   } catch {
     // ignore
   }
-  return 'phil65'
+  return null
 }
 
 async function loadOptionalTomlAccounts(): Promise<ForgeAccountConfig[] | null> {
@@ -103,15 +108,14 @@ async function loadOptionalTomlAccounts(): Promise<ForgeAccountConfig[] | null> 
 }
 
 export async function loadAccounts(): Promise<ForgeAccountConfig[]> {
-  // 1. Persisted UI-managed accounts in .repodeck-cache/accounts.json
-  try {
-    const raw = await fs.readFile(getAccountsJsonPath(), 'utf8')
-    const parsed = accountsFileSchema.safeParse(JSON.parse(raw))
-    if (parsed.success && parsed.data.accounts.length > 0) {
-      return parsed.data.accounts
-    }
-  } catch {
-    // not yet created
+  // 1. Persisted UI-managed accounts in .repodeck-cache/accounts.json (empty list stays empty)
+  const stored = await readValidatedListStore(
+    getAccountsJsonPath(),
+    'accounts',
+    forgeAccountConfigSchema,
+  )
+  if (stored.exists && !stored.parseError) {
+    return stored.items
   }
 
   // 2. Optional declarative repodeck.config.toml
@@ -120,8 +124,9 @@ export async function loadAccounts(): Promise<ForgeAccountConfig[]> {
     return fromToml
   }
 
-  // 3. Zero-config default: primary GitHub account
+  // 3. Zero-config default: detected GitHub user (if REPODECK_OWNER or `gh` is configured)
   const login = await detectDefaultGithubOwner()
+  if (!login) return []
   return [
     {
       id: `github:github.com/${login.toLowerCase()}`,
@@ -133,14 +138,29 @@ export async function loadAccounts(): Promise<ForgeAccountConfig[]> {
   ]
 }
 
+/**
+ * Builds the allowed `host/owner` set from enabled forge accounts for scanning local workspaces.
+ */
+export async function getAllowedHostOwners(): Promise<Set<string>> {
+  const configuredAccounts = await loadAccounts()
+  const allowed = new Set<string>()
+  for (const acct of configuredAccounts) {
+    if (!acct.enabled) continue
+    try {
+      const meta = parseOwnerUrlMeta(acct.url)
+      if (meta.host && meta.owner) {
+        allowed.add(`${meta.host}/${meta.owner}`.toLowerCase())
+      }
+    } catch {
+      // ignore invalid account URL
+    }
+  }
+  return allowed
+}
+
 export async function saveAccounts(accounts: ForgeAccountConfig[]): Promise<ForgeAccountConfig[]> {
   const validated = accountsFileSchema.parse({ accounts }).accounts
-  const dir = getCacheDir()
-  await fs.mkdir(dir, { recursive: true })
-  const filePath = getAccountsJsonPath()
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  await fs.writeFile(tmp, JSON.stringify({ accounts: validated }, null, 2), 'utf8')
-  await fs.rename(tmp, filePath)
+  await atomicWriteJson(getAccountsJsonPath(), { accounts: validated })
   return validated
 }
 
@@ -160,7 +180,6 @@ export async function addAccount(input: {
   const id = makeAccountId(cleanUrl, forge)
   const defaultLabel = `${meta.host === 'github.com' ? 'GitHub' : meta.host === 'gitlab.com' ? 'GitLab' : meta.host === 'codeberg.org' ? 'Codeberg' : meta.host} (@${meta.owner})`
 
-  const current = await loadAccounts()
   const nextAccount: ForgeAccountConfig = {
     id,
     label: input.label?.trim() || defaultLabel,
@@ -171,23 +190,50 @@ export async function addAccount(input: {
     enabled: true,
   }
 
-  const idx = current.findIndex((a) => a.id === id)
-  if (idx >= 0) {
-    current[idx] = nextAccount
-  } else {
-    current.push(nextAccount)
-  }
-  return saveAccounts(current)
+  // Ensure initial accounts are seeded before mutating if accounts.json doesn't exist yet
+  const initial = await loadAccounts()
+  return updateValidatedListStore(
+    getAccountsJsonPath(),
+    'accounts',
+    forgeAccountConfigSchema,
+    (stored) => {
+      const current = stored.length > 0 ? stored : initial
+      const idx = current.findIndex((a) => a.id === id)
+      const next = [...current]
+      if (idx >= 0) {
+        next[idx] = nextAccount
+      } else {
+        next.push(nextAccount)
+      }
+      return { next, result: next }
+    },
+  )
 }
 
 export async function toggleAccountEnabled(id: string, enabled: boolean): Promise<ForgeAccountConfig[]> {
-  const current = await loadAccounts()
-  const next = current.map((a) => (a.id === id ? { ...a, enabled } : a))
-  return saveAccounts(next)
+  const initial = await loadAccounts()
+  return updateValidatedListStore(
+    getAccountsJsonPath(),
+    'accounts',
+    forgeAccountConfigSchema,
+    (stored) => {
+      const base = stored.length > 0 ? stored : initial
+      const next = base.map((a) => (a.id === id ? { ...a, enabled } : a))
+      return { next, result: next }
+    },
+  )
 }
 
 export async function removeAccount(id: string): Promise<ForgeAccountConfig[]> {
-  const current = await loadAccounts()
-  const next = current.filter((a) => a.id !== id)
-  return saveAccounts(next)
+  const initial = await loadAccounts()
+  return updateValidatedListStore(
+    getAccountsJsonPath(),
+    'accounts',
+    forgeAccountConfigSchema,
+    (stored) => {
+      const base = stored.length > 0 ? stored : initial
+      const next = base.filter((a) => a.id !== id)
+      return { next, result: next }
+    },
+  )
 }

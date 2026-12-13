@@ -136,8 +136,14 @@ export function WatchersView({
     const map = new Map<string, AgentRunRecord>()
     for (const r of runs) {
       if (!r.watcherId) continue
-      const k = `${r.repoKey}::${r.watcherId}`
-      if (!map.has(k)) map.set(k, r)
+      const norm = r.watcherId.toLowerCase()
+      const k1 = `${r.repoKey}::${norm}`
+      if (!map.has(k1)) map.set(k1, r)
+      // Also index legacy bare watcher names (`watcherId` without `repoKey::` prefix)
+      if (!norm.includes('::')) {
+        const k2 = `${r.repoKey}::${r.repoKey.toLowerCase()}::${norm}`
+        if (!map.has(k2)) map.set(k2, r)
+      }
     }
     return map
   }, [runs])
@@ -400,12 +406,20 @@ export function WatchersView({
                         type="button"
                         onClick={() => {
                           const taskRepo = repoByKey.get(task.repoKey)
+                          const linkedWatcher = task.watch
+                            ? (snapshot?.watchers ?? []).find(
+                                (w) =>
+                                  w.repoKey === task.repoKey &&
+                                  w.name.toLowerCase() === task.watch!.toLowerCase(),
+                              )
+                            : undefined
                           onDispatch(
                             buildTaskDispatchDraft(
                               task,
                               taskRepo?.fullName ?? null,
                               isServerMirror ? null : (taskRepo?.local?.localPath ?? null),
                               taskRepo?.url ?? null,
+                              linkedWatcher?.id ?? null,
                             ),
                           )
                         }}
@@ -548,7 +562,7 @@ export function WatchersView({
 
                   <div className="flex shrink-0 items-center gap-1.5">
                     {(() => {
-                      const agentRun = latestRunByWatcher.get(`${w.repoKey}::${w.id}`)
+                      const agentRun = latestRunByWatcher.get(`${w.repoKey}::${w.id.toLowerCase()}`)
                       if (!agentRun) return null
                       return (
                         <button

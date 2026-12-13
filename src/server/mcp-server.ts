@@ -25,7 +25,8 @@ import {
   listRunnerSummaries,
   loadAgentRuns,
 } from './runners'
-import { discoverT3Environments, getT3Session, launchT3Thread } from './t3-client'
+import { discoverT3Environments, launchT3Thread } from './t3-client'
+import { withFreshT3Session } from './t3-session'
 import { collectWatchersSnapshot, executeDeclaredTask } from './watchers'
 import type { RepoRecord } from '../lib/types'
 
@@ -90,7 +91,8 @@ function filterRepos(
     if (opts.stack && !r.stacks.includes(opts.stack)) return false
     if (opts.tech && r.tech !== opts.tech) return false
     if (opts.attention) {
-      if (opts.attention === 'failing' && r.ciState !== 'FAILURE') return false
+      if (opts.attention === 'failing' && r.ciState !== 'FAILURE' && r.ciState !== 'ERROR')
+        return false
       if (opts.attention === 'unreleased' && (r.unreleasedCommits ?? 0) <= 0) return false
       if (opts.attention === 'prs' && r.openPrCount <= 0) return false
       if (opts.attention === 'issues' && r.openIssueCount <= 0) return false
@@ -116,7 +118,7 @@ const TOOLS: McpToolDefinition[] = [
         },
         tech: {
           type: 'string',
-          enum: ['python', 'rust', 'ts', 'mixed', 'other'],
+          enum: ['python', 'rust', 'ts', 'py+rs', 'rs+ts', 'other'],
           description: 'Filter by primary language/tech.',
         },
         attention: {
@@ -194,7 +196,7 @@ const TOOLS: McpToolDefinition[] = [
         workspaceRoot: dashboard.workspaceRoot,
         totals: {
           repos: items.length,
-          failingCi: items.filter((i) => i.ciState === 'FAILURE').length,
+          failingCi: items.filter((i) => i.ciState === 'FAILURE' || i.ciState === 'ERROR').length,
           unreleasedRepos: items.filter((i) => (i.unreleasedCommits ?? 0) > 0).length,
           openPrs: items.reduce((s, i) => s + i.openPrCount, 0),
           dirtyRepos: items.filter((i) => (i.local?.dirtyCount ?? 0) > 0).length,
@@ -597,66 +599,112 @@ const TOOLS: McpToolDefinition[] = [
         throw new Error(`T3 runner "${runnerId}" not found`)
       }
 
-      const session = getT3Session(runner.baseUrl, runner.accessToken)
-      const discovery = await discoverT3Environments(
-        session,
-        runner.environmentId,
-        runner.label,
-      )
-      const targetEnvId = strArg(args, 'environmentId') ?? runner.environmentId
-      const targetEnv =
-        discovery.environments.find((e) => e.environmentId === targetEnvId) ??
-        discovery.environments[0]
-      const isHub = targetEnv ? targetEnv.isHub : true
-      const projects = discovery.projectsByEnv[targetEnvId] ?? []
-      const matchedProject = projects.find(
-        (p) =>
-          p.name.toLowerCase() === repoKey.toLowerCase() ||
-          p.workspaceRoot?.toLowerCase().endsWith(`/${repoKey.toLowerCase()}`),
-      )
+      return withFreshT3Session(runner, async (session, activeRunner) => {
+        const discovery = await discoverT3Environments(
+          session,
+          activeRunner.environmentId,
+          activeRunner.label,
+        )
+        const requestedEnvId = strArg(args, 'environmentId')
+        const targetEnvId = requestedEnvId ?? activeRunner.environmentId
+        const targetEnv = discovery.environments.find((e) => e.environmentId === targetEnvId)
+        if (!targetEnv) {
+          const available = discovery.environments.map((e) => e.environmentId).join(', ') || 'none'
+          throw new Error(
+            `T3 environment "${targetEnvId}" not found on runner "${activeRunner.label}" (available: ${available})`,
+          )
+        }
+        const isHub = targetEnv.isHub
+        const projects = discovery.projectsByEnv[targetEnv.environmentId] ?? []
+        const matchedProject = projects.find(
+          (p) =>
+            p.name.toLowerCase() === repoKey.toLowerCase() ||
+            p.workspaceRoot?.toLowerCase().endsWith(`/${repoKey.toLowerCase()}`),
+        )
 
-      const strategy = (strArg(args, 'workspaceStrategy') ??
-        (matchedProject ? 'worktree' : 'scratch')) as 'worktree' | 'default' | 'scratch'
-      const launched = await launchT3Thread(session, {
-        environmentId: targetEnvId,
-        isHub,
-        projectId: matchedProject?.id ?? null,
-        scratch: strategy === 'scratch' || !matchedProject,
-        workspaceStrategy: strategy,
-        baseRef: strategy === 'worktree' ? strArg(args, 'baseRef') ?? 'origin/main' : null,
-        title,
-        message: prompt,
+        const requestedStrategy = strArg(args, 'workspaceStrategy') as
+          | 'worktree'
+          | 'default'
+          | 'scratch'
+          | undefined
+        const strategy: 'worktree' | 'default' | 'scratch' =
+          requestedStrategy ?? (matchedProject ? 'worktree' : 'scratch')
+
+        if ((strategy === 'worktree' || strategy === 'default') && !matchedProject) {
+          throw new Error(
+            `No T3 project matching "${repoKey}" exists on environment "${targetEnv.label}" (${targetEnv.environmentId}). Pass workspaceStrategy: "scratch" or register/clone the project first.`,
+          )
+        }
+
+        const launched = await launchT3Thread(session, {
+          environmentId: targetEnv.environmentId,
+          isHub,
+          projectId: strategy === 'scratch' ? null : (matchedProject?.id ?? null),
+          scratch: strategy === 'scratch',
+          workspaceStrategy: strategy,
+          baseRef: strategy === 'worktree' ? (strArg(args, 'baseRef') ?? 'origin/main') : null,
+          title,
+          message: prompt,
+        })
+
+        const run = await createAgentRun({
+          runnerId: activeRunner.id,
+          runnerKind: 't3',
+          runnerLabel: activeRunner.label,
+          repoKey,
+          watcherId: strArg(args, 'watcherId') ?? null,
+          title,
+          prompt,
+          status: 'running',
+          t3EnvironmentId: targetEnv.environmentId,
+          t3EnvironmentLabel: targetEnv.label,
+          t3ProjectId: strategy === 'scratch' ? null : (matchedProject?.id ?? null),
+          t3ThreadId: launched.threadId,
+          t3RunId: launched.runId,
+          t3Link: launched.link ?? `${activeRunner.baseUrl}/threads/${launched.threadId}`,
+          t3WorkspaceStrategy: strategy,
+        })
+
+        return { run }
       })
-
-      const run = await createAgentRun({
-        runnerId: runner.id,
-        runnerKind: 't3',
-        runnerLabel: runner.label,
-        repoKey,
-        watcherId: strArg(args, 'watcherId') ?? null,
-        title,
-        prompt,
-        status: 'running',
-        t3EnvironmentId: targetEnvId,
-        t3EnvironmentLabel: targetEnv?.label ?? runner.label,
-        t3ProjectId: matchedProject?.id ?? null,
-        t3ThreadId: launched.threadId,
-        t3RunId: launched.runId,
-        t3Link: launched.link ?? `${runner.baseUrl}/threads/${launched.threadId}`,
-        t3WorkspaceStrategy: strategy,
-      })
-
-      return { run }
     },
   },
 ]
 
 const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]))
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05'])
 
 export async function handleMcpJsonRpc(
-  req: JsonRpcRequest,
+  rawReq: unknown,
 ): Promise<JsonRpcResponse | null> {
-  const id = req.id ?? null
+  if (!rawReq || typeof rawReq !== 'object' || Array.isArray(rawReq)) {
+    return {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Invalid Request' },
+    }
+  }
+
+  const obj = rawReq as Record<string, unknown>
+  const id =
+    typeof obj.id === 'string' || typeof obj.id === 'number' || obj.id === null
+      ? (obj.id as string | number | null)
+      : null
+
+  // Ignore JSON-RPC responses sent over the same transport
+  if (!('method' in obj) && ('result' in obj || 'error' in obj)) {
+    return null
+  }
+
+  if (typeof obj.method !== 'string' || !obj.method) {
+    return {
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32600, message: 'Invalid Request: missing method' },
+    }
+  }
+
+  const req = rawReq as JsonRpcRequest
 
   // Notifications have no id and expect no JSON-RPC response
   if (req.method === 'notifications/initialized' || req.method.startsWith('notifications/')) {
@@ -669,14 +717,15 @@ export async function handleMcpJsonRpc(
 
   if (req.method === 'initialize') {
     const requestedVersion =
-      typeof req.params?.protocolVersion === 'string'
-        ? req.params.protocolVersion
-        : MCP_PROTOCOL_VERSION
+      typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : ''
+    const negotiatedVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
+      ? requestedVersion
+      : MCP_PROTOCOL_VERSION
     return {
       jsonrpc: '2.0',
       id,
       result: {
-        protocolVersion: requestedVersion || MCP_PROTOCOL_VERSION,
+        protocolVersion: negotiatedVersion,
         capabilities: {
           tools: { listChanged: false },
         },

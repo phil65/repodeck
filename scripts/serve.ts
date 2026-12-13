@@ -30,7 +30,7 @@ const serverMod = (await import(serverEntryPath)) as {
 const handler = serverMod.default
 
 const port = Number(process.env.PORT ?? 3000)
-const host = process.env.HOST ?? '0.0.0.0'
+const host = process.env.HOST ?? '127.0.0.1'
 
 function tryServeStatic(pathname: string): Response | null {
   if (pathname === '/' || pathname.startsWith('/api/')) return null

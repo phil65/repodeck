@@ -213,7 +213,12 @@ function mapSummary(
   }
 }
 
-export async function syncForgeAccount(account: ForgeAccountConfig): Promise<AccountSyncResult> {
+const REST_FULL_REFRESH_MS = 30 * 60 * 1000
+
+export async function syncForgeAccount(
+  account: ForgeAccountConfig,
+  opts?: { force?: boolean },
+): Promise<AccountSyncResult> {
   const meta = parseOwnerUrlMeta(account.url)
   const forge = account.forge ?? meta.inferredForge
 
@@ -231,16 +236,23 @@ export async function syncForgeAccount(account: ForgeAccountConfig): Promise<Acc
     }
   }
 
-  // Load previous cached repos for this account to feed REST dirty-gate (`knownUpdatedAt`)
+  // Load previous cached repos for this account to feed REST dirty-gate (`knownUpdatedAt`).
+  // On forced refresh or when cached account data is stale, skip `knownUpdatedAt` so CI/PR/issue
+  // changes that don't move `pushedAt` are refreshed. Also always exclude repos with PENDING CI.
   const acctCacheKey = `forge_acct_${account.id}`
   const prevCached = await readCache<NormalizedForgeRepo[]>(acctCacheKey)
   const prevByFullLower = new Map<string, NormalizedForgeRepo>()
   const knownUpdatedAt: Record<string, string> = {}
+  const cacheAgeMs = prevCached ? Date.now() - prevCached.savedAt : Number.POSITIVE_INFINITY
+  const allowDirtyGate = !opts?.force && cacheAgeMs < REST_FULL_REFRESH_MS
 
   for (const r of prevCached?.data ?? []) {
     const key = r.fullName.toLowerCase()
     prevByFullLower.set(key, r)
-    if (r.pushedAt) knownUpdatedAt[key] = r.pushedAt
+    const ciInFlight = r.ciState === 'PENDING' || r.ciState === 'EXPECTED'
+    if (allowDirtyGate && r.pushedAt && !ciInFlight) {
+      knownUpdatedAt[key] = r.pushedAt
+    }
   }
 
   try {

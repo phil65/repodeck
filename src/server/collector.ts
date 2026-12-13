@@ -182,7 +182,9 @@ export async function collectDashboardSnapshot(options?: {
   }
 
   const [accountResults, wsData] = await Promise.all([
-    Promise.all(configuredAccounts.map((acct) => syncForgeAccount(acct))),
+    Promise.all(
+      configuredAccounts.map((acct) => syncForgeAccount(acct, { force: options?.force })),
+    ),
     scanWorkspace(workspaceRoots, allowedHostOwners.size > 0 ? allowedHostOwners : null),
   ])
 

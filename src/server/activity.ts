@@ -140,7 +140,14 @@ function normalizeGithubEvent(
             ? `${repoHtmlUrl}/commit/${headSha}`
             : `${repoHtmlUrl}/commits/${encodeURIComponent(ref)}`
 
-      const firstMsg = commits[0]?.message
+      const firstMsg =
+        commits[0]?.message ??
+        (headSha &&
+        matchedRepo?.headCommit &&
+        (matchedRepo.headCommit.oid === headSha ||
+          headSha.startsWith(matchedRepo.headCommit.shortOid))
+          ? matchedRepo.headCommit.headline
+          : undefined)
       const action =
         count > 0
           ? `pushed ${count} commit${count === 1 ? '' : 's'}`
@@ -164,7 +171,12 @@ function normalizeGithubEvent(
         url,
         ref,
         tone: 'info',
-        commits: commits.length > 0 ? commits.slice(0, 8) : undefined,
+        commits:
+          commits.length > 0
+            ? commits.slice(0, 8)
+            : headSha && firstMsg
+              ? [{ sha: headSha.slice(0, 7), message: firstMsg, url: `${repoHtmlUrl}/commit/${headSha}` }]
+              : undefined,
         source: 'github_events',
       }
     }
@@ -197,8 +209,10 @@ function normalizeGithubEvent(
       const num = payload.number ?? pr?.number
       if (!num) return null
       const rawAction = String(payload.action || 'updated')
-      const merged = rawAction === 'closed' && Boolean(pr?.merged)
+      const merged = rawAction === 'merged' || (rawAction === 'closed' && Boolean(pr?.merged))
       const actionLabel = merged ? `merged PR #${num}` : `${rawAction} PR #${num}`
+      const snapPr = matchedRepo?.openPrs.find((p) => p.number === num)
+      const resolvedTitle = pr?.title || snapPr?.title || `Pull Request #${num}`
       return {
         id: `gh:${ev.id}`,
         kind: 'pr',
@@ -209,9 +223,9 @@ function normalizeGithubEvent(
         actor,
         isBot,
         action: actionLabel,
-        title: pr?.title || `Pull Request #${num}`,
-        subtitle: pr?.draft ? 'draft' : null,
-        url: pr?.html_url || `${repoHtmlUrl}/pull/${num}`,
+        title: resolvedTitle,
+        subtitle: pr?.draft || snapPr?.isDraft ? 'draft' : null,
+        url: pr?.html_url || snapPr?.url || `${repoHtmlUrl}/pull/${num}`,
         ref: pr?.head?.ref ?? null,
         tone: merged ? 'violet' : rawAction === 'closed' ? 'neutral' : 'info',
         source: 'github_events',
@@ -486,6 +500,10 @@ export async function collectActivitySnapshot(opts?: {
           } else if (item.kind === 'commit') {
             for (const c of item.commits ?? []) {
               seenCommitShas.add(`${repoLower}:${c.sha}`)
+            }
+            const rawHead = raw.payload?.head
+            if (typeof rawHead === 'string' && rawHead.length >= 7) {
+              seenCommitShas.add(`${repoLower}:${rawHead.slice(0, 7)}`)
             }
           } else if (item.kind === 'pr') {
             const m = item.action.match(/#(\d+)/)

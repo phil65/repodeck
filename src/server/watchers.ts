@@ -1,13 +1,15 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { repodeckManifestSchema } from '../lib/manifest-schema'
+import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
-import { getConfiguredOwner, getWorkspaceRoot } from './config'
+import { getCacheDir, getWorkspaceRoot } from './config'
 import { getGithubToken } from './github'
+import { withFileLock } from './json-store'
 import { scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
 import type {
@@ -52,6 +54,15 @@ function sha256Hex(content: string): string {
   return crypto.createHash('sha256').update(content, 'utf8').digest('hex')
 }
 
+function normalizeHttpSchemaContent(raw: string, normalizeJson: boolean): string {
+  if (!normalizeJson) return raw
+  try {
+    return stableJsonStringify(JSON.parse(raw))
+  } catch {
+    return raw
+  }
+}
+
 function getByDotPath(obj: unknown, dotPath: string): unknown {
   let cur: unknown = obj
   for (const segment of dotPath.split('.')) {
@@ -76,14 +87,7 @@ async function resolvePin(
       const full = path.join(repoPath, item.pin_file)
       const raw = await fs.readFile(full, 'utf8')
       if (item.type === 'http-schema') {
-        let content = raw
-        if (item.normalize_json) {
-          try {
-            content = stableJsonStringify(JSON.parse(raw))
-          } catch {
-            // keep raw if not JSON
-          }
-        }
+        const content = normalizeHttpSchemaContent(raw, item.normalize_json)
         return { value: sha256Hex(content) }
       }
       const line = raw
@@ -295,7 +299,7 @@ async function checkHttpSchema(
   summary: string
   details?: string[]
 }> {
-  const cacheKey = `watch_http_${sha256Hex(item.url).slice(0, 16)}`
+  const cacheKey = `watch_http_${sha256Hex(`${item.url}|${item.format}|${item.normalize_json}`).slice(0, 16)}`
   const cached = await readCache<{
     sha256: string
     infoVersion?: string
@@ -312,21 +316,18 @@ async function checkHttpSchema(
       info = cached.data
     } else if (res.ok) {
       const raw = await res.text()
-      let content = raw
+      const content = normalizeHttpSchemaContent(raw, item.normalize_json)
       let infoVersion: string | undefined
       let endpointCount: number | undefined
-      if (item.format === 'openapi' || item.format === 'json-schema' || item.format === 'json') {
+      if (item.format === 'openapi') {
         try {
           const parsed = JSON.parse(raw) as Record<string, any>
-          if (item.normalize_json) content = stableJsonStringify(parsed)
-          if (item.format === 'openapi') {
-            if (typeof parsed.info?.version === 'string') infoVersion = parsed.info.version
-            if (parsed.paths && typeof parsed.paths === 'object') {
-              endpointCount = Object.keys(parsed.paths).length
-            }
+          if (typeof parsed.info?.version === 'string') infoVersion = parsed.info.version
+          if (parsed.paths && typeof parsed.paths === 'object') {
+            endpointCount = Object.keys(parsed.paths).length
           }
         } catch {
-          // non-JSON (e.g. YAML OpenAPI), hash raw bytes
+          // non-JSON (e.g. YAML OpenAPI)
         }
       }
       info = { sha256: sha256Hex(content), infoVersion, endpointCount }
@@ -568,6 +569,7 @@ async function checkWatchItem(
         html_url: string
         commits: number
         updated_at: string
+        head?: { sha?: string }
       }>(
         `/repos/${item.repo}/pulls/${item.number}`,
         `watch_gh_pr_${item.repo}_${item.number}`,
@@ -577,13 +579,29 @@ async function checkWatchItem(
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch PR' }
       }
       const stateLabel = pr.merged ? 'MERGED' : pr.state.toUpperCase()
+      const headSha = pr.head?.sha ?? ''
+      const headShort = headSha ? headSha.slice(0, 7) : ''
+      const latest = headShort ? `${stateLabel}@${headShort}` : stateLabel
+      let drifted: boolean
+      if (pinned) {
+        const p = pinned.trim().toLowerCase()
+        const matchesState = p === stateLabel.toLowerCase()
+        const matchesSha =
+          Boolean(headSha) &&
+          (headSha.toLowerCase().startsWith(p) || p === `${stateLabel}@${headShort}`.toLowerCase() || p === `${stateLabel}@${headSha}`.toLowerCase())
+        // If pinned to a SHA or state@SHA, any new commit or state change drifts;
+        // if pinned to MERGED/CLOSED, mark handled; if pinned to OPEN, closing/merging drifts.
+        drifted = !(matchesSha || (matchesState && stateLabel !== 'OPEN'))
+      } else {
+        drifted = stateLabel !== 'OPEN'
+      }
       return {
         ...base,
         upstreamUrl: pr.html_url,
         diffUrl: `${pr.html_url}/files`,
-        status: pr.merged ? 'drifted' : 'ok',
-        latest: stateLabel,
-        summary: `${stateLabel} · ${pr.commits} commits · ${pr.title}`,
+        status: drifted ? 'drifted' : 'ok',
+        latest,
+        summary: `${stateLabel}${headShort ? ` (${headShort})` : ''} · ${pr.commits} commits · ${pr.title}`,
       }
     }
 
@@ -662,8 +680,18 @@ async function checkWatchItem(
         if (!res.ok) {
           return { ...base, upstreamUrl, status: 'error', latest: null, summary: `crates.io HTTP ${res.status}` }
         }
-        const data = (await res.json()) as { crate?: { newest_version?: string } }
-        const latest = data.crate?.newest_version ?? null
+        const data = (await res.json()) as {
+          crate?: {
+            max_stable_version?: string | null
+            max_version?: string | null
+            newest_version?: string | null
+          }
+        }
+        const latest =
+          data.crate?.max_stable_version ||
+          data.crate?.max_version ||
+          data.crate?.newest_version ||
+          null
         const drifted = Boolean(pinned && latest && pinned !== latest)
         return {
           ...base,
@@ -736,9 +764,12 @@ async function readTaskRuns(): Promise<Record<string, TaskRunRecord>> {
 }
 
 async function saveTaskRun(record: TaskRunRecord): Promise<void> {
-  const existing = await readTaskRuns()
-  existing[`${record.repoKey}::${record.taskId}`] = record
-  await writeCache(TASK_RUNS_CACHE_KEY, existing)
+  const lockTarget = path.join(getCacheDir(), `${TASK_RUNS_CACHE_KEY}.json`)
+  await withFileLock(lockTarget, async () => {
+    const existing = await readTaskRuns()
+    existing[`${record.repoKey}::${record.taskId}`] = record
+    await writeCache(TASK_RUNS_CACHE_KEY, existing)
+  })
 }
 
 export async function collectWatchersSnapshot(options?: {
@@ -763,11 +794,18 @@ export async function collectWatchersSnapshot(options?: {
     }
   }
 
-  const workspaceRoots = await getEnabledWorkspaceRoots()
+  const [workspaceRoots, allowedHostOwners] = await Promise.all([
+    getEnabledWorkspaceRoots(),
+    getAllowedHostOwners(),
+  ])
   const primaryRoot = workspaceRoots[0] ?? getWorkspaceRoot()
-  const owner = options?.githubOwner ?? getConfiguredOwner() ?? 'phil65'
+  const ownerFilter = options?.githubOwner
+    ? options.githubOwner
+    : allowedHostOwners.size > 0
+      ? allowedHostOwners
+      : null
   const [ws, copierLatestTag, taskRuns] = await Promise.all([
-    scanWorkspace(workspaceRoots, owner),
+    scanWorkspace(workspaceRoots, ownerFilter),
     getLatestCopierTemplateTag(primaryRoot),
     readTaskRuns(),
   ])
@@ -908,11 +946,88 @@ export async function collectWatchersSnapshot(options?: {
   return snapshot
 }
 
+function runShellCommandInProcessGroup(
+  cmd: string,
+  cwd: string,
+  timeoutMs: number,
+): Promise<{ exitCode: number; output: string; timedOut: boolean }> {
+  return new Promise((resolve) => {
+    const child = spawn('bash', ['-lc', cmd], {
+      cwd,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+
+    const MAX_CAPTURE = 4 * 1024 * 1024
+    let out = ''
+    let timedOut = false
+    let settled = false
+
+    const append = (chunk: Buffer) => {
+      if (out.length >= MAX_CAPTURE) return
+      out += chunk.toString('utf8')
+      if (out.length > MAX_CAPTURE) {
+        out = out.slice(-MAX_CAPTURE)
+      }
+    }
+
+    child.stdout?.on('data', append)
+    child.stderr?.on('data', append)
+
+    const killGroup = (signal: NodeJS.Signals) => {
+      if (!child.pid) return
+      try {
+        process.kill(-child.pid, signal)
+      } catch {
+        try {
+          child.kill(signal)
+        } catch {
+          // already exited
+        }
+      }
+    }
+
+    let sigkillTimer: ReturnType<typeof setTimeout> | null = null
+    const timer = setTimeout(() => {
+      timedOut = true
+      killGroup('SIGTERM')
+      sigkillTimer = setTimeout(() => killGroup('SIGKILL'), 2000)
+    }, timeoutMs)
+
+    const finish = (code: number) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (sigkillTimer) clearTimeout(sigkillTimer)
+      const trimmed = out.trim()
+      const suffix = timedOut
+        ? `\n[Timed out after ${Math.round(timeoutMs / 1000)}s — terminated process group]`
+        : ''
+      resolve({
+        exitCode: timedOut ? 124 : code,
+        output: `${trimmed}${suffix}`.trim(),
+        timedOut,
+      })
+    }
+
+    child.on('error', (err) => {
+      out += `\n${err.message}`
+      finish(1)
+    })
+    child.on('close', (code) => {
+      finish(code ?? 1)
+    })
+  })
+}
+
 export async function executeDeclaredTask(params: {
   repoKey: string
   taskId: string
 }): Promise<TaskRunRecord> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
+  if (!repoPath) {
+    throw new Error(`Repository "${params.repoKey}" has no local checkout in enabled workspaces`)
+  }
   const { manifest, error } = await readRepoManifest(repoPath)
   if (!manifest) {
     throw new Error(error ?? `No .repodeck.toml found in ${params.repoKey}`)
@@ -922,20 +1037,9 @@ export async function executeDeclaredTask(params: {
     throw new Error(`Runnable task "${params.taskId}" not found in ${params.repoKey}/.repodeck.toml`)
   }
 
+  const timeoutMs = (task.timeout ?? 300) * 1000
   const t0 = Date.now()
-  let exitCode = 0
-  let output = ''
-  try {
-    const { stdout, stderr } = await execFileAsync('bash', ['-lc', task.cmd], {
-      cwd: repoPath,
-      timeout: 120_000,
-      maxBuffer: 4 * 1024 * 1024,
-    })
-    output = [stdout, stderr].filter(Boolean).join('\n').trim()
-  } catch (err: any) {
-    exitCode = typeof err?.code === 'number' ? err.code : 1
-    output = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join('\n').trim()
-  }
+  const { exitCode, output } = await runShellCommandInProcessGroup(task.cmd, repoPath, timeoutMs)
 
   const record: TaskRunRecord = {
     repoKey: params.repoKey,

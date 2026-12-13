@@ -387,6 +387,7 @@ export async function scanWorkspace(
     const readers: Array<{
       file: string
       kind: 'pyproject' | 'cargo' | 'package.json'
+      eco: 'pypi' | 'crates' | 'npm'
       read: (p: string) => Promise<{
         name: string
         required: string[]
@@ -394,11 +395,12 @@ export async function scanWorkspace(
         members: string[]
       } | null>
     }> = [
-      { file: 'pyproject.toml', kind: 'pyproject', read: readPyManifest },
-      { file: 'Cargo.toml', kind: 'cargo', read: readCargoManifest },
-      { file: 'package.json', kind: 'package.json', read: readJsManifest },
+      { file: 'pyproject.toml', kind: 'pyproject', eco: 'pypi', read: readPyManifest },
+      { file: 'Cargo.toml', kind: 'cargo', eco: 'crates', read: readCargoManifest },
+      { file: 'package.json', kind: 'package.json', eco: 'npm', read: readJsManifest },
     ]
 
+    const cargoMemberDirs: string[] = []
     for (const r of readers) {
       const topPath = path.join(repoPath, r.file)
       if (!(await fileExists(topPath))) continue
@@ -409,6 +411,7 @@ export async function scanWorkspace(
       for (const pattern of top.members) {
         const memberDirs = await expandSimpleGlob(repoPath, pattern)
         for (const mDir of memberDirs) {
+          if (r.kind === 'cargo') cargoMemberDirs.push(mDir)
           const mPath = path.join(mDir, r.file)
           if (await fileExists(mPath)) {
             const sub = await r.read(mPath)
@@ -417,9 +420,35 @@ export async function scanWorkspace(
         }
       }
       for (const item of allFound) {
-        if (item.name) provided.add(item.name)
-        for (const d of item.required) rawReq.add(d)
-        for (const d of item.optional) rawOpt.add(d)
+        if (item.name) provided.add(`${r.eco}:${item.name}`)
+        for (const d of item.required) rawReq.add(`${r.eco}:${d}`)
+        for (const d of item.optional) rawOpt.add(`${r.eco}:${d}`)
+      }
+    }
+
+    // For Cargo repos with Python bindings in subfolders (e.g. bindings/python/pyproject.toml),
+    // also capture their PyPI package name & Python dependencies.
+    if (manifests.includes('cargo')) {
+      const pySubCandidates = [
+        ...cargoMemberDirs,
+        path.join(repoPath, 'python'),
+        path.join(repoPath, 'py'),
+        path.join(repoPath, 'bindings', 'python'),
+        path.join(repoPath, 'crates', 'python'),
+      ]
+      const seenPyDirs = new Set<string>()
+      for (const dir of pySubCandidates) {
+        const resolved = path.resolve(dir)
+        if (seenPyDirs.has(resolved)) continue
+        seenPyDirs.add(resolved)
+        const pyPath = path.join(resolved, 'pyproject.toml')
+        if (!(await fileExists(pyPath))) continue
+        const subPy = await readPyManifest(pyPath)
+        if (!subPy) continue
+        if (!manifests.includes('pyproject')) manifests.push('pyproject')
+        if (subPy.name) provided.add(`pypi:${subPy.name}`)
+        for (const d of subPy.required) rawReq.add(`pypi:${d}`)
+        for (const d of subPy.optional) rawOpt.add(`pypi:${d}`)
       }
     }
 
@@ -521,6 +550,9 @@ export async function countLocalCommitsBetween(
   fromOid: string,
   toOid: string,
 ): Promise<number | null> {
+  // Shallow checkouts (--depth=1) have truncated parent chains and return misleading counts like 1
+  const isShallow = await execGit(repoPath, ['rev-parse', '--is-shallow-repository'])
+  if (isShallow?.trim() === 'true') return null
   const out = await execGit(repoPath, ['rev-list', '--count', `${fromOid}..${toOid}`])
   if (!out) return null
   const n = Number.parseInt(out.trim(), 10)

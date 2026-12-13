@@ -161,6 +161,13 @@ export const taskItemSchema = z.object({
     .string()
     .regex(/^\d+[hdw]$/, 'Duration like 12h, 14d, 4w')
     .optional(),
+  timeout: z
+    .number()
+    .int()
+    .positive()
+    .max(3600)
+    .optional()
+    .describe('Optional command timeout in seconds (default 300)'),
   playbook: z.string().min(1).optional(),
   prompt: z
     .string()

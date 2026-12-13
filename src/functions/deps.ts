@@ -38,6 +38,7 @@ export const triggerDepUpdate = createServerFn({ method: 'POST' })
       packageName: z.string().min(1).optional(),
       targetVersion: z.string().min(1).optional(),
       group: z.enum(['runtime', 'dev', 'optional', 'peer', 'build']).optional(),
+      depGroupName: z.string().min(1).optional(),
     }),
   )
   .handler(async ({ data }) => {
