@@ -82,7 +82,7 @@ const ACP_PRESETS: Array<{
   {
     label: 'phil65.cloud agentpool (tailnet WS)',
     transport: 'websocket',
-    url: 'ws://srv2203323:8765',
+    url: 'ws://phil65-cloud:8765',
     hint: 'agentpool-acp.service on phil65-cloud (tailnet-only WebSocket, detached sessions)',
   },
 ]

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Deploys origin/main to phil65.cloud: /opt/repodeck, compose project `repodeck`
-# (tailnet-only via `tailscale serve` on https://srv2203323.tail374e5d.ts.net:8444).
+# (tailnet-only via `tailscale serve` on https://phil65-cloud.tail374e5d.ts.net:8444).
 # Run locally from a clean checkout whose `main` is pushed: `scripts/deploy.sh`.
 set -euo pipefail
 
 HOST=phil65-cloud
 DIR=/opt/repodeck
-HEALTH_URL=https://srv2203323.tail374e5d.ts.net:8444/api/health
+HEALTH_URL=https://phil65-cloud.tail374e5d.ts.net:8444/api/health
 
 fail() {
   echo "deploy: $*" >&2
