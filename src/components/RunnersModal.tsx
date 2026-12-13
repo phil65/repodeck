@@ -1,0 +1,680 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Bot,
+  CheckCircle2,
+  Cpu,
+  KeyRound,
+  Loader2,
+  Network,
+  Plus,
+  RefreshCw,
+  Server,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react'
+import { useEffect, useState } from 'react'
+import {
+  discoverT3HubFn,
+  getRunners,
+  pairT3RunnerFn,
+  removeRunnerFn,
+  saveAcpRunnerFn,
+  testAcpRunnerFn,
+} from '../functions/runners'
+import { cn, formatRelativeTime } from '../lib/utils'
+import type {
+  AcpTransportKind,
+  RunnerSummary,
+  T3AccessLevel,
+  T3RunnerSummary,
+} from '../lib/runner-types'
+
+interface RunnersModalProps {
+  open: boolean
+  onClose: () => void
+}
+
+const ACP_PRESETS: Array<{
+  label: string
+  transport: AcpTransportKind
+  url: string
+  hint: string
+}> = [
+  {
+    label: 'Local acp-web bridge',
+    transport: 'websocket',
+    url: 'ws://127.0.0.1:4174',
+    hint: 'Run: bunx acp-web bridge --agent claude-agent-acp',
+  },
+  {
+    label: 'Local agentpool (WS)',
+    transport: 'websocket',
+    url: 'ws://127.0.0.1:8765/acp',
+    hint: 'agentpool serve-acp --transport websocket',
+  },
+  {
+    label: 'phil65.cloud agentpool',
+    transport: 'http-sse',
+    url: 'https://phil65.cloud/api/acp',
+    hint: 'Proxied server-side with Bearer token (no CORS/token leak)',
+  },
+]
+
+const T3_ACCESS_OPTIONS: Array<{ value: T3AccessLevel; label: string; desc: string }> = [
+  { value: 'auto', label: 'auto', desc: 'Run edits & tools without asking (recommended for syncs)' },
+  { value: 'auto-accept-edits', label: 'auto-accept-edits', desc: 'Auto-approve file edits; ask before shell commands' },
+  { value: 'approval-required', label: 'approval-required', desc: 'Approve commands/edits in T3 Code UI' },
+  { value: 'full-access', label: 'full-access', desc: 'Includes creating/cloning projects & full control' },
+  { value: 'read-only', label: 'read-only', desc: 'Inspect & analyze only' },
+]
+
+function T3HubPeersPreview({ runner }: { runner: T3RunnerSummary }) {
+  const query = useQuery({
+    queryKey: ['t3-hub-discovery', runner.id],
+    queryFn: () => discoverT3HubFn({ data: { runnerId: runner.id } }),
+    staleTime: 30_000,
+  })
+
+  if (query.isLoading) {
+    return (
+      <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-400">
+        <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
+        Probing T3 hub & linked environments…
+      </div>
+    )
+  }
+
+  const data = query.data
+  if (!data) return null
+
+  if (data.error) {
+    return (
+      <div className="mt-2 rounded-md border border-rose-500/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
+        {data.error}
+      </div>
+    )
+  }
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {data.environments.map((env) => {
+        const projCount = data.projectsByEnv[env.environmentId]?.length ?? 0
+        const load = env.loadAvg && env.loadAvg.length > 0 ? env.loadAvg[0].toFixed(2) : null
+        return (
+          <span
+            key={env.environmentId}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px]',
+              env.online
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                : 'border-white/10 bg-white/5 text-slate-400',
+            )}
+            title={env.error ?? `${env.hostname ?? env.label} (${env.environmentId})`}
+          >
+            <span
+              className={cn(
+                'h-1.5 w-1.5 rounded-full',
+                env.online ? 'bg-emerald-400' : 'bg-slate-500',
+              )}
+            />
+            <span className="font-medium">{env.label}</span>
+            {env.isHub && <span className="text-[9px] text-sky-300">hub</span>}
+            {env.online && (
+              <span className="font-mono text-[9px] text-slate-400">
+                {projCount} proj{load ? ` · load ${load}` : ''}
+              </span>
+            )}
+          </span>
+        )
+      })}
+      <button
+        type="button"
+        onClick={() => query.refetch()}
+        className="rounded p-0.5 text-slate-500 hover:bg-white/10 hover:text-slate-300"
+        title="Refresh linked environments"
+      >
+        <RefreshCw className={cn('h-3 w-3', query.isFetching && 'animate-spin')} />
+      </button>
+    </div>
+  )
+}
+
+export function RunnersModal({ open, onClose }: RunnersModalProps) {
+  const queryClient = useQueryClient()
+  const [addKind, setAddKind] = useState<'acp' | 't3'>('t3')
+
+  // ACP form
+  const [acpLabel, setAcpLabel] = useState('')
+  const [acpTransport, setAcpTransport] = useState<AcpTransportKind>('websocket')
+  const [acpUrl, setAcpUrl] = useState('')
+  const [acpTokenEnv, setAcpTokenEnv] = useState('')
+  const [acpBearerToken, setAcpBearerToken] = useState('')
+  const [acpDefaultCwd, setAcpDefaultCwd] = useState('')
+
+  // T3 form
+  const [t3Label, setT3Label] = useState('Local T3 Hub')
+  const [t3Url, setT3Url] = useState('http://127.0.0.1:3773')
+  const [t3Code, setT3Code] = useState('')
+  const [t3Access, setT3Access] = useState<T3AccessLevel>('auto')
+
+  const [formError, setFormError] = useState<string | null>(null)
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; detail: string }>>(
+    {},
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  const runnersQuery = useQuery({
+    queryKey: ['runners-list'],
+    queryFn: () => getRunners(),
+    enabled: open,
+  })
+
+  const saveAcpMutation = useMutation({
+    mutationFn: saveAcpRunnerFn,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['runners-list'], updated)
+      setAcpLabel('')
+      setAcpUrl('')
+      setAcpTokenEnv('')
+      setAcpBearerToken('')
+      setAcpDefaultCwd('')
+      setFormError(null)
+    },
+    onError: (err) => setFormError(err instanceof Error ? err.message : String(err)),
+  })
+
+  const pairT3Mutation = useMutation({
+    mutationFn: pairT3RunnerFn,
+    onSuccess: ({ runners }) => {
+      queryClient.setQueryData(['runners-list'], runners)
+      setT3Code('')
+      setFormError(null)
+    },
+    onError: (err) => setFormError(err instanceof Error ? err.message : String(err)),
+  })
+
+  const removeMutation = useMutation({
+    mutationFn: removeRunnerFn,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['runners-list'], updated)
+    },
+  })
+
+  const testAcpMutation = useMutation({
+    mutationFn: (id: string) => testAcpRunnerFn({ data: { id } }),
+    onSuccess: (res, id) => {
+      setTestResults((prev) => ({ ...prev, [id]: res }))
+    },
+  })
+
+  if (!open) return null
+
+  const runners: RunnerSummary[] = runnersQuery.data ?? []
+
+  const handleAddAcp = (e: React.FormEvent) => {
+    e.preventDefault()
+    setFormError(null)
+    if (!acpLabel.trim() || !acpUrl.trim()) {
+      setFormError('Label and endpoint URL are required.')
+      return
+    }
+    saveAcpMutation.mutate({
+      data: {
+        label: acpLabel.trim(),
+        transport: acpTransport,
+        url: acpUrl.trim(),
+        tokenEnv: acpTokenEnv.trim() || undefined,
+        bearerToken: acpBearerToken.trim() || undefined,
+        defaultCwd: acpDefaultCwd.trim() || undefined,
+      },
+    })
+  }
+
+  const handlePairT3 = (e: React.FormEvent) => {
+    e.preventDefault()
+    setFormError(null)
+    if (!t3Label.trim() || !t3Url.trim() || !t3Code.trim()) {
+      setFormError('Label, T3 server URL, and pairing code are required.')
+      return
+    }
+    pairT3Mutation.mutate({
+      data: {
+        label: t3Label.trim(),
+        baseUrl: t3Url.trim(),
+        pairingCode: t3Code.trim(),
+        access: t3Access,
+      },
+    })
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+      <div className="fixed inset-0" onClick={onClose} />
+      <div className="relative z-10 flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0e131e] shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/8 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-500/20 text-violet-300 ring-1 ring-violet-400/30">
+              <Bot className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-white">Agent Runners &amp; T3 Network</h2>
+              <p className="text-[11px] text-slate-400">
+                Dispatch sync tasks via{' '}
+                <code className="text-sky-300">acp-web</code> (ACP v2/v1) or{' '}
+                <code className="text-violet-300">T3 Code /mcp</code> (multi-machine network)
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {/* Configured runners */}
+          <div className="space-y-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Configured Runners ({runners.length})
+            </h3>
+
+            {runners.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/10 bg-[#111622] px-4 py-5 text-center text-xs text-slate-400">
+                No runners configured yet. Pair a T3 Code server or add an ACP endpoint below to
+                dispatch sync tasks directly from RepoDeck.
+              </div>
+            ) : (
+              runners.map((r) => (
+                <div
+                  key={r.id}
+                  className="rounded-xl border border-white/8 bg-[#111622] px-3.5 py-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase',
+                            r.kind === 't3'
+                              ? 'bg-violet-500/20 text-violet-300'
+                              : 'bg-sky-500/20 text-sky-300',
+                          )}
+                        >
+                          {r.kind === 't3' ? (
+                            <>
+                              <Network className="h-2.5 w-2.5" />
+                              T3 Network
+                            </>
+                          ) : (
+                            <>
+                              <Server className="h-2.5 w-2.5" />
+                              ACP · {r.transport}
+                            </>
+                          )}
+                        </span>
+                        <span className="font-semibold text-slate-100">{r.label}</span>
+                        {r.kind === 't3' && (
+                          <span className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                            {r.access}
+                          </span>
+                        )}
+                        {r.kind === 'acp' && r.hasToken && (
+                          <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                            <KeyRound className="h-2.5 w-2.5" />
+                            {r.tokenEnv ? `$${r.tokenEnv}` : 'Bearer'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1 font-mono text-[11px] text-slate-400">
+                        {r.kind === 't3' ? r.baseUrl : r.url}
+                        {r.kind === 'acp' && r.defaultCwd && (
+                          <span className="ml-2 text-slate-500">cwd: {r.defaultCwd}</span>
+                        )}
+                      </div>
+
+                      {r.kind === 't3' && (
+                        <div className="mt-1 text-[10px] text-slate-500">
+                          env <code className="text-slate-400">{r.environmentId}</code> · token
+                          expires {formatRelativeTime(r.expiresAt)}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {r.kind === 'acp' && (
+                        <button
+                          type="button"
+                          onClick={() => testAcpMutation.mutate(r.id)}
+                          disabled={testAcpMutation.isPending}
+                          className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/10"
+                        >
+                          Test
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          removeMutation.mutate({ data: { id: r.id, revokeRemote: true } })
+                        }
+                        disabled={removeMutation.isPending}
+                        className="rounded-md p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300"
+                        title={
+                          r.kind === 't3'
+                            ? 'Remove runner & revoke T3 token'
+                            : 'Remove runner'
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {r.kind === 't3' && <T3HubPeersPreview runner={r} />}
+
+                  {r.kind === 'acp' && testResults[r.id] && (
+                    <div
+                      className={cn(
+                        'mt-2 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]',
+                        testResults[r.id].ok
+                          ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-200'
+                          : 'border-rose-500/25 bg-rose-500/10 text-rose-300',
+                      )}
+                    >
+                      {testResults[r.id].ok ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="truncate">{testResults[r.id].detail}</span>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Add new runner */}
+          <div className="rounded-xl border border-white/8 bg-[#111622] p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                <Plus className="h-3.5 w-3.5 text-sky-400" />
+                Add Runner
+              </span>
+              <div className="flex items-center rounded-lg border border-white/10 bg-[#0b0e14] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddKind('t3')
+                    setFormError(null)
+                  }}
+                  className={cn(
+                    'rounded-md px-2.5 py-1 font-medium transition',
+                    addKind === 't3'
+                      ? 'bg-violet-500/25 text-violet-200'
+                      : 'text-slate-400 hover:text-slate-200',
+                  )}
+                >
+                  T3 Code Network
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddKind('acp')
+                    setFormError(null)
+                  }}
+                  className={cn(
+                    'rounded-md px-2.5 py-1 font-medium transition',
+                    addKind === 'acp'
+                      ? 'bg-sky-500/25 text-sky-200'
+                      : 'text-slate-400 hover:text-slate-200',
+                  )}
+                >
+                  ACP Server / Bridge
+                </button>
+              </div>
+            </div>
+
+            {addKind === 't3' ? (
+              <form onSubmit={handlePairT3} className="space-y-3">
+                <p className="text-[11px] text-slate-400">
+                  Pair once with any T3 Code hub using a one-time code from{' '}
+                  <code className="rounded bg-white/6 px-1 py-0.5 text-violet-300">
+                    t3 auth pairing create
+                  </code>{' '}
+                  (or <em>Settings → Sharing &amp; access</em>). RepoDeck automatically discovers
+                  all linked peer machines on that hub.
+                </p>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Label
+                    </label>
+                    <input
+                      type="text"
+                      value={t3Label}
+                      onChange={(e) => setT3Label(e.target.value)}
+                      placeholder="Local T3 Hub / phil65.cloud"
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-500/50"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      T3 Server URL
+                    </label>
+                    <input
+                      type="url"
+                      value={t3Url}
+                      onChange={(e) => setT3Url(e.target.value)}
+                      placeholder="http://127.0.0.1:3773"
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-violet-500/50"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      One-time Pairing / Approval Code
+                    </label>
+                    <input
+                      type="text"
+                      value={t3Code}
+                      onChange={(e) => setT3Code(e.target.value)}
+                      placeholder="AUTO-XXXX… or pairing code"
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-violet-500/50"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Access Level
+                    </label>
+                    <select
+                      value={t3Access}
+                      onChange={(e) => setT3Access(e.target.value as T3AccessLevel)}
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-500/50"
+                    >
+                      {T3_ACCESS_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label} — {opt.desc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {formError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {formError}
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={pairT3Mutation.isPending}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/25 px-3.5 py-1.5 text-xs font-semibold text-violet-100 ring-1 ring-violet-400/40 transition hover:bg-violet-500/35 disabled:opacity-50"
+                  >
+                    {pairT3Mutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Cpu className="h-3.5 w-3.5" />
+                    )}
+                    Pair T3 Hub
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleAddAcp} className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {ACP_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setAcpLabel(preset.label)
+                        setAcpTransport(preset.transport)
+                        setAcpUrl(preset.url)
+                      }}
+                      title={preset.hint}
+                      className="rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200"
+                    >
+                      Preset: {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Label
+                    </label>
+                    <input
+                      type="text"
+                      value={acpLabel}
+                      onChange={(e) => setAcpLabel(e.target.value)}
+                      placeholder="agentpool (phil65.cloud)"
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Transport
+                    </label>
+                    <select
+                      value={acpTransport}
+                      onChange={(e) => setAcpTransport(e.target.value as AcpTransportKind)}
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                    >
+                      <option value="websocket">WebSocket (direct / acp-web bridge)</option>
+                      <option value="http-sse">HTTP / SSE (server-proxied)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Default CWD (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={acpDefaultCwd}
+                      onChange={(e) => setAcpDefaultCwd(e.target.value)}
+                      placeholder="/home/phil65/dev/oss"
+                      className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    Endpoint URL
+                  </label>
+                  <input
+                    type="url"
+                    value={acpUrl}
+                    onChange={(e) => setAcpUrl(e.target.value)}
+                    placeholder={
+                      acpTransport === 'websocket'
+                        ? 'ws://127.0.0.1:4174'
+                        : 'https://phil65.cloud/api/acp'
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                  />
+                </div>
+
+                {acpTransport === 'http-sse' && (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        Token Env Var (preferred)
+                      </label>
+                      <input
+                        type="text"
+                        value={acpTokenEnv}
+                        onChange={(e) => setAcpTokenEnv(e.target.value)}
+                        placeholder="AGENTPOOL_API_TOKEN"
+                        className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        Or Static Bearer Token (stored server-side)
+                      </label>
+                      <input
+                        type="password"
+                        value={acpBearerToken}
+                        onChange={(e) => setAcpBearerToken(e.target.value)}
+                        placeholder="optional secret"
+                        className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {formError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {formError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-slate-500">
+                    For local stdio agents: run{' '}
+                    <code className="text-slate-300">
+                      bunx acp-web bridge --agent claude-agent-acp
+                    </code>
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={saveAcpMutation.isPending}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/25 px-3.5 py-1.5 text-xs font-semibold text-sky-100 ring-1 ring-sky-400/40 transition hover:bg-sky-500/35 disabled:opacity-50"
+                  >
+                    {saveAcpMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                    Save ACP Runner
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

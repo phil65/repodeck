@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
+  Bot,
   CircleDot,
   ExternalLink,
   FolderGit2,
@@ -18,6 +19,11 @@ import {
 import { useEffect, useState } from 'react'
 import { getRepoDetail, triggerWorkflowRerun } from '../functions/dashboard'
 import { triggerSolverDryRun } from '../functions/deps'
+import {
+  buildRepoDispatchDraft,
+  buildWatcherDispatchDraft,
+  type DispatchDraft,
+} from '../lib/runner-types'
 import { formatRelativeTime, formatShortDate } from '../lib/utils'
 import { SeverityBadge } from './DepsView'
 import {
@@ -38,6 +44,7 @@ interface RepoDrawerProps {
   onClose: () => void
   onSelectRepo: (repoKey: string) => void
   onFocusTree: (repoKey: string) => void
+  onDispatch: (draft: DispatchDraft) => void
 }
 
 export function RepoDrawer({
@@ -47,6 +54,7 @@ export function RepoDrawer({
   onClose,
   onSelectRepo,
   onFocusTree,
+  onDispatch,
 }: RepoDrawerProps) {
   const queryClient = useQueryClient()
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null)
@@ -172,6 +180,18 @@ export function RepoDrawer({
               Focus dep tree
             </button>
           )}
+          <button
+            type="button"
+            onClick={() =>
+              onDispatch(
+                buildRepoDispatchDraft(repo.key, repo.fullName, repo.local?.localPath ?? null),
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/15 px-2.5 py-1 font-medium text-violet-200 hover:bg-violet-500/25"
+          >
+            <Bot className="h-3.5 w-3.5" />
+            Dispatch Task
+          </button>
           <button
             type="button"
             onClick={() => detailQuery.refetch()}
@@ -374,16 +394,30 @@ export function RepoDrawer({
                         {!w.pinned && !w.latest ? w.summary : ''}
                       </p>
                     </div>
-                    {(w.diffUrl || w.upstreamUrl) && (
-                      <a
-                        href={w.diffUrl ?? w.upstreamUrl ?? '#'}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="shrink-0 rounded p-1 text-slate-400 hover:bg-white/10 hover:text-sky-300"
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDispatch(
+                            buildWatcherDispatchDraft(w, null, repo.local?.localPath ?? null),
+                          )
+                        }
+                        title="Dispatch sync task for this watcher"
+                        className="rounded p-1 text-violet-300 hover:bg-violet-500/20"
                       >
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
+                        <Bot className="h-3.5 w-3.5" />
+                      </button>
+                      {(w.diffUrl || w.upstreamUrl) && (
+                        <a
+                          href={w.diffUrl ?? w.upstreamUrl ?? '#'}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-sky-300"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

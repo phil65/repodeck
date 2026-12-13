@@ -4,12 +4,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import {
   Activity,
   AlertTriangle,
+  Bot,
   CircleDot,
   GitPullRequest,
   Layers,
   LayoutGrid,
   Network,
   Package,
+  Play,
   Radar,
   RefreshCw,
   Server,
@@ -24,17 +26,22 @@ import {
 } from '../components/ActivityFeeds'
 import { DepGraphView } from '../components/DepGraphView'
 import { DepsView } from '../components/DepsView'
+import { DispatchModal } from '../components/DispatchModal'
 import { FilterBar } from '../components/FilterBar'
 import { KpiStrip } from '../components/KpiStrip'
 import { RepoDrawer } from '../components/RepoDrawer'
 import { RepoTable } from '../components/RepoTable'
+import { RunDrawer } from '../components/RunDrawer'
+import { RunnersModal } from '../components/RunnersModal'
 import { WatchersView } from '../components/WatchersView'
 import { getDashboardSnapshot } from '../functions/dashboard'
 import { getOutdatedDepsSnapshot } from '../functions/deps'
+import { getAgentRunsFn, getRunners } from '../functions/runners'
 import { getWatchersSnapshot } from '../functions/watchers'
 import { getFocusedRepoKeys } from '../lib/graph'
 import { dashboardSearchSchema } from '../lib/types'
 import { cn, formatRelativeTime, parseCsvParam, toCsvParam } from '../lib/utils'
+import type { DispatchDraft } from '../lib/runner-types'
 import type {
   AttentionFilter,
   DashboardSearch,
@@ -60,6 +67,30 @@ function DashboardPage() {
   const queryClient = useQueryClient()
   const [isForceRefreshing, setIsForceRefreshing] = useState(false)
   const [accountsOpen, setAccountsOpen] = useState(false)
+  const [runnersOpen, setRunnersOpen] = useState(false)
+  const [dispatchDraft, setDispatchDraft] = useState<DispatchDraft | null>(null)
+  const [runDrawerOpen, setRunDrawerOpen] = useState(false)
+  const [activeRunId, setActiveRunId] = useState<string | null>(null)
+
+  const runnersQuery = useQuery({
+    queryKey: ['runners-list'],
+    queryFn: () => getRunners(),
+    staleTime: 60_000,
+  })
+
+  const agentRunsQuery = useQuery({
+    queryKey: ['agent-runs'],
+    queryFn: () => getAgentRunsFn(),
+    staleTime: 15_000,
+  })
+
+  const activeRunsCount = useMemo(
+    () =>
+      (agentRunsQuery.data ?? []).filter(
+        (r) => r.status === 'starting' || r.status === 'running' || r.status === 'waiting',
+      ).length,
+    [agentRunsQuery.data],
+  )
 
   const snapshotQuery = useQuery({
     queryKey: ['dashboard-snapshot'],
@@ -376,6 +407,44 @@ function DashboardPage() {
           <div className="flex items-center gap-2 text-[11px]">
             <button
               type="button"
+              onClick={() => setRunDrawerOpen(true)}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition',
+                activeRunsCount > 0
+                  ? 'border-violet-500/40 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30'
+                  : 'border-white/10 bg-[#111622] text-slate-200 hover:border-white/20 hover:bg-white/10',
+              )}
+              title="Open Agent Runs monitor (ACP & T3 Network)"
+            >
+              <Play className="h-3.5 w-3.5 text-violet-400" />
+              <span>Runs</span>
+              {(agentRunsQuery.data?.length ?? 0) > 0 && (
+                <span
+                  className={cn(
+                    'rounded-full px-1.5 font-mono text-[10px]',
+                    activeRunsCount > 0
+                      ? 'bg-violet-400/30 text-violet-100'
+                      : 'bg-white/10 text-slate-400',
+                  )}
+                >
+                  {activeRunsCount > 0 ? activeRunsCount : agentRunsQuery.data?.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setRunnersOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#111622] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-white/20 hover:bg-white/10"
+              title="Configure ACP servers & T3 Network hubs"
+            >
+              <Bot className="h-3.5 w-3.5 text-violet-400" />
+              <span>
+                {(runnersQuery.data ?? []).length} runner
+                {(runnersQuery.data ?? []).length === 1 ? '' : 's'}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => setAccountsOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#111622] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-white/20 hover:bg-white/10"
               title="Manage forge providers and accounts"
@@ -513,6 +582,7 @@ function DashboardPage() {
             snapshot={watchersSnapshot}
             isLoading={watchersQuery.isLoading}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onDispatch={(draft) => setDispatchDraft(draft)}
           />
         )}
 
@@ -561,11 +631,32 @@ function DashboardPage() {
         onFocusTree={(repoKey) => {
           updateSearch({ focus: repoKey, dir: 'both', repo: undefined })
         }}
+        onDispatch={(draft) => {
+          updateSearch({ repo: undefined })
+          setDispatchDraft(draft)
+        }}
       />
       <AccountsModal
         open={accountsOpen}
         accounts={snapshot?.accounts ?? []}
         onClose={() => setAccountsOpen(false)}
+      />
+      <RunnersModal open={runnersOpen} onClose={() => setRunnersOpen(false)} />
+      <DispatchModal
+        draft={dispatchDraft}
+        onClose={() => setDispatchDraft(null)}
+        onOpenRunnersSettings={() => setRunnersOpen(true)}
+        onLaunched={(run) => {
+          setDispatchDraft(null)
+          setActiveRunId(run.id)
+          setRunDrawerOpen(true)
+        }}
+      />
+      <RunDrawer
+        open={runDrawerOpen}
+        activeRunId={activeRunId}
+        onSelectRun={(id) => setActiveRunId(id)}
+        onClose={() => setRunDrawerOpen(false)}
       />
     </div>
   )

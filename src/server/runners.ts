@@ -1,0 +1,326 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { z } from 'zod'
+import { getCacheDir } from './config'
+import {
+  acpTransportKindSchema,
+  t3AccessLevelSchema,
+  type AcpRunnerSummary,
+  type AgentRunRecord,
+  type RunnerSummary,
+  type T3RunnerSummary,
+} from '../lib/runner-types'
+
+const storedAcpRunnerSchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('acp'),
+  label: z.string().min(1),
+  transport: acpTransportKindSchema,
+  url: z.string().url(),
+  tokenEnv: z
+    .string()
+    .regex(/^[A-Z0-9_]+$/)
+    .optional(),
+  bearerToken: z.string().optional(),
+  defaultCwd: z.string().optional(),
+  enabled: z.boolean().default(true),
+  createdAt: z.string(),
+})
+
+const storedT3RunnerSchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('t3'),
+  label: z.string().min(1),
+  baseUrl: z.string().url(),
+  environmentId: z.string().min(1),
+  accessToken: z.string().min(1),
+  expiresAt: z.string(),
+  scopes: z.array(z.string()).default([]),
+  access: t3AccessLevelSchema,
+  clientId: z.string().min(1),
+  enabled: z.boolean().default(true),
+  createdAt: z.string(),
+})
+
+const storedRunnerSchema = z.discriminatedUnion('kind', [
+  storedAcpRunnerSchema,
+  storedT3RunnerSchema,
+])
+
+export type StoredAcpRunner = z.infer<typeof storedAcpRunnerSchema>
+export type StoredT3Runner = z.infer<typeof storedT3RunnerSchema>
+export type StoredRunner = z.infer<typeof storedRunnerSchema>
+
+const runnersFileSchema = z.object({
+  runners: z.array(storedRunnerSchema).default([]),
+})
+
+const agentRunSchema = z.object({
+  id: z.string().min(1),
+  runnerId: z.string().min(1),
+  runnerKind: z.enum(['acp', 't3']),
+  runnerLabel: z.string().min(1),
+  repoKey: z.string().min(1),
+  repoFullName: z.string().nullable().optional(),
+  localPath: z.string().nullable().optional(),
+  watcherId: z.string().nullable().optional(),
+  taskId: z.string().nullable().optional(),
+  title: z.string().min(1),
+  prompt: z.string(),
+  status: z.enum(['starting', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  acpSessionId: z.string().nullable().optional(),
+  acpCwd: z.string().nullable().optional(),
+  t3EnvironmentId: z.string().nullable().optional(),
+  t3EnvironmentLabel: z.string().nullable().optional(),
+  t3ProjectId: z.string().nullable().optional(),
+  t3ThreadId: z.string().nullable().optional(),
+  t3RunId: z.string().nullable().optional(),
+  t3Link: z.string().nullable().optional(),
+  t3ModelLabel: z.string().nullable().optional(),
+  t3WorkspaceStrategy: z.enum(['worktree', 'default', 'scratch']).nullable().optional(),
+  lastMessagePreview: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
+})
+
+const runsFileSchema = z.object({
+  runs: z.array(agentRunSchema).default([]),
+})
+
+function getRunnersJsonPath(): string {
+  return path.join(getCacheDir(), 'runners.json')
+}
+
+function getRunsJsonPath(): string {
+  return path.join(getCacheDir(), 'agent-runs.json')
+}
+
+export async function loadStoredRunners(): Promise<StoredRunner[]> {
+  try {
+    const raw = await fs.readFile(getRunnersJsonPath(), 'utf8')
+    const parsed = runnersFileSchema.safeParse(JSON.parse(raw))
+    if (parsed.success) return parsed.data.runners
+  } catch {
+    // not created yet
+  }
+  return []
+}
+
+export async function saveStoredRunners(runners: StoredRunner[]): Promise<void> {
+  const dir = getCacheDir()
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(
+    getRunnersJsonPath(),
+    JSON.stringify({ runners }, null, 2) + '\n',
+    { encoding: 'utf8', mode: 0o600 },
+  )
+}
+
+export function resolveAcpBearerToken(runner: StoredAcpRunner): string | null {
+  if (runner.bearerToken?.trim()) return runner.bearerToken.trim()
+  if (runner.tokenEnv) {
+    const fromEnv = process.env[runner.tokenEnv]?.trim()
+    if (fromEnv) return fromEnv
+  }
+  return null
+}
+
+export function toRunnerSummary(runner: StoredRunner): RunnerSummary {
+  if (runner.kind === 'acp') {
+    const summary: AcpRunnerSummary = {
+      id: runner.id,
+      kind: 'acp',
+      label: runner.label,
+      transport: runner.transport,
+      url: runner.url,
+      tokenEnv: runner.tokenEnv,
+      hasToken: Boolean(resolveAcpBearerToken(runner)),
+      defaultCwd: runner.defaultCwd,
+      enabled: runner.enabled,
+      createdAt: runner.createdAt,
+    }
+    return summary
+  }
+  const summary: T3RunnerSummary = {
+    id: runner.id,
+    kind: 't3',
+    label: runner.label,
+    baseUrl: runner.baseUrl,
+    environmentId: runner.environmentId,
+    access: runner.access,
+    expiresAt: runner.expiresAt,
+    clientId: runner.clientId,
+    scopes: runner.scopes,
+    enabled: runner.enabled,
+    createdAt: runner.createdAt,
+  }
+  return summary
+}
+
+export async function listRunnerSummaries(): Promise<RunnerSummary[]> {
+  const stored = await loadStoredRunners()
+  return stored.map(toRunnerSummary)
+}
+
+export async function getStoredRunner(id: string): Promise<StoredRunner | null> {
+  const stored = await loadStoredRunners()
+  return stored.find((r) => r.id === id) ?? null
+}
+
+export async function upsertAcpRunner(input: {
+  id?: string
+  label: string
+  transport: 'http-sse' | 'websocket'
+  url: string
+  tokenEnv?: string
+  bearerToken?: string
+  defaultCwd?: string
+  enabled?: boolean
+}): Promise<AcpRunnerSummary> {
+  const runners = await loadStoredRunners()
+  const existingIdx = input.id ? runners.findIndex((r) => r.id === input.id) : -1
+  const existing = existingIdx >= 0 ? runners[existingIdx] : null
+  const id = input.id ?? `acp-${crypto.randomBytes(4).toString('hex')}`
+
+  const next: StoredAcpRunner = {
+    id,
+    kind: 'acp',
+    label: input.label.trim(),
+    transport: input.transport,
+    url: input.url.trim(),
+    tokenEnv: input.tokenEnv?.trim() || undefined,
+    bearerToken:
+      input.bearerToken !== undefined
+        ? input.bearerToken.trim() || undefined
+        : existing?.kind === 'acp'
+          ? existing.bearerToken
+          : undefined,
+    defaultCwd: input.defaultCwd?.trim() || undefined,
+    enabled: input.enabled ?? true,
+    createdAt: existing?.createdAt ?? new Date().toISOString(),
+  }
+
+  if (existingIdx >= 0) {
+    runners[existingIdx] = next
+  } else {
+    runners.push(next)
+  }
+  await saveStoredRunners(runners)
+  return toRunnerSummary(next) as AcpRunnerSummary
+}
+
+export async function savePairedT3Runner(input: {
+  label: string
+  baseUrl: string
+  environmentId: string
+  accessToken: string
+  expiresAt: string
+  scopes: string[]
+  access: T3RunnerSummary['access']
+  clientId: string
+}): Promise<T3RunnerSummary> {
+  const runners = await loadStoredRunners()
+  const existingIdx = runners.findIndex(
+    (r) => r.kind === 't3' && r.environmentId === input.environmentId,
+  )
+  const id =
+    existingIdx >= 0 ? runners[existingIdx].id : `t3-${crypto.randomBytes(4).toString('hex')}`
+
+  const next: StoredT3Runner = {
+    id,
+    kind: 't3',
+    label: input.label.trim(),
+    baseUrl: input.baseUrl,
+    environmentId: input.environmentId,
+    accessToken: input.accessToken,
+    expiresAt: input.expiresAt,
+    scopes: input.scopes,
+    access: input.access,
+    clientId: input.clientId,
+    enabled: true,
+    createdAt:
+      existingIdx >= 0 ? runners[existingIdx].createdAt : new Date().toISOString(),
+  }
+
+  if (existingIdx >= 0) {
+    runners[existingIdx] = next
+  } else {
+    runners.push(next)
+  }
+  await saveStoredRunners(runners)
+  return toRunnerSummary(next) as T3RunnerSummary
+}
+
+export async function removeStoredRunner(id: string): Promise<StoredRunner | null> {
+  const runners = await loadStoredRunners()
+  const idx = runners.findIndex((r) => r.id === id)
+  if (idx < 0) return null
+  const [removed] = runners.splice(idx, 1)
+  await saveStoredRunners(runners)
+  return removed
+}
+
+// ---------------------------------------------------------------------------
+// Agent run history persistence (both ACP and T3 runs)
+// ---------------------------------------------------------------------------
+
+const MAX_STORED_RUNS = 80
+
+export async function loadAgentRuns(): Promise<AgentRunRecord[]> {
+  try {
+    const raw = await fs.readFile(getRunsJsonPath(), 'utf8')
+    const parsed = runsFileSchema.safeParse(JSON.parse(raw))
+    if (parsed.success) return parsed.data.runs
+  } catch {
+    // not created yet
+  }
+  return []
+}
+
+async function saveAgentRuns(runs: AgentRunRecord[]): Promise<void> {
+  const dir = getCacheDir()
+  await fs.mkdir(dir, { recursive: true })
+  const trimmed = runs.slice(0, MAX_STORED_RUNS)
+  await fs.writeFile(getRunsJsonPath(), JSON.stringify({ runs: trimmed }, null, 2) + '\n', 'utf8')
+}
+
+export async function createAgentRun(
+  partial: Omit<AgentRunRecord, 'id' | 'createdAt' | 'updatedAt'>,
+): Promise<AgentRunRecord> {
+  const now = new Date().toISOString()
+  const run: AgentRunRecord = {
+    ...partial,
+    id: `run-${crypto.randomBytes(5).toString('hex')}`,
+    createdAt: now,
+    updatedAt: now,
+  }
+  const runs = await loadAgentRuns()
+  runs.unshift(run)
+  await saveAgentRuns(runs)
+  return run
+}
+
+export async function updateAgentRun(
+  id: string,
+  patch: Partial<AgentRunRecord>,
+): Promise<AgentRunRecord | null> {
+  const runs = await loadAgentRuns()
+  const idx = runs.findIndex((r) => r.id === id)
+  if (idx < 0) return null
+  const updated: AgentRunRecord = {
+    ...runs[idx],
+    ...patch,
+    id: runs[idx].id,
+    updatedAt: new Date().toISOString(),
+  }
+  runs[idx] = updated
+  await saveAgentRuns(runs)
+  return updated
+}
+
+export async function deleteAgentRun(id: string): Promise<void> {
+  const runs = await loadAgentRuns()
+  await saveAgentRuns(runs.filter((r) => r.id !== id))
+}

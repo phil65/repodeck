@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
+  Bot,
   Check,
   CheckCircle2,
   Clock,
@@ -15,6 +16,11 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { getWatchersSnapshot, runRepoTask } from '../functions/watchers'
+import {
+  buildTaskDispatchDraft,
+  buildWatcherDispatchDraft,
+  type DispatchDraft,
+} from '../lib/runner-types'
 import { cn, formatRelativeTime } from '../lib/utils'
 import { TechBadge } from './StatusBadges'
 import type {
@@ -98,6 +104,7 @@ interface WatchersViewProps {
   snapshot: WatchersSnapshot | undefined
   isLoading: boolean
   onSelectRepo: (repoKey: string) => void
+  onDispatch: (draft: DispatchDraft) => void
 }
 
 export function WatchersView({
@@ -105,6 +112,7 @@ export function WatchersView({
   snapshot,
   isLoading,
   onSelectRepo,
+  onDispatch,
 }: WatchersViewProps) {
   const queryClient = useQueryClient()
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
@@ -342,6 +350,16 @@ export function WatchersView({
                         </button>
                       )}
 
+                      <button
+                        type="button"
+                        onClick={() => onDispatch(buildTaskDispatchDraft(task))}
+                        title="Dispatch this task to an ACP or T3 Network agent"
+                        className="inline-flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-500/25"
+                      >
+                        <Bot className="h-3 w-3" />
+                        Dispatch
+                      </button>
+
                       {task.prompt && (
                         <button
                           type="button"
@@ -474,19 +492,38 @@ export function WatchersView({
 
                   <div className="flex shrink-0 items-center gap-1.5">
                     {(w.status === 'drifted' || w.status === 'overdue' || w.source === 'manifest') && (
-                      <button
-                        type="button"
-                        onClick={() => copyBrief(w.id, buildAgentSyncBrief(w, linkedTask))}
-                        title="Copy agent sync brief to clipboard"
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:border-white/20 hover:text-white"
-                      >
-                        {copiedId === w.id ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                        Brief
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onDispatch(
+                              buildWatcherDispatchDraft(
+                                w,
+                                linkedTask,
+                                repo?.local?.localPath ?? null,
+                              ),
+                            )
+                          }
+                          title="Dispatch sync task to ACP or T3 Network"
+                          className="inline-flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/15 px-2 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-500/25"
+                        >
+                          <Bot className="h-3 w-3" />
+                          Dispatch
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copyBrief(w.id, buildAgentSyncBrief(w, linkedTask))}
+                          title="Copy agent sync brief to clipboard"
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:border-white/20 hover:text-white"
+                        >
+                          {copiedId === w.id ? (
+                            <Check className="h-3 w-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          Brief
+                        </button>
+                      </>
                     )}
                     {w.diffUrl && (
                       <a
