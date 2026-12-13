@@ -268,10 +268,15 @@ async function getLatestCopierTemplateTag(workspaceRoot: string): Promise<string
   return tags?.[0]?.name ?? null
 }
 
-async function githubRestEtag<T>(endpoint: string, cacheKey: string): Promise<T | null> {
+/** On failure, falls back to the cached answer (or null) and reports why through `onFailure`. */
+async function githubRestEtag<T>(
+  endpoint: string,
+  cacheKey: string,
+  onFailure?: (reason: string) => void,
+): Promise<T | null> {
+  const cached = await readCache<T>(cacheKey)
   try {
     const token = await getGithubToken()
-    const cached = await readCache<T>(cacheKey)
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
@@ -284,12 +289,13 @@ async function githubRestEtag<T>(endpoint: string, cacheKey: string): Promise<T 
       signal: AbortSignal.timeout(12_000),
     })
     if (res.status === 304 && cached) return cached.data
-    if (!res.ok) return cached?.data ?? null
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = (await res.json()) as T
     await writeCache(cacheKey, data, res.headers.get('etag') ?? undefined)
     return data
-  } catch {
-    return null
+  } catch (err) {
+    onFailure?.(err instanceof Error ? err.message : String(err))
+    return cached?.data ?? null
   }
 }
 
@@ -386,6 +392,26 @@ async function checkWatchItem(
   item: WatchItem,
   linkedTaskIds: string[],
 ): Promise<WatchCheckResult> {
+  let failure: string | null = null
+  const result = await runWatchCheck(repo, item, linkedTaskIds, (reason) => {
+    failure = reason
+  })
+  if (!failure) return result
+  if (result.latest === null) return { ...result, summary: `${result.summary} (${failure})` }
+  // Cached data can still show drift, but it can't vouch for "up to date".
+  return {
+    ...result,
+    status: result.status === 'ok' ? 'error' : result.status,
+    summary: `GitHub check failed (${failure}); last known: ${result.summary}`,
+  }
+}
+
+async function runWatchCheck(
+  repo: LocalRepoScan,
+  item: WatchItem,
+  linkedTaskIds: string[],
+  onGithubFailure: (reason: string) => void,
+): Promise<WatchCheckResult> {
   const id = `${repo.repoKey}::${item.name}`
   const nowIso = new Date().toISOString()
   const { value: pinned, error: pinError } = await resolvePin(repo.localPath, item)
@@ -414,7 +440,7 @@ async function checkWatchItem(
     case 'github-release': {
       const releases = await githubRestEtag<
         Array<{ tag_name: string; prerelease: boolean; draft: boolean; html_url: string }>
-      >(`/repos/${item.repo}/releases?per_page=30`, `watch_gh_rel_${item.repo}`)
+      >(`/repos/${item.repo}/releases?per_page=30`, `watch_gh_rel_${item.repo}`, onGithubFailure)
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/releases`
       if (!releases) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch releases' }
@@ -462,6 +488,7 @@ async function checkWatchItem(
       const tags = await githubRestEtag<Array<{ name: string }>>(
         `/repos/${item.repo}/tags?per_page=50`,
         `watch_gh_tags_${item.repo}`,
+        onGithubFailure,
       )
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/tags`
       if (!tags) {
@@ -511,6 +538,7 @@ async function checkWatchItem(
       }>(
         `/repos/${item.repo}/compare/${encodeURIComponent(pinned)}...${encodeURIComponent(branch)}`,
         `watch_gh_cmp_${item.repo}_${pinned.slice(0, 10)}_${branch}`,
+        onGithubFailure,
       )
       if (!compare) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Compare API failed' }
@@ -576,6 +604,7 @@ async function checkWatchItem(
       }>(
         `/repos/${item.repo}/pulls/${item.number}`,
         `watch_gh_pr_${item.repo}_${item.number}`,
+        onGithubFailure,
       )
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/pull/${item.number}`
       if (!pr) {
