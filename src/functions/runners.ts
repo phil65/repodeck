@@ -4,6 +4,7 @@ import {
   acpTransportKindSchema,
   t3AccessLevelSchema,
   type AgentRunStatus,
+  type DetectedLocalRunner,
   type T3HubDiscovery,
   type T3RunPollResult,
 } from '../lib/runner-types'
@@ -21,8 +22,10 @@ import {
   type StoredT3Runner,
 } from '../server/runners'
 import {
+  cloneAndRegisterT3Project,
   createLocalT3PairingCode,
   discoverT3Environments,
+  fetchT3Descriptor,
   getT3Session,
   interruptT3Thread,
   isLoopbackT3Url,
@@ -585,3 +588,103 @@ export const interruptT3RunFn = createServerFn({ method: 'POST' })
     )
     return updateAgentRun(run.id, { status: 'cancelled' })
   })
+
+export const cloneOrRegisterT3ProjectFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      runnerId: z.string().min(1),
+      environmentId: z.string().min(1),
+      isHub: z.boolean(),
+      title: z.string().min(1),
+      destinationPath: z.string().min(1),
+      remoteUrl: z.string().url().nullable().optional(),
+      skipClone: z.boolean().optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const runner = await getStoredRunner(data.runnerId)
+    if (!runner || runner.kind !== 't3') {
+      throw new Error(`T3 runner "${data.runnerId}" not found`)
+    }
+    return withFreshT3Session(runner, (session) =>
+      cloneAndRegisterT3Project(session, {
+        environmentId: data.environmentId,
+        isHub: data.isHub,
+        title: data.title,
+        destinationPath: data.destinationPath,
+        remoteUrl: data.remoteUrl ?? null,
+        skipClone: data.skipClone ?? false,
+      }),
+    )
+  })
+
+export const detectLocalRunnersFn = createServerFn({ method: 'GET' }).handler(
+  async (): Promise<DetectedLocalRunner[]> => {
+    const existing = await listRunnerSummaries()
+    const detected: DetectedLocalRunner[] = []
+
+    const probes = [
+      // 1. Local T3 Code server on default port 3773
+      (async () => {
+        const url = 'http://127.0.0.1:3773'
+        try {
+          const desc = await fetchT3Descriptor(url)
+          const alreadyConfigured = existing.some(
+            (r) =>
+              r.kind === 't3' &&
+              (r.environmentId === desc.environmentId ||
+                r.baseUrl.replace(/\/+$/, '') === url),
+          )
+          detected.push({
+            kind: 't3',
+            label: desc.label ? `Local T3 (${desc.label})` : 'Local T3 Hub',
+            url,
+            environmentId: desc.environmentId,
+            detail: desc.version ? `T3 Code ${desc.version}` : 'Running on :3773',
+            alreadyConfigured,
+          })
+        } catch {
+          // not running
+        }
+      })(),
+      // 2. Local `acp-web bridge` on default port 4174
+      (async () => {
+        const healthUrl = 'http://127.0.0.1:4174/health'
+        const wsUrl = 'ws://127.0.0.1:4174'
+        try {
+          const res = await fetch(healthUrl, { signal: AbortSignal.timeout(1200) })
+          if (!res.ok) return
+          let detail = 'Running on :4174'
+          let label = 'Local acp-web bridge'
+          try {
+            const body = (await res.json()) as Record<string, unknown>
+            if (typeof body.agent === 'string' && body.agent) {
+              label = `acp-web (${body.agent})`
+            }
+            if (typeof body.cwd === 'string' && body.cwd) {
+              detail = `cwd: ${body.cwd}`
+            }
+          } catch {
+            // plain text ok
+          }
+          const alreadyConfigured = existing.some(
+            (r) => r.kind === 'acp' && r.url.replace(/\/+$/, '') === wsUrl,
+          )
+          detected.push({
+            kind: 'acp',
+            transport: 'websocket',
+            label,
+            url: wsUrl,
+            detail,
+            alreadyConfigured,
+          })
+        } catch {
+          // not running
+        }
+      })(),
+    ]
+
+    await Promise.all(probes)
+    return detected
+  },
+)

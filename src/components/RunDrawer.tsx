@@ -1,9 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  AcpClient,
   createHttpSseTransport,
   createWebSocketTransport,
+  type AcpUiMessage,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
+  type SessionUpdate,
 } from 'acp-web'
 import { useAcpSession } from 'acp-web/react'
 import {
@@ -102,6 +105,89 @@ export function RunStatusBadge({ status }: { status: AgentRunStatus }) {
 // Live ACP Run View (powered by `acp-web` + `acp-web/react`)
 // ---------------------------------------------------------------------------
 
+function foldSessionUpdate(prev: AcpUiMessage[], update: SessionUpdate): AcpUiMessage[] {
+  const next = prev.slice()
+  const ensureAssistant = (): AcpUiMessage => {
+    const last = next[next.length - 1]
+    if (last && last.role === 'assistant') {
+      const clone = { ...last, toolCalls: last.toolCalls.slice() }
+      next[next.length - 1] = clone
+      return clone
+    }
+    const created: AcpUiMessage = {
+      id: `resumed-asst-${next.length}`,
+      role: 'assistant',
+      text: '',
+      thoughts: '',
+      toolCalls: [],
+      images: [],
+      createdAt: Date.now(),
+    }
+    next.push(created)
+    return created
+  }
+
+  if (update.sessionUpdate === 'user_message_chunk') {
+    const chunk = update.content.type === 'text' ? update.content.text : ''
+    if (!chunk) return prev
+    const last = next[next.length - 1]
+    if (last && last.role === 'user') {
+      next[next.length - 1] = { ...last, text: last.text + chunk }
+    } else {
+      next.push({
+        id: `resumed-user-${next.length}`,
+        role: 'user',
+        text: chunk,
+        thoughts: '',
+        toolCalls: [],
+        images: [],
+        createdAt: Date.now(),
+      })
+    }
+    return next
+  }
+
+  if (update.sessionUpdate === 'agent_message_chunk') {
+    const chunk = update.content.type === 'text' ? update.content.text : ''
+    if (!chunk) return prev
+    const target = ensureAssistant()
+    target.text += chunk
+    return next
+  }
+
+  if (update.sessionUpdate === 'agent_thought_chunk') {
+    const chunk = update.content.type === 'text' ? update.content.text : ''
+    if (!chunk) return prev
+    const target = ensureAssistant()
+    target.thoughts += chunk
+    return next
+  }
+
+  if (update.sessionUpdate === 'tool_call_update') {
+    const target = ensureAssistant()
+    const idx = target.toolCalls.findIndex((t) => t.toolCallId === update.toolCallId)
+    if (idx >= 0) {
+      target.toolCalls[idx] = {
+        ...target.toolCalls[idx],
+        title: update.title ?? target.toolCalls[idx].title,
+        status: update.status ?? target.toolCalls[idx].status,
+      }
+    } else {
+      target.toolCalls.push({
+        toolCallId: update.toolCallId,
+        name: update.name ?? null,
+        title: update.title ?? update.name ?? update.toolCallId,
+        kind: update.kind ?? null,
+        status: update.status ?? 'in_progress',
+        content: [],
+      })
+    }
+    return next
+  }
+
+  return prev
+}
+
 function AcpRunSessionView({
   run,
   runner,
@@ -113,6 +199,13 @@ function AcpRunSessionView({
   const [followUp, setFollowUp] = useState('')
   const [pendingPerms, setPendingPerms] = useState<PendingPermission[]>([])
   const [openThoughts, setOpenThoughts] = useState<Record<string, boolean>>({})
+  const [resumedState, setResumedState] = useState<{
+    status: 'idle' | 'connecting' | 'ready' | 'streaming' | 'error'
+    messages: AcpUiMessage[]
+    error: string | null
+  }>({ status: 'idle', messages: [], error: null })
+  const resumedClientRef = useRef<AcpClient | null>(null)
+  const autoResumedForRef = useRef<Set<string>>(new Set())
   const sentInitialForRunRef = useRef<Set<string>>(new Set())
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
@@ -202,14 +295,79 @@ function AcpRunSessionView({
     })()
   }, [run.id, run.status, run.prompt, runner, acp, queryClient])
 
+  const handleResumeDetached = useCallback(async () => {
+    if (!runner || !run.acpSessionId) return
+    resumedClientRef.current?.dispose()
+    setResumedState({ status: 'connecting', messages: [], error: null })
+    try {
+      const client = new AcpClient(createTransport(), {
+        clientInfo: { name: 'repodeck', version: '0.1.0' },
+        onPermissionRequest: handlePermissionRequest,
+      })
+      resumedClientRef.current = client
+      client.onUpdate((notif) => {
+        if (notif.sessionId !== run.acpSessionId) return
+        setResumedState((prev) => ({
+          ...prev,
+          status:
+            notif.update.sessionUpdate === 'state_update' && notif.update.state === 'idle'
+              ? 'ready'
+              : notif.update.sessionUpdate === 'state_update' && notif.update.state === 'running'
+                ? 'streaming'
+                : prev.status,
+          messages: foldSessionUpdate(prev.messages, notif.update),
+        }))
+      })
+      await client.initialize()
+      await client.resumeSession({
+        sessionId: run.acpSessionId,
+        cwd: run.acpCwd ?? '/',
+        replayFrom: { type: 'start' },
+      })
+      setResumedState((prev) => ({
+        ...prev,
+        status: prev.status === 'connecting' ? 'ready' : prev.status,
+      }))
+    } catch (err) {
+      setResumedState((prev) => ({
+        ...prev,
+        status: 'error',
+        error: err instanceof Error ? err.message : String(err),
+      }))
+    }
+  }, [runner, run.acpSessionId, run.acpCwd, createTransport, handlePermissionRequest])
+
+  // Dispose resumed ACP client when switching runs or unmounting
+  useEffect(() => {
+    return () => {
+      resumedClientRef.current?.dispose()
+      resumedClientRef.current = null
+    }
+  }, [run.id])
+
+  // Auto-resume detached ACP sessions that were running/waiting across a page reload
+  useEffect(() => {
+    if (!runner || !run.acpSessionId) return
+    if (run.status !== 'running' && run.status !== 'waiting') return
+    if (acp.messages.length > 0 || acp.sessionId === run.acpSessionId) return
+    if (autoResumedForRef.current.has(run.id)) return
+    autoResumedForRef.current.add(run.id)
+    void handleResumeDetached()
+  }, [run.id, run.status, run.acpSessionId, runner, acp.messages.length, acp.sessionId, handleResumeDetached])
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [acp.messages, pendingPerms.length])
+  }, [acp.messages, resumedState.messages, pendingPerms.length])
 
   const modelOption = useMemo(
     () => acp.configOptions.find((o) => o.configId === 'model' || o.category === 'model'),
     [acp.configOptions],
   )
+
+  const usingResumed = Boolean(resumedClientRef.current && resumedState.status !== 'idle')
+  const displayMessages = usingResumed ? resumedState.messages : acp.messages
+  const effectiveStatus = usingResumed ? resumedState.status : acp.status
+  const effectiveError = usingResumed ? resumedState.error : acp.error
 
   const handleSendFollowUp = async (delivery?: 'steer' | 'queue') => {
     const text = followUp.trim()
@@ -218,6 +376,39 @@ function AcpRunSessionView({
     try {
       await updateAgentRunFn({ data: { id: run.id, status: 'running', error: null } })
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
+      if (usingResumed && resumedClientRef.current && run.acpSessionId) {
+        setResumedState((prev) => ({
+          ...prev,
+          status: 'streaming',
+          error: null,
+          messages: [
+            ...prev.messages,
+            {
+              id: `resumed-user-${Date.now()}`,
+              role: 'user',
+              text,
+              thoughts: '',
+              toolCalls: [],
+              images: [],
+              createdAt: Date.now(),
+            },
+          ],
+        }))
+        const turn = await resumedClientRef.current.prompt(run.acpSessionId, text, {
+          delivery,
+        })
+        setResumedState((prev) => ({ ...prev, status: 'ready' }))
+        await updateAgentRunFn({
+          data: {
+            id: run.id,
+            status: 'completed',
+            lastMessagePreview: turn.text.slice(0, 220) || null,
+            error: null,
+          },
+        })
+        queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
+        return
+      }
       await acp.store.send(text, delivery ? { delivery } : undefined)
       const snap = acp.store.getSnapshot()
       await updateAgentRunFn({
@@ -229,11 +420,15 @@ function AcpRunSessionView({
       })
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (usingResumed) {
+        setResumedState((prev) => ({ ...prev, status: 'error', error: msg }))
+      }
       await updateAgentRunFn({
         data: {
           id: run.id,
           status: 'failed',
-          error: err instanceof Error ? err.message : String(err),
+          error: msg,
         },
       })
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
@@ -249,7 +444,7 @@ function AcpRunSessionView({
     )
   }
 
-  const isBusy = acp.status === 'streaming' || acp.status === 'connecting'
+  const isBusy = effectiveStatus === 'streaming' || effectiveStatus === 'connecting'
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -263,16 +458,16 @@ function AcpRunSessionView({
           <span
             className={cn(
               'rounded px-1.5 py-0.5 font-mono text-[10px]',
-              acp.status === 'streaming'
+              effectiveStatus === 'streaming'
                 ? 'bg-sky-500/20 text-sky-200'
-                : acp.status === 'ready'
+                : effectiveStatus === 'ready'
                   ? 'bg-emerald-500/15 text-emerald-300'
-                  : acp.status === 'error'
+                  : effectiveStatus === 'error'
                     ? 'bg-rose-500/20 text-rose-300'
                     : 'bg-white/6 text-slate-400',
             )}
           >
-            {acp.status}
+            {usingResumed ? `resumed · ${effectiveStatus}` : effectiveStatus}
           </span>
           {acp.agentInfo && (
             <span className="font-mono text-[10px] text-slate-400">
@@ -280,9 +475,12 @@ function AcpRunSessionView({
               {acp.agentInfo.version ? ` v${acp.agentInfo.version}` : ''}
             </span>
           )}
-          {acp.sessionId && (
-            <span className="font-mono text-[10px] text-slate-500" title={acp.sessionId}>
-              sid:{acp.sessionId.slice(0, 8)}
+          {(acp.sessionId ?? run.acpSessionId) && (
+            <span
+              className="font-mono text-[10px] text-slate-500"
+              title={acp.sessionId ?? run.acpSessionId ?? ''}
+            >
+              sid:{(acp.sessionId ?? run.acpSessionId ?? '').slice(0, 8)}
             </span>
           )}
         </div>
@@ -310,7 +508,16 @@ function AcpRunSessionView({
             </select>
           )}
 
-          {acp.status === 'idle' && (
+          {effectiveStatus === 'idle' && run.acpSessionId && (
+            <button
+              type="button"
+              onClick={() => void handleResumeDetached()}
+              className="rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25"
+            >
+              Resume Session
+            </button>
+          )}
+          {effectiveStatus === 'idle' && !run.acpSessionId && (
             <button
               type="button"
               onClick={() => void acp.connect()}
@@ -322,7 +529,13 @@ function AcpRunSessionView({
           {isBusy && (
             <button
               type="button"
-              onClick={() => void acp.cancel()}
+              onClick={() => {
+                if (usingResumed && resumedClientRef.current && run.acpSessionId) {
+                  void resumedClientRef.current.cancel(run.acpSessionId)
+                } else {
+                  void acp.cancel()
+                }
+              }}
               className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-200 hover:bg-rose-500/25"
             >
               <Square className="h-2.5 w-2.5" />
@@ -334,26 +547,38 @@ function AcpRunSessionView({
 
       {/* Transcript stream */}
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-        {acp.messages.length === 0 && !acp.error && (
+        {displayMessages.length === 0 && !effectiveError && (
           <div className="rounded-xl border border-white/8 bg-[#111622] p-3.5 text-xs text-slate-400">
             <div className="font-semibold text-slate-200">Initial Task Prompt</div>
             <pre className="mt-2 whitespace-pre-wrap font-mono text-[11px] text-slate-400">
               {run.prompt}
             </pre>
-            {acp.status === 'idle' && (
-              <button
-                type="button"
-                onClick={() => void acp.send(run.prompt)}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/30"
-              >
-                <Send className="h-3 w-3" />
-                Re-run Prompt on {runner.label}
-              </button>
+            {effectiveStatus === 'idle' && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {run.acpSessionId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResumeDetached()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Resume Detached Session ({run.acpSessionId.slice(0, 8)})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void acp.send(run.prompt)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/30"
+                >
+                  <Send className="h-3 w-3" />
+                  Start Fresh on {runner.label}
+                </button>
+              </div>
             )}
           </div>
         )}
 
-        {acp.messages.map((msg) => (
+        {displayMessages.map((msg) => (
           <div
             key={msg.id}
             className={cn(
@@ -526,9 +751,9 @@ function AcpRunSessionView({
           </div>
         )}
 
-        {(acp.error || run.error) && (
+        {(effectiveError || run.error) && (
           <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
-            {acp.error ?? run.error}
+            {effectiveError ?? run.error}
           </div>
         )}
 

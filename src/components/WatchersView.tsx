@@ -19,9 +19,11 @@ import { getWatchersSnapshot, runRepoTask } from '../functions/watchers'
 import {
   buildTaskDispatchDraft,
   buildWatcherDispatchDraft,
+  type AgentRunRecord,
   type DispatchDraft,
 } from '../lib/runner-types'
 import { cn, formatRelativeTime } from '../lib/utils'
+import { RunStatusBadge } from './RunDrawer'
 import { TechBadge } from './StatusBadges'
 import type {
   ResolvedTask,
@@ -102,17 +104,21 @@ export function WatchStatusPill({ status }: { status: WatchCheckResult['status']
 interface WatchersViewProps {
   repos: RepoRecord[]
   snapshot: WatchersSnapshot | undefined
+  runs?: AgentRunRecord[]
   isLoading: boolean
   onSelectRepo: (repoKey: string) => void
   onDispatch: (draft: DispatchDraft) => void
+  onOpenRun: (runId: string) => void
 }
 
 export function WatchersView({
   repos,
   snapshot,
+  runs = [],
   isLoading,
   onSelectRepo,
   onDispatch,
+  onOpenRun,
 }: WatchersViewProps) {
   const queryClient = useQueryClient()
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
@@ -123,6 +129,26 @@ export function WatchersView({
   const [expandedTaskKey, setExpandedTaskKey] = useState<string | null>(null)
 
   const repoByKey = useMemo(() => new Map(repos.map((r) => [r.key, r])), [repos])
+
+  const latestRunByWatcher = useMemo(() => {
+    const map = new Map<string, AgentRunRecord>()
+    for (const r of runs) {
+      if (!r.watcherId) continue
+      const k = `${r.repoKey}::${r.watcherId}`
+      if (!map.has(k)) map.set(k, r)
+    }
+    return map
+  }, [runs])
+
+  const latestRunByTask = useMemo(() => {
+    const map = new Map<string, AgentRunRecord>()
+    for (const r of runs) {
+      if (!r.taskId) continue
+      const k = `${r.repoKey}::${r.taskId}`
+      if (!map.has(k)) map.set(k, r)
+    }
+    return map
+  }, [runs])
 
   const filteredWatchers = useMemo(() => {
     const all = snapshot?.watchers ?? []
@@ -350,9 +376,37 @@ export function WatchersView({
                         </button>
                       )}
 
+                      {(() => {
+                        const agentRun = latestRunByTask.get(`${task.repoKey}::${task.id}`)
+                        if (!agentRun) return null
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRun(agentRun.id)}
+                            title={`Open ${agentRun.runnerKind.toUpperCase()} run on ${agentRun.t3EnvironmentLabel ?? agentRun.runnerLabel}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 transition hover:border-violet-500/40"
+                          >
+                            <RunStatusBadge status={agentRun.status} />
+                            <span className="font-mono text-[10px] text-slate-400">
+                              {formatRelativeTime(agentRun.updatedAt)}
+                            </span>
+                          </button>
+                        )
+                      })()}
+
                       <button
                         type="button"
-                        onClick={() => onDispatch(buildTaskDispatchDraft(task))}
+                        onClick={() => {
+                          const taskRepo = repoByKey.get(task.repoKey)
+                          onDispatch(
+                            buildTaskDispatchDraft(
+                              task,
+                              taskRepo?.fullName ?? null,
+                              taskRepo?.local?.localPath ?? null,
+                              taskRepo?.url ?? null,
+                            ),
+                          )
+                        }}
                         title="Dispatch this task to an ACP or T3 Network agent"
                         className="inline-flex items-center gap-1 rounded-lg border border-violet-500/35 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-500/25"
                       >
@@ -491,6 +545,23 @@ export function WatchersView({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {(() => {
+                      const agentRun = latestRunByWatcher.get(`${w.repoKey}::${w.id}`)
+                      if (!agentRun) return null
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onOpenRun(agentRun.id)}
+                          title={`Open ${agentRun.runnerKind.toUpperCase()} run (${agentRun.t3EnvironmentLabel ?? agentRun.runnerLabel})`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-1.5 py-0.5 transition hover:border-violet-500/40"
+                        >
+                          <RunStatusBadge status={agentRun.status} />
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {formatRelativeTime(agentRun.updatedAt)}
+                          </span>
+                        </button>
+                      )
+                    })()}
                     {(w.status === 'drifted' || w.status === 'overdue' || w.source === 'manifest') && (
                       <>
                         <button
@@ -501,6 +572,7 @@ export function WatchersView({
                                 w,
                                 linkedTask,
                                 repo?.local?.localPath ?? null,
+                                repo?.url ?? null,
                               ),
                             )
                           }

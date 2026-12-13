@@ -17,6 +17,7 @@ import {
 import { useEffect, useState } from 'react'
 import {
   autoPairLocalT3Fn,
+  detectLocalRunnersFn,
   discoverT3HubFn,
   getRunners,
   pairT3RunnerFn,
@@ -180,10 +181,18 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
     enabled: open,
   })
 
+  const detectedQuery = useQuery({
+    queryKey: ['detected-local-runners'],
+    queryFn: () => detectLocalRunnersFn(),
+    enabled: open,
+    staleTime: 10_000,
+  })
+
   const saveAcpMutation = useMutation({
     mutationFn: saveAcpRunnerFn,
     onSuccess: (updated) => {
       queryClient.setQueryData(['runners-list'], updated)
+      queryClient.invalidateQueries({ queryKey: ['detected-local-runners'] })
       setAcpLabel('')
       setAcpUrl('')
       setAcpTokenEnv('')
@@ -198,6 +207,7 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
     mutationFn: pairT3RunnerFn,
     onSuccess: ({ runners }) => {
       queryClient.setQueryData(['runners-list'], runners)
+      queryClient.invalidateQueries({ queryKey: ['detected-local-runners'] })
       setT3Code('')
       setFormError(null)
     },
@@ -208,6 +218,7 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
     mutationFn: autoPairLocalT3Fn,
     onSuccess: ({ runners }) => {
       queryClient.setQueryData(['runners-list'], runners)
+      queryClient.invalidateQueries({ queryKey: ['detected-local-runners'] })
       setT3Code('')
       setFormError(null)
     },
@@ -218,6 +229,7 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
     mutationFn: removeRunnerFn,
     onSuccess: (updated) => {
       queryClient.setQueryData(['runners-list'], updated)
+      queryClient.invalidateQueries({ queryKey: ['detected-local-runners'] })
     },
   })
 
@@ -297,6 +309,75 @@ export function RunnersModal({ open, onClose }: RunnersModalProps) {
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {/* Auto-detected local loopback runners */}
+          {(detectedQuery.data ?? []).filter((d) => !d.alreadyConfigured).length > 0 && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.07] p-3.5">
+              <div className="mb-2 flex items-center justify-between text-[11px]">
+                <span className="flex items-center gap-1.5 font-semibold text-emerald-200">
+                  <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                  Detected Running Locally
+                </span>
+                <button
+                  type="button"
+                  onClick={() => detectedQuery.refetch()}
+                  className="text-[10px] text-emerald-300/80 hover:text-emerald-200"
+                >
+                  Rescan
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {(detectedQuery.data ?? [])
+                  .filter((d) => !d.alreadyConfigured)
+                  .map((d) => (
+                    <div
+                      key={`${d.kind}:${d.url}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-[#0b0e14]/80 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-slate-100">{d.label}</span>
+                          <span className="font-mono text-[10px] text-slate-400">{d.url}</span>
+                        </div>
+                        {d.detail && (
+                          <p className="truncate font-mono text-[10px] text-slate-500">
+                            {d.detail}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={autoPairT3Mutation.isPending || saveAcpMutation.isPending}
+                        onClick={() => {
+                          setFormError(null)
+                          if (d.kind === 't3') {
+                            autoPairT3Mutation.mutate({
+                              data: {
+                                label: d.label,
+                                baseUrl: d.url,
+                                access: t3Access,
+                              },
+                            })
+                          } else {
+                            saveAcpMutation.mutate({
+                              data: {
+                                label: d.label,
+                                transport: d.transport ?? 'websocket',
+                                url: d.url,
+                              },
+                            })
+                          }
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/25 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/35 disabled:opacity-50"
+                      >
+                        <Plus className="h-3 w-3" />
+                        {d.kind === 't3' ? '1-Click Auto-Pair' : 'Add Runner'}
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
           {/* Configured runners */}
           <div className="space-y-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">

@@ -958,3 +958,54 @@ export async function interruptT3Thread(
     20_000,
   )
 }
+
+export async function cloneAndRegisterT3Project(
+  session: T3McpSession,
+  opts: {
+    environmentId: string
+    isHub: boolean
+    title: string
+    destinationPath: string
+    remoteUrl?: string | null
+    skipClone?: boolean
+  },
+): Promise<T3ProjectInfo> {
+  const envArgs = opts.isHub ? {} : { environmentId: opts.environmentId }
+
+  if (!opts.skipClone && opts.remoteUrl) {
+    await session.callTool(
+      't3_project_clone',
+      {
+        ...envArgs,
+        remoteUrl: opts.remoteUrl,
+        destinationPath: opts.destinationPath,
+      },
+      90_000,
+    )
+  }
+
+  const created = await session.callTool<Record<string, unknown>>(
+    't3_project_create',
+    {
+      ...envArgs,
+      title: opts.title,
+      workspaceRoot: opts.destinationPath,
+    },
+    30_000,
+  )
+
+  const projObj = (created.project ?? created) as Record<string, unknown>
+  const id = asString(projObj.id) ?? asString(projObj.projectId) ?? asString(created.projectId)
+  if (!id) {
+    throw new Error(
+      `t3_project_create returned no project id: ${JSON.stringify(created).slice(0, 200)}`,
+    )
+  }
+
+  return {
+    id,
+    name: asString(projObj.name) ?? asString(projObj.title) ?? opts.title,
+    workspaceRoot: asString(projObj.workspaceRoot) ?? opts.destinationPath,
+    environmentId: opts.environmentId,
+  }
+}

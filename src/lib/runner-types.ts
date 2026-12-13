@@ -155,9 +155,20 @@ export interface T3RunPollResult {
   error?: string | null
 }
 
+export interface DetectedLocalRunner {
+  kind: 't3' | 'acp'
+  label: string
+  url: string
+  transport?: AcpTransportKind
+  environmentId?: string
+  detail?: string
+  alreadyConfigured: boolean
+}
+
 export interface DispatchDraft {
   repoKey: string
   repoFullName?: string | null
+  repoUrl?: string | null
   localPath?: string | null
   watcherId?: string | null
   taskId?: string | null
@@ -169,6 +180,7 @@ export function buildWatcherDispatchDraft(
   watch: WatchCheckResult,
   task?: ResolvedTask | null,
   localPath?: string | null,
+  repoUrl?: string | null,
 ): DispatchDraft {
   const lines = [
     `# Upstream Sync: ${watch.repoKey} — ${watch.name}`,
@@ -196,6 +208,7 @@ export function buildWatcherDispatchDraft(
   return {
     repoKey: watch.repoKey,
     repoFullName: watch.repoFullName,
+    repoUrl: repoUrl ?? null,
     localPath: localPath ?? null,
     watcherId: watch.id,
     taskId: task?.id ?? null,
@@ -208,6 +221,7 @@ export function buildTaskDispatchDraft(
   task: ResolvedTask,
   repoFullName?: string | null,
   localPath?: string | null,
+  repoUrl?: string | null,
 ): DispatchDraft {
   const fullName = repoFullName ?? task.repoFullName
   const resolvedPath = localPath ?? task.localPath
@@ -228,6 +242,7 @@ export function buildTaskDispatchDraft(
   return {
     repoKey: task.repoKey,
     repoFullName: fullName ?? null,
+    repoUrl: repoUrl ?? null,
     localPath: resolvedPath ?? null,
     watcherId: task.watch ?? null,
     taskId: task.id,
@@ -240,10 +255,12 @@ export function buildRepoDispatchDraft(
   repoKey: string,
   repoFullName?: string | null,
   localPath?: string | null,
+  repoUrl?: string | null,
 ): DispatchDraft {
   return {
     repoKey,
     repoFullName: repoFullName ?? null,
+    repoUrl: repoUrl ?? null,
     localPath: localPath ?? null,
     watcherId: null,
     taskId: null,

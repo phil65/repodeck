@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bot,
   Cpu,
+  Download,
   FolderGit2,
   GitBranch,
   Loader2,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import {
+  cloneOrRegisterT3ProjectFn,
   createAcpRunFn,
   discoverT3HubFn,
   dispatchT3TaskFn,
@@ -71,6 +73,9 @@ export function DispatchModal({
   >('worktree')
   const [t3BaseRef, setT3BaseRef] = useState('origin/main')
   const [t3ModelKey, setT3ModelKey] = useState<string>('') // `${instanceId}::${model}`
+  const [clonePanelOpen, setClonePanelOpen] = useState(false)
+  const [cloneDestPath, setCloneDestPath] = useState('')
+  const [cloneSkipGit, setCloneSkipGit] = useState(false)
 
   const [error, setError] = useState<string | null>(null)
 
@@ -87,6 +92,9 @@ export function DispatchModal({
     setTitle(draft.title)
     setPrompt(draft.prompt)
     setAcpCwd(draft.localPath ?? '')
+    setClonePanelOpen(false)
+    setCloneDestPath(draft.localPath ?? `~/dev/oss/${draft.repoKey}`)
+    setCloneSkipGit(Boolean(draft.localPath))
     setError(null)
   }, [draft])
 
@@ -183,6 +191,27 @@ export function DispatchModal({
       onLaunched(run)
     },
     onError: (err) => setError(err instanceof Error ? err.message : String(err)),
+  })
+
+  const cloneProjectMutation = useMutation({
+    mutationFn: cloneOrRegisterT3ProjectFn,
+    onSuccess: (created) => {
+      setError(null)
+      setClonePanelOpen(false)
+      setT3ProjectId(created.id)
+      setT3WorkspaceStrategy('worktree')
+      if (selectedRunner) {
+        queryClient.invalidateQueries({ queryKey: ['t3-hub-discovery', selectedRunner.id] })
+      }
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : String(err)
+      setError(
+        msg.includes('capability_denied')
+          ? `${msg} — registering projects on T3 requires a full-access pairing.`
+          : msg,
+      )
+    },
   })
 
   if (!draft) return null
@@ -455,6 +484,122 @@ export function DispatchModal({
                           </select>
                         </div>
                       </div>
+
+                      {!t3ProjectId && selectedRunner.kind === 't3' && (
+                        <div className="rounded-lg border border-white/8 bg-[#0b0e14]/90 p-2.5 text-[11px]">
+                          {!clonePanelOpen ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-slate-400">
+                                <code className="text-slate-200">{draft.repoKey}</code> is not yet
+                                registered as a T3 project on this machine.
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const activeEnv = t3Discovery?.environments.find(
+                                    (e) => e.environmentId === t3EnvId,
+                                  )
+                                  const isLocalHub = activeEnv ? activeEnv.isHub : true
+                                  setCloneSkipGit(Boolean(isLocalHub && draft.localPath))
+                                  setCloneDestPath(
+                                    isLocalHub && draft.localPath
+                                      ? draft.localPath
+                                      : `~/dev/oss/${draft.repoKey}`,
+                                  )
+                                  setClonePanelOpen(true)
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-200 hover:bg-violet-500/25"
+                              >
+                                <Download className="h-3 w-3" />
+                                Clone / Register Project
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-violet-200">
+                                  Register {draft.repoKey} on target T3 machine
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setClonePanelOpen(false)}
+                                  className="text-slate-500 hover:text-slate-200"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-300">
+                                <label className="flex cursor-pointer items-center gap-1.5">
+                                  <input
+                                    type="radio"
+                                    checked={cloneSkipGit}
+                                    onChange={() => setCloneSkipGit(true)}
+                                    className="accent-violet-500"
+                                  />
+                                  Register existing checkout
+                                </label>
+                                <label className="flex cursor-pointer items-center gap-1.5">
+                                  <input
+                                    type="radio"
+                                    checked={!cloneSkipGit}
+                                    onChange={() => setCloneSkipGit(false)}
+                                    className="accent-violet-500"
+                                  />
+                                  Clone from remote first
+                                </label>
+                              </div>
+                              <input
+                                type="text"
+                                value={cloneDestPath}
+                                onChange={(e) => setCloneDestPath(e.target.value)}
+                                placeholder="/path/to/repo"
+                                className="w-full rounded border border-white/10 bg-[#111622] px-2 py-1 font-mono text-[11px] text-slate-100 outline-none focus:border-violet-500/50"
+                              />
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate font-mono text-[10px] text-slate-500">
+                                  {cloneSkipGit
+                                    ? 'Calls t3_project_create'
+                                    : `Remote: ${draft.repoUrl ?? (draft.repoFullName ? `https://github.com/${draft.repoFullName}.git` : 'missing URL')}`}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={cloneProjectMutation.isPending || !cloneDestPath.trim()}
+                                  onClick={() => {
+                                    const activeEnv = t3Discovery?.environments.find(
+                                      (e) => e.environmentId === t3EnvId,
+                                    )
+                                    const remoteUrl =
+                                      draft.repoUrl ??
+                                      (draft.repoFullName
+                                        ? `https://github.com/${draft.repoFullName}.git`
+                                        : null)
+                                    cloneProjectMutation.mutate({
+                                      data: {
+                                        runnerId: selectedRunner.id,
+                                        environmentId:
+                                          activeEnv?.environmentId ?? selectedRunner.environmentId,
+                                        isHub: activeEnv ? activeEnv.isHub : true,
+                                        title: draft.repoKey,
+                                        destinationPath: cloneDestPath.trim(),
+                                        remoteUrl: cloneSkipGit ? null : remoteUrl,
+                                        skipClone: cloneSkipGit,
+                                      },
+                                    })
+                                  }}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-violet-500/25 px-2.5 py-1 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/35 disabled:opacity-50"
+                                >
+                                  {cloneProjectMutation.isPending ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Download className="h-3 w-3" />
+                                  )}
+                                  {cloneSkipGit ? 'Register' : 'Clone & Register'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {t3ProjectId && (
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

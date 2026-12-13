@@ -25,10 +25,12 @@ import { triggerDepUpdate, triggerSolverDryRun } from '../functions/deps'
 import {
   buildRepoDispatchDraft,
   buildWatcherDispatchDraft,
+  type AgentRunRecord,
   type DispatchDraft,
 } from '../lib/runner-types'
 import { formatRelativeTime, formatShortDate } from '../lib/utils'
 import { SeverityBadge } from './DepsView'
+import { RunStatusBadge } from './RunDrawer'
 import {
   CiStatusBadge,
   StackBadge,
@@ -50,21 +52,25 @@ import type {
 interface RepoDrawerProps {
   repo: RepoRecord | null
   watchers?: WatchCheckResult[]
+  runs?: AgentRunRecord[]
   depsSummary?: RepoDepsSummary | null
   onClose: () => void
   onSelectRepo: (repoKey: string) => void
   onFocusTree: (repoKey: string) => void
   onDispatch: (draft: DispatchDraft) => void
+  onOpenRun: (runId: string) => void
 }
 
 export function RepoDrawer({
   repo,
   watchers = [],
+  runs = [],
   depsSummary = null,
   onClose,
   onSelectRepo,
   onFocusTree,
   onDispatch,
+  onOpenRun,
 }: RepoDrawerProps) {
   const queryClient = useQueryClient()
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null)
@@ -214,7 +220,12 @@ export function RepoDrawer({
             type="button"
             onClick={() =>
               onDispatch(
-                buildRepoDispatchDraft(repo.key, repo.fullName, repo.local?.localPath ?? null),
+                buildRepoDispatchDraft(
+                  repo.key,
+                  repo.fullName,
+                  repo.local?.localPath ?? null,
+                  repo.url,
+                ),
               )
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/15 px-2.5 py-1 font-medium text-violet-200 hover:bg-violet-500/25"
@@ -529,11 +540,30 @@ export function RepoDrawer({
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
+                      {(() => {
+                        const r = runs.find((run) => run.watcherId === w.id)
+                        if (!r) return null
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRun(r.id)}
+                            title="Open agent run"
+                            className="rounded transition hover:opacity-85"
+                          >
+                            <RunStatusBadge status={r.status} />
+                          </button>
+                        )
+                      })()}
                       <button
                         type="button"
                         onClick={() =>
                           onDispatch(
-                            buildWatcherDispatchDraft(w, null, repo.local?.localPath ?? null),
+                            buildWatcherDispatchDraft(
+                              w,
+                              null,
+                              repo.local?.localPath ?? null,
+                              repo.url,
+                            ),
                           )
                         }
                         title="Dispatch sync task for this watcher"

@@ -580,9 +580,14 @@ function DashboardPage() {
           <WatchersView
             repos={filteredRepos}
             snapshot={watchersSnapshot}
+            runs={agentRunsQuery.data ?? []}
             isLoading={watchersQuery.isLoading}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
             onDispatch={(draft) => setDispatchDraft(draft)}
+            onOpenRun={(runId) => {
+              setActiveRunId(runId)
+              setRunDrawerOpen(true)
+            }}
           />
         )}
 
@@ -625,6 +630,11 @@ function DashboardPage() {
             ? (watchersSnapshot?.watchers ?? []).filter((w) => w.repoKey === selectedRepo.key)
             : []
         }
+        runs={
+          selectedRepo
+            ? (agentRunsQuery.data ?? []).filter((r) => r.repoKey === selectedRepo.key)
+            : []
+        }
         depsSummary={selectedRepo ? (depsSnapshot?.byRepo[selectedRepo.key] ?? null) : null}
         onClose={() => updateSearch({ repo: undefined })}
         onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
@@ -634,6 +644,11 @@ function DashboardPage() {
         onDispatch={(draft) => {
           updateSearch({ repo: undefined })
           setDispatchDraft(draft)
+        }}
+        onOpenRun={(runId) => {
+          updateSearch({ repo: undefined })
+          setActiveRunId(runId)
+          setRunDrawerOpen(true)
         }}
       />
       <AccountsModal
