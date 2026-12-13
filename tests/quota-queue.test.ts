@@ -18,6 +18,7 @@ import {
   updateWorkQueueItem,
 } from '../src/server/queue'
 import { loadQuotaPolicy, saveQuotaPolicy } from '../src/server/quota'
+import { t3ProviderLimitsToQuotaPools } from '../src/server/t3-native'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
 
@@ -246,13 +247,15 @@ describe('Work queue & quota policy persistence', () => {
     expect((await listWorkQueueItems()).length).toBe(1)
   })
 
-  test('saveQuotaPolicy persists settings and enforces autoDispatch=false in Phase 1', async () => {
+  test('saveQuotaPolicy persists settings, quotaSource, and enforces autoDispatch=false in Phase 1', async () => {
     const saved = await saveQuotaPolicy({
+      quotaSource: 't3',
       mode: 'end-of-window',
       targetWeeklyPct: 90,
       shortWindowCeilingPct: 60,
       autoDispatch: true,
     })
+    expect(saved.quotaSource).toBe('t3')
     expect(saved.mode).toBe('end-of-window')
     expect(saved.targetWeeklyPct).toBe(90)
     expect(saved.shortWindowCeilingPct).toBe(60)
@@ -260,5 +263,65 @@ describe('Work queue & quota policy persistence', () => {
 
     const loaded = await loadQuotaPolicy()
     expect(loaded).toEqual(saved)
+  })
+
+  test('t3ProviderLimitsToQuotaPools maps T3 session/weekly/model windows into canonical QuotaPools', () => {
+    const pools = t3ProviderLimitsToQuotaPools({
+      instanceId: 'claude-default',
+      driver: 'claudeAgent',
+      displayName: 'Claude Code',
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [
+          {
+            id: 'five_hour',
+            kind: 'session',
+            label: '5-hour limit',
+            usedPercent: 18,
+            windowDurationMins: 300,
+            resetsAt: new Date(NOW + 3 * 3600 * 1000).toISOString(),
+          },
+          {
+            id: 'seven_day',
+            kind: 'weekly',
+            label: 'Weekly limit',
+            usedPercent: 32,
+            windowDurationMins: 10080,
+            resetsAt: new Date(NOW + 24 * 3600 * 1000).toISOString(),
+          },
+          {
+            id: 'opus_weekly',
+            kind: 'weekly',
+            label: 'Opus weekly',
+            modelIds: ['claude-opus-4-6'],
+            usedPercent: 10,
+            windowDurationMins: 10080,
+          },
+        ],
+      },
+    })
+    expect(pools.length).toBe(2)
+    expect(pools[0]!.poolId).toBe('plan')
+    expect(pools[0]!.meters.map((m) => [m.meterId, m.window])).toEqual([
+      ['five_hour', 'PT5H'],
+      ['seven_day', 'P7D'],
+    ])
+    expect(pools[1]!.poolId).toBe('model_opus_weekly')
+
+    const verdict = evaluateQuotaPolicy(
+      {
+        runnerId: 't3-1::claude-default',
+        runnerLabel: 'Local T3 Hub · Claude Code',
+        transport: 't3',
+        status: 'ok',
+        pools,
+        checkedAt: new Date(NOW).toISOString(),
+      },
+      DEFAULT_QUOTA_POLICY,
+      NOW,
+    )
+    expect(verdict.state).toBe('surplus_ready')
+    expect(verdict.shortWindow?.usedPercent).toBe(18)
+    expect(verdict.longWindow?.usedPercent).toBe(32)
   })
 })

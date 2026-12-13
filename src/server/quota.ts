@@ -23,8 +23,11 @@ import { atomicWriteJson, withFileLock } from './json-store'
 import {
   loadStoredRunners,
   resolveAcpBearerToken,
+  saveT3NativeCredentials,
   type StoredAcpRunner,
+  type StoredT3Runner,
 } from './runners'
+import { probeT3RunnerQuotas } from './t3-native'
 
 const PROBE_TIMEOUT_MS = 10_000
 const HISTORY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -32,6 +35,7 @@ const HISTORY_MAX_POINTS = 1000
 const HISTORY_MIN_GAP_MS = 10 * 60 * 1000
 
 const quotaPolicySchema = z.object({
+  quotaSource: z.enum(['acp', 't3']).default('acp'),
   autoDispatch: z.boolean().default(false),
   mode: z.enum(['pacing', 'end-of-window']).default('pacing'),
   targetWeeklyPct: z.number().min(10).max(100).default(85),
@@ -307,19 +311,54 @@ export async function probeAcpRunnerQuota(
 }
 
 /**
- * Probes all enabled ACP runners in parallel and persists latest snapshots + rolling history.
+ * Probes all enabled runners for the configured `quotaSource` (`acp` OR `t3`, strictly either-or
+ * so overlapping accounts are never duplicated) and persists snapshots + rolling history.
  */
 export async function pollAllRunnerQuotas(): Promise<RunnerQuotaSnapshot[]> {
-  const stored = await loadStoredRunners()
-  const acpRunners = stored.filter(
-    (r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled,
-  )
-  if (acpRunners.length === 0) return []
+  const [stored, policy] = await Promise.all([loadStoredRunners(), loadQuotaPolicy()])
 
-  const results = await Promise.all(acpRunners.map((r) => probeAcpRunnerQuota(r)))
+  let results: RunnerQuotaSnapshot[] = []
+  let activeT3RunnerIds: string[] = []
+
+  if (policy.quotaSource === 't3') {
+    const t3Runners = stored.filter(
+      (r): r is StoredT3Runner => r.kind === 't3' && r.enabled,
+    )
+    activeT3RunnerIds = t3Runners.map((r) => r.id)
+    if (t3Runners.length === 0) return []
+
+    const perRunner = await Promise.all(
+      t3Runners.map((r) =>
+        probeT3RunnerQuotas(r, {
+          onRenewedNativeCreds: async (creds) => {
+            await saveT3NativeCredentials(r.id, creds)
+          },
+        }),
+      ),
+    )
+    results = perRunner.flat()
+  } else {
+    const acpRunners = stored.filter(
+      (r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled,
+    )
+    if (acpRunners.length === 0) return []
+    results = await Promise.all(acpRunners.map((r) => probeAcpRunnerQuota(r)))
+  }
 
   await withFileLock(getQuotaStatePath(), async () => {
     const state = await readQuotaState()
+    // For T3, clear stale sub-provider snapshots belonging to the probed T3 runners before saving fresh ones
+    if (policy.quotaSource === 't3' && activeT3RunnerIds.length > 0) {
+      for (const key of Object.keys(state.snapshots)) {
+        if (
+          activeT3RunnerIds.some(
+            (id) => key === id || key.startsWith(`${id}::`),
+          )
+        ) {
+          delete state.snapshots[key]
+        }
+      }
+    }
     let history = state.history
     for (const snap of results) {
       state.snapshots[snap.runnerId] = snap
@@ -389,33 +428,62 @@ export async function getQuotaOverview(opts?: {
     loadQuotaPolicy(),
   ])
 
-  const acpRunners = stored.filter(
-    (r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled,
-  )
+  const snapshots: RunnerQuotaSnapshot[] = []
 
-  const snapshots: RunnerQuotaSnapshot[] = acpRunners.map((r) => {
-    const saved = state.snapshots[r.id]
-    if (saved) {
-      return {
-        ...saved,
-        runnerLabel: r.label,
-        transport: r.transport,
+  if (policy.quotaSource === 't3') {
+    const t3Runners = stored.filter(
+      (r): r is StoredT3Runner => r.kind === 't3' && r.enabled,
+    )
+    for (const r of t3Runners) {
+      const savedProviderSnaps = Object.values(state.snapshots).filter(
+        (s) => s.runnerId === r.id || s.runnerId.startsWith(`${r.id}::`),
+      )
+      if (savedProviderSnaps.length > 0) {
+        snapshots.push(...savedProviderSnaps)
+      } else {
+        snapshots.push({
+          runnerId: r.id,
+          runnerLabel: r.label,
+          transport: 't3',
+          status: r.nativeAccessToken || r.autoRenewLocal ? 'never_checked' : 'unsupported',
+          pools: [],
+          checkedAt: null,
+          error:
+            r.nativeAccessToken || r.autoRenewLocal
+              ? null
+              : 'Native quota auth not paired yet — open Runners → Enable Native Quota on this T3 hub.',
+        })
       }
     }
-    return {
-      runnerId: r.id,
-      runnerLabel: r.label,
-      transport: r.transport,
-      status: 'never_checked',
-      pools: [],
-      checkedAt: null,
-      error: null,
+  } else {
+    const acpRunners = stored.filter(
+      (r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled,
+    )
+    for (const r of acpRunners) {
+      const saved = state.snapshots[r.id]
+      if (saved) {
+        snapshots.push({
+          ...saved,
+          runnerLabel: r.label,
+          transport: r.transport,
+        })
+      } else {
+        snapshots.push({
+          runnerId: r.id,
+          runnerLabel: r.label,
+          transport: r.transport,
+          status: 'never_checked',
+          pools: [],
+          checkedAt: null,
+          error: null,
+        })
+      }
     }
-  })
+  }
 
   const nowMs = Date.now()
   const verdicts = snapshots.map((s) => evaluateQuotaPolicy(s, policy, nowMs))
-  const activeIds = new Set(acpRunners.map((r) => r.id))
+  const activeIds = new Set(snapshots.map((s) => s.runnerId))
   const history = state.history.filter((pt) => activeIds.has(pt.runnerId))
 
   return {

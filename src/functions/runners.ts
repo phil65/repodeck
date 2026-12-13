@@ -23,9 +23,11 @@ import {
   removeStoredRunner,
   resolveAcpBearerToken,
   savePairedT3Runner,
+  saveT3NativeCredentials,
   updateAgentRun,
   upsertAcpRunner,
 } from '../server/runners'
+import { signInT3Native } from '../server/t3-native'
 import {
   cloneAndRegisterT3Project,
   createLocalT3PairingCode,
@@ -152,8 +154,50 @@ export const autoPairLocalT3Fn = createServerFn({ method: 'POST' })
       ...creds,
       autoRenewLocal: true,
     })
+    // Also silently mint a native WebSocket bearer token so T3 provider quota limits work out of the box
+    try {
+      const nativeCode = await createLocalT3PairingCode({ ttl: '5m', label: 'repodeck-quota' })
+      const nativeCreds = await signInT3Native({
+        baseUrl: creds.baseUrl,
+        pairingToken: nativeCode,
+        label: 'repodeck-quota',
+      })
+      await saveT3NativeCredentials(saved.id, nativeCreds)
+    } catch {
+      // Non-fatal: MCP pairing still succeeded
+    }
     const runners = await listRunnerSummaries()
     return { runner: saved, runners }
+  })
+
+export const pairT3NativeQuotaFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      runnerId: z.string().min(1),
+      pairingCode: z.string().optional(),
+      autoLocal: z.boolean().optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const runner = await getStoredRunner(data.runnerId)
+    if (!runner || runner.kind !== 't3') {
+      throw new Error('T3 runner not found')
+    }
+    let code = data.pairingCode?.trim() ?? ''
+    if (!code) {
+      if (data.autoLocal && isLoopbackT3Url(runner.baseUrl)) {
+        code = await createLocalT3PairingCode({ ttl: '5m', label: 'repodeck-quota' })
+      } else {
+        throw new Error('Pairing code is required for remote T3 hubs')
+      }
+    }
+    const creds = await signInT3Native({
+      baseUrl: runner.baseUrl,
+      pairingToken: code,
+      label: 'repodeck-quota',
+    })
+    await saveT3NativeCredentials(runner.id, creds)
+    return listRunnerSummaries()
   })
 
 export const removeRunnerFn = createServerFn({ method: 'POST' })

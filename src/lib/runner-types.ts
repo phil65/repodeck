@@ -79,6 +79,9 @@ export interface T3RunnerSummary {
   scopes: string[]
   /** When true (local loopback T3), RepoDeck auto-renews via `t3 auth pairing create --json` on expiry/401. */
   autoRenewLocal?: boolean
+  /** True when native WebSocket RPC credentials are paired (used for T3 provider usage limits). */
+  hasNativeQuota?: boolean
+  nativeExpiresAt?: string
   enabled: boolean
   createdAt: string
 }

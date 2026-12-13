@@ -27,6 +27,7 @@ import {
   getRunners,
   installAcpRegistryAgentFn,
   listAcpRegistryFn,
+  pairT3NativeQuotaFn,
   pairT3RunnerFn,
   removeRunnerFn,
   saveAcpRunnerFn,
@@ -196,6 +197,8 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
   const [t3Access, setT3Access] = useState<T3AccessLevel>('auto')
 
   const [formError, setFormError] = useState<string | null>(null)
+  const [nativeQuotaRunnerId, setNativeQuotaRunnerId] = useState<string | null>(null)
+  const [nativeQuotaCode, setNativeQuotaCode] = useState('')
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; detail: string }>>(
     {},
   )
@@ -301,6 +304,19 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
     onSuccess: (res, id) => {
       setTestResults((prev) => ({ ...prev, [id]: res }))
     },
+  })
+
+  const pairNativeQuotaMutation = useMutation({
+    mutationFn: (payload: { runnerId: string; pairingCode?: string; autoLocal?: boolean }) =>
+      pairT3NativeQuotaFn({ data: payload }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['runners-list'], updated)
+      queryClient.invalidateQueries({ queryKey: ['quota-overview'] })
+      setNativeQuotaRunnerId(null)
+      setNativeQuotaCode('')
+      setFormError(null)
+    },
+    onError: (err) => setFormError(err instanceof Error ? err.message : String(err)),
   })
 
   const filteredRegistryAgents = useMemo(() => {
@@ -545,6 +561,15 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                                 auto-renew
                               </span>
                             )}
+                            {r.hasNativeQuota && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300"
+                                title="T3 native WebSocket RPC paired for per-provider usage limits"
+                              >
+                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                quota
+                              </span>
+                            )}
                           </>
                         )}
                         {r.kind === 'acp' && r.hasToken && (
@@ -580,6 +605,27 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1.5">
+                      {r.kind === 't3' && !r.hasNativeQuota && (
+                        <button
+                          type="button"
+                          disabled={pairNativeQuotaMutation.isPending}
+                          onClick={() => {
+                            if (r.autoRenewLocal && !isServerMirror) {
+                              pairNativeQuotaMutation.mutate({
+                                runnerId: r.id,
+                                autoLocal: true,
+                              })
+                            } else {
+                              setNativeQuotaRunnerId((cur) => (cur === r.id ? null : r.id))
+                              setNativeQuotaCode('')
+                            }
+                          }}
+                          className="rounded-md border border-sky-500/30 bg-sky-500/15 px-2 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25"
+                          title="Pair native WebSocket RPC token to read T3 provider usage limits"
+                        >
+                          {pairNativeQuotaMutation.isPending ? 'Pairing...' : 'Enable Quota'}
+                        </button>
+                      )}
                       {r.kind === 'acp' && (
                         <button
                           type="button"
@@ -607,6 +653,42 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       </button>
                     </div>
                   </div>
+
+                  {r.kind === 't3' && nativeQuotaRunnerId === r.id && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        if (!nativeQuotaCode.trim()) return
+                        pairNativeQuotaMutation.mutate({
+                          runnerId: r.id,
+                          pairingCode: nativeQuotaCode.trim(),
+                        })
+                      }}
+                      className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/25 bg-[#0b0e14] p-2 text-xs"
+                    >
+                      <input
+                        type="text"
+                        value={nativeQuotaCode}
+                        onChange={(e) => setNativeQuotaCode(e.target.value)}
+                        placeholder="Paste T3 pairing code (t3 auth pairing create)"
+                        className="min-w-[200px] flex-1 rounded border border-white/10 bg-[#111622] px-2 py-1 font-mono text-[11px] text-white outline-none focus:border-sky-500/50"
+                      />
+                      <button
+                        type="submit"
+                        disabled={pairNativeQuotaMutation.isPending || !nativeQuotaCode.trim()}
+                        className="rounded bg-sky-500/25 px-2.5 py-1 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/35 disabled:opacity-40"
+                      >
+                        Pair Quota
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNativeQuotaRunnerId(null)}
+                        className="rounded bg-white/8 px-2 py-1 text-[11px] text-slate-400 hover:text-white"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  )}
 
                   {r.kind === 't3' && <T3HubPeersPreview runner={r} />}
 

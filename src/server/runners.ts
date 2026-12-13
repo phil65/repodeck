@@ -50,6 +50,8 @@ const storedT3RunnerSchema = z.object({
   access: t3AccessLevelSchema,
   clientId: z.string().min(1),
   autoRenewLocal: z.boolean().optional(),
+  nativeAccessToken: z.string().min(1).optional(),
+  nativeExpiresAt: z.string().optional(),
   enabled: z.boolean().default(true),
   createdAt: z.string(),
 })
@@ -155,6 +157,8 @@ export function toRunnerSummary(runner: StoredRunner): RunnerSummary {
     clientId: runner.clientId,
     scopes: runner.scopes,
     autoRenewLocal: runner.autoRenewLocal,
+    hasNativeQuota: Boolean(runner.nativeAccessToken),
+    nativeExpiresAt: runner.nativeExpiresAt,
     enabled: runner.enabled,
     createdAt: runner.createdAt,
   }
@@ -286,6 +290,10 @@ export async function savePairedT3Runner(input: {
         autoRenewLocal:
           input.autoRenewLocal ??
           (existing?.kind === 't3' ? existing.autoRenewLocal : undefined),
+        nativeAccessToken:
+          existing?.kind === 't3' ? existing.nativeAccessToken : undefined,
+        nativeExpiresAt:
+          existing?.kind === 't3' ? existing.nativeExpiresAt : undefined,
         enabled: true,
         createdAt: existing ? existing.createdAt : new Date().toISOString(),
       }
@@ -296,6 +304,32 @@ export async function savePairedT3Runner(input: {
         runners.push(next)
       }
       return { next: runners, result: toRunnerSummary(next) as T3RunnerSummary }
+    },
+    { mode: 0o600 },
+  )
+}
+
+export async function saveT3NativeCredentials(
+  runnerId: string,
+  creds: { nativeAccessToken: string; nativeExpiresAt: string },
+): Promise<T3RunnerSummary | null> {
+  return updateValidatedListStore<StoredRunner, T3RunnerSummary | null>(
+    getRunnersJsonPath(),
+    'runners',
+    storedRunnerSchema,
+    (runners) => {
+      let updated: T3RunnerSummary | null = null
+      const next = runners.map((r) => {
+        if (r.kind !== 't3' || r.id !== runnerId) return r
+        const patched: StoredT3Runner = {
+          ...r,
+          nativeAccessToken: creds.nativeAccessToken,
+          nativeExpiresAt: creds.nativeExpiresAt,
+        }
+        updated = toRunnerSummary(patched) as T3RunnerSummary
+        return patched
+      })
+      return { next, result: updated, skipWrite: updated === null }
     },
     { mode: 0o600 },
   )

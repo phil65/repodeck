@@ -564,6 +564,19 @@ export function QuotaQueueView({
     quota?.policy &&
     JSON.stringify(draftPolicy) !== JSON.stringify(quota.policy)
 
+  const switchSourceMutation = useMutation({
+    mutationFn: async (quotaSource: QuotaPolicyConfig['quotaSource']) => {
+      await saveQuotaPolicyFn({ data: { quotaSource } })
+      return refreshQuotasFn()
+    },
+    onSuccess: (data) => {
+      setDraftPolicy(data.policy)
+      queryClient.setQueryData(['quota-overview'], data)
+    },
+  })
+
+  const activeSource = activePolicy?.quotaSource ?? 'acp'
+
   return (
     <div className="space-y-6">
       {/* Top Banner */}
@@ -581,12 +594,44 @@ export function QuotaQueueView({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              Tracks ACP v2 5-hour &amp; 7-day plan windows, computes surplus headroom, and stages
-              deferred sync or backlog tasks.
+              Tracks 5-hour &amp; 7-day plan windows from either ACP or T3 Network (never mixed),
+              computes surplus headroom, and stages deferred tasks.
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Either-or Quota Source toggle */}
+          <div
+            className="inline-flex items-center rounded-lg border border-white/10 bg-[#0b0e14] p-0.5 text-[11px]"
+            title="Choose a single quota source to avoid duplicating overlapping accounts"
+          >
+            <button
+              type="button"
+              disabled={switchSourceMutation.isPending}
+              onClick={() => activeSource !== 'acp' && switchSourceMutation.mutate('acp')}
+              className={cn(
+                'rounded-md px-2.5 py-1 font-medium transition',
+                activeSource === 'acp'
+                  ? 'bg-sky-500/25 text-sky-200'
+                  : 'text-slate-400 hover:text-slate-200',
+              )}
+            >
+              ACP
+            </button>
+            <button
+              type="button"
+              disabled={switchSourceMutation.isPending}
+              onClick={() => activeSource !== 't3' && switchSourceMutation.mutate('t3')}
+              className={cn(
+                'rounded-md px-2.5 py-1 font-medium transition',
+                activeSource === 't3'
+                  ? 'bg-violet-500/25 text-violet-200'
+                  : 'text-slate-400 hover:text-slate-200',
+              )}
+            >
+              T3 Network
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setShowPolicy((v) => !v)}
@@ -602,12 +647,19 @@ export function QuotaQueueView({
           </button>
           <button
             type="button"
-            disabled={refreshMutation.isPending}
+            disabled={refreshMutation.isPending || switchSourceMutation.isPending}
             onClick={() => refreshMutation.mutate()}
             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/30 disabled:opacity-50"
           >
-            <RefreshCw className={cn('h-3.5 w-3.5', refreshMutation.isPending && 'animate-spin')} />
-            {refreshMutation.isPending ? 'Probing ACP...' : 'Refresh Quotas'}
+            <RefreshCw
+              className={cn(
+                'h-3.5 w-3.5',
+                (refreshMutation.isPending || switchSourceMutation.isPending) && 'animate-spin',
+              )}
+            />
+            {refreshMutation.isPending || switchSourceMutation.isPending
+              ? `Probing ${activeSource === 't3' ? 'T3' : 'ACP'}...`
+              : 'Refresh Quotas'}
           </button>
         </div>
       </div>
@@ -750,7 +802,7 @@ export function QuotaQueueView({
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            ACP Runner Quotas
+            {activeSource === 't3' ? 'T3 Network Provider Quotas' : 'ACP Runner Quotas'}
           </h3>
           {quota?.checkedAt && (
             <span className="text-[11px] text-slate-500">
@@ -762,14 +814,24 @@ export function QuotaQueueView({
         {isLoadingQuota && !quota ? (
           <div className="flex items-center gap-2 rounded-xl border border-white/8 bg-[#111622] p-6 text-xs text-slate-400">
             <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
-            Loading ACP quota snapshots...
+            Loading quota snapshots...
           </div>
         ) : (quota?.snapshots.length ?? 0) === 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-white/15 bg-[#111622]/60 p-5">
             <div className="text-xs text-slate-400">
-              No enabled ACP runners configured yet. Add an ACP runner (such as{' '}
-              <span className="font-mono text-slate-200">agentpool</span> serving Claude Code or
-              Codex) to track 5h &amp; 7d plan quotas.
+              {activeSource === 't3' ? (
+                <>
+                  No paired T3 Network hubs configured yet. Pair a T3 hub and click{' '}
+                  <span className="font-semibold text-slate-200">Enable Quota</span> to track
+                  Claude Code, Codex, and Antigravity limits.
+                </>
+              ) : (
+                <>
+                  No enabled ACP runners configured yet. Add an ACP runner (or switch source to{' '}
+                  <span className="font-semibold text-violet-300">T3 Network</span> above) to track
+                  5h &amp; 7d plan quotas.
+                </>
+              )}
             </div>
             <button
               type="button"

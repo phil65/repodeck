@@ -70,6 +70,7 @@ export const recordLiveQuotaFn = createServerFn({ method: 'POST' })
 export const saveQuotaPolicyFn = createServerFn({ method: 'POST' })
   .validator(
     z.object({
+      quotaSource: z.enum(['acp', 't3']).optional(),
       autoDispatch: z.boolean().optional(),
       mode: z.enum(['pacing', 'end-of-window']).optional(),
       targetWeeklyPct: z.number().min(10).max(100).optional(),

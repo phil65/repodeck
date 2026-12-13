@@ -27,10 +27,12 @@ export interface QuotaStatusResponse {
 
 export type RunnerQuotaProbeStatus = 'ok' | 'unsupported' | 'error' | 'never_checked'
 
+export type QuotaSourceKind = 'acp' | 't3'
+
 export interface RunnerQuotaSnapshot {
   runnerId: string
   runnerLabel: string
-  transport: 'http-sse' | 'websocket' | 'stdio'
+  transport: 'http-sse' | 'websocket' | 'stdio' | 't3'
   status: RunnerQuotaProbeStatus
   /** Agent name/version from ACP initialize response, when available. */
   agentName?: string | null
@@ -51,6 +53,8 @@ export interface QuotaHistoryPoint {
 export type QuotaPolicyMode = 'pacing' | 'end-of-window'
 
 export interface QuotaPolicyConfig {
+  /** Strictly either-or quota source so overlapping Claude/Codex accounts are never duplicated. */
+  quotaSource: QuotaSourceKind
   /** Always false in Phase 1 (dry-run preview & manual dispatch only). */
   autoDispatch: boolean
   mode: QuotaPolicyMode
@@ -69,6 +73,7 @@ export interface QuotaPolicyConfig {
 }
 
 export const DEFAULT_QUOTA_POLICY: QuotaPolicyConfig = {
+  quotaSource: 'acp',
   autoDispatch: false,
   mode: 'pacing',
   targetWeeklyPct: 85,
