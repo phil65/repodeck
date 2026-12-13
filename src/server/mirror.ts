@@ -103,8 +103,10 @@ async function assertSafeMirrorRoot(workspaceRoot: string): Promise<void> {
   if (hasMarker) return
 
   const entries = await fs.readdir(workspaceRoot)
+  const resolved = path.resolve(workspaceRoot)
   const isContainerMirror =
-    path.resolve(workspaceRoot) === '/data/mirror' ||
+    resolved === '/data/mirror' ||
+    resolved === '/data/workspace' ||
     process.env.REPODECK_MIRROR_FORCE === '1'
   if (entries.length > 0 && !isContainerMirror) {
     throw new Error(
