@@ -127,11 +127,6 @@ export const manualWatchSchema = watchCommonSchema.extend({
     .default('30d'),
 })
 
-export const commandWatchSchema = watchCommonSchema.extend({
-  type: z.literal('command'),
-  cmd: z.string().min(1).describe('Local shell command run on demand to check drift'),
-})
-
 export const watchItemSchema = z.discriminatedUnion('type', [
   githubReleaseWatchSchema,
   githubTagWatchSchema,
@@ -142,7 +137,6 @@ export const watchItemSchema = z.discriminatedUnion('type', [
   pypiWatchSchema,
   crateWatchSchema,
   manualWatchSchema,
-  commandWatchSchema,
 ])
 
 export const taskItemSchema = z.object({
@@ -210,8 +204,6 @@ export interface WatchCheckResult {
   checkedAt: string | null
   /** Optional linked task IDs in the same repo */
   linkedTaskIds: string[]
-  /** Optional command for type="command" */
-  cmd?: string
   /** Optional extra detail (e.g. OpenAPI endpoint count or commit list) */
   details?: string[]
 }

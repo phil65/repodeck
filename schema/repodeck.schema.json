@@ -863,94 +863,6 @@
               "cadence"
             ],
             "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "pin": {
-                "description": "Literal pinned version, tag, commit SHA, or SHA-256",
-                "type": "string",
-                "minLength": 1
-              },
-              "pin_file": {
-                "description": "Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin",
-                "type": "string",
-                "minLength": 1
-              },
-              "pin_toml": {
-                "description": "TOML pointer in format \"path/to/file.toml#section.key\"",
-                "type": "string",
-                "minLength": 1
-              },
-              "pin_json": {
-                "description": "JSON pointer in format \"path/to/file.json#a.b.c\"",
-                "type": "string",
-                "minLength": 1
-              },
-              "pin_regex": {
-                "description": "Regex extraction from a repo-relative file",
-                "type": "object",
-                "properties": {
-                  "file": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Repo-relative file path to search"
-                  },
-                  "pattern": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Regex with capture group 1 (or full match) for the pinned value"
-                  }
-                },
-                "required": [
-                  "file",
-                  "pattern"
-                ],
-                "additionalProperties": false
-              },
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "description": "Human-readable name for this upstream spec or dependency"
-              },
-              "url": {
-                "description": "Optional documentation or reference URL",
-                "type": "string",
-                "format": "uri"
-              },
-              "code": {
-                "description": "Repo-relative paths that implement or consume this spec",
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "playbook": {
-                "description": "Repo-relative doc or URL explaining how to sync with upstream",
-                "type": "string",
-                "minLength": 1
-              },
-              "notes": {
-                "description": "Short context or caveats",
-                "type": "string"
-              },
-              "type": {
-                "type": "string",
-                "const": "command"
-              },
-              "cmd": {
-                "type": "string",
-                "minLength": 1,
-                "description": "Local shell command run on demand to check drift"
-              }
-            },
-            "required": [
-              "name",
-              "type",
-              "cmd"
-            ],
-            "additionalProperties": false
           }
         ]
       }
@@ -992,6 +904,12 @@
           "cadence": {
             "type": "string",
             "pattern": "^\\d+[hdw]$"
+          },
+          "timeout": {
+            "description": "Optional command timeout in seconds (default 300)",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 3600
           },
           "playbook": {
             "type": "string",

@@ -128,9 +128,9 @@ export async function getEnabledWorkspaceRoots(): Promise<string[]> {
 }
 
 /**
- * Strictly resolves a repoKey to its local checkout path by looking it up in
- * the scanned workspace repos. Returns `null` if the repo is not cloned locally
- * (never strips qualified remote-only keys like `github:other/one` to `one`).
+ * Strictly resolves a repoKey (`owner/repo`, or unambiguous legacy bare name)
+ * to its local checkout path by looking it up in the scanned workspace repos.
+ * Returns `null` if the repo is not cloned locally.
  */
 export async function resolveRepoLocalPath(repoKey: string): Promise<string | null> {
   const keyLower = repoKey.trim().toLowerCase()
@@ -141,8 +141,24 @@ export async function resolveRepoLocalPath(repoKey: string): Promise<string | nu
   ])
   if (roots.length === 0) return null
   const ws = await scanWorkspace(roots, allowedHostOwners.size > 0 ? allowedHostOwners : null)
-  const match = ws.repos.find((r) => r.folderName.toLowerCase() === keyLower)
-  return match?.localPath ?? null
+
+  // 1. Exact canonical repoKey match (`owner/repo` or `host/owner/repo`)
+  const exact = ws.repos.find(
+    (r) => r.repoKey.toLowerCase() === keyLower || r.canonicalKey === keyLower,
+  )
+  if (exact) return exact.localPath
+
+  // 2. Backwards-compatible fallback for bare short names (no `/` or `:`) ONLY if unambiguous
+  if (!keyLower.includes('/') && !keyLower.includes(':')) {
+    const byName = ws.repos.filter(
+      (r) =>
+        r.remoteRepoName.toLowerCase() === keyLower ||
+        r.folderName.toLowerCase() === keyLower,
+    )
+    if (byName.length === 1) return byName[0]!.localPath
+  }
+
+  return null
 }
 
 export async function addWorkspaceFolder(input: {

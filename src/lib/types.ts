@@ -98,7 +98,7 @@ export interface CommitSummary {
 }
 
 export interface RepoRecord {
-  /** Canonical lowercase key: local folder name if cloned, else forge/repo key */
+  /** Canonical lowercase key: `owner/repo` (or `host/owner/repo` on cross-host collision) */
   key: string
   /** Forge provider kind */
   forge: ForgeKind

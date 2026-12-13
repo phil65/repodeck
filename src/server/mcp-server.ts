@@ -87,7 +87,14 @@ function filterRepos(
   return repos.filter((r) => {
     if (opts.workspaceOnly !== false && !r.local) return false
     if (r.isArchived) return false
-    if (opts.repo && r.key.toLowerCase() !== opts.repo.toLowerCase()) return false
+    if (opts.repo) {
+      const q = opts.repo.toLowerCase()
+      const matches =
+        r.key.toLowerCase() === q ||
+        (!q.includes('/') &&
+          (r.name.toLowerCase() === q || r.local?.folderName.toLowerCase() === q))
+      if (!matches) return false
+    }
     if (opts.stack && !r.stacks.includes(opts.stack)) return false
     if (opts.tech && r.tech !== opts.tech) return false
     if (opts.attention) {
@@ -616,10 +623,12 @@ const TOOLS: McpToolDefinition[] = [
         }
         const isHub = targetEnv.isHub
         const projects = discovery.projectsByEnv[targetEnv.environmentId] ?? []
+        const repoBase = repoKey.split('/').pop()?.toLowerCase() ?? repoKey.toLowerCase()
         const matchedProject = projects.find(
           (p) =>
             p.name.toLowerCase() === repoKey.toLowerCase() ||
-            p.workspaceRoot?.toLowerCase().endsWith(`/${repoKey.toLowerCase()}`),
+            p.name.toLowerCase() === repoBase ||
+            p.workspaceRoot?.toLowerCase().endsWith(`/${repoBase}`),
         )
 
         const requestedStrategy = strArg(args, 'workspaceStrategy') as

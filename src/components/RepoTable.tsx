@@ -68,12 +68,19 @@ export function RepoTable({
             <div className="min-w-[220px] max-w-[320px]">
               <div className="flex items-center gap-1.5">
                 <ForgeBadge forge={r.forge} host={r.host} />
-                <span className="truncate font-semibold text-slate-100 group-hover:text-sky-300">
-                  {r.key}
+                <span
+                  className="truncate font-semibold text-slate-100 group-hover:text-sky-300"
+                  title={r.key}
+                >
+                  <span className="font-normal text-slate-500">{r.owner}/</span>
+                  {r.name}
                 </span>
-                {r.name.toLowerCase() !== r.key.toLowerCase() && (
-                  <span className="truncate font-mono text-[10px] text-slate-500">
-                    ({r.name})
+                {r.local && r.local.folderName.toLowerCase() !== r.name.toLowerCase() && (
+                  <span
+                    className="truncate font-mono text-[10px] text-slate-500"
+                    title={`Local folder: ${r.local.folderName}`}
+                  >
+                    ({r.local.folderName})
                   </span>
                 )}
                 {r.isPrivate && (

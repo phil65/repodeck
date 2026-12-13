@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { z } from 'zod'
+import { repodeckManifestSchema } from '../src/lib/manifest-schema'
 import {
   cargoSpecToSemverRange,
   compareVersions,
@@ -15,6 +18,9 @@ import {
 } from '../src/server/json-store'
 import { handleMcpJsonRpc, MCP_PROTOCOL_VERSION } from '../src/server/mcp-server'
 import { createAgentRun, loadAgentRuns } from '../src/server/runners'
+import { scanWorkspace } from '../src/server/workspace'
+
+const execFileAsync = promisify(execFile)
 
 const tempDirs: string[] = []
 const origCacheDir = process.env.REPODECK_CACHE_DIR
@@ -168,5 +174,40 @@ describe('#32: Removing the last account keeps accounts empty', () => {
 
     const reloaded = await loadAccounts()
     expect(reloaded).toEqual([])
+  })
+})
+
+describe('#19: command watcher type removed in favor of [[tasks]]', () => {
+  test('manifest schema rejects watch type="command"', () => {
+    const res = repodeckManifestSchema.safeParse({
+      watch: [{ name: 'Bad', type: 'command', cmd: 'echo hi' }],
+    })
+    expect(res.success).toBe(false)
+  })
+})
+
+describe('#29: Canonical owner/repo keys across multiple dev folders', () => {
+  test('keeps two distinct repos that share the same local folder name', async () => {
+    const rootA = await makeTempDir()
+    const rootB = await makeTempDir()
+    const dirA = path.join(rootA, 'one')
+    const dirB = path.join(rootB, 'one')
+    await fs.mkdir(dirA, { recursive: true })
+    await fs.mkdir(dirB, { recursive: true })
+
+    await execFileAsync('git', ['init'], { cwd: dirA })
+    await execFileAsync('git', ['remote', 'add', 'origin', 'https://github.com/acme/one.git'], {
+      cwd: dirA,
+    })
+    await execFileAsync('git', ['init'], { cwd: dirB })
+    await execFileAsync('git', ['remote', 'add', 'origin', 'https://github.com/acme/other.git'], {
+      cwd: dirB,
+    })
+
+    const ws = await scanWorkspace([rootA, rootB], 'acme')
+    const keys = ws.repos.map((r) => r.repoKey).sort()
+    expect(keys).toEqual(['acme/one', 'acme/other'])
+    expect(ws.repos.find((r) => r.repoKey === 'acme/one')?.localPath).toBe(dirA)
+    expect(ws.repos.find((r) => r.repoKey === 'acme/other')?.localPath).toBe(dirB)
   })
 })

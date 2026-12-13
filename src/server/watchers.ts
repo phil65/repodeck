@@ -383,13 +383,13 @@ async function checkWatchItem(
   item: WatchItem,
   linkedTaskIds: string[],
 ): Promise<WatchCheckResult> {
-  const id = `${repo.folderName}::${item.name}`
+  const id = `${repo.repoKey}::${item.name}`
   const nowIso = new Date().toISOString()
   const { value: pinned, error: pinError } = await resolvePin(repo.localPath, item)
 
   const base: Omit<WatchCheckResult, 'status' | 'latest' | 'summary'> = {
     id,
-    repoKey: repo.folderName,
+    repoKey: repo.repoKey,
     repoFullName: repo.remoteFullName,
     name: item.name,
     source: 'manifest',
@@ -728,16 +728,6 @@ async function checkWatchItem(
           : `Checked ${daysAgo}d ago (cadence ${item.cadence})`,
       }
     }
-
-    case 'command': {
-      return {
-        ...base,
-        cmd: item.cmd,
-        status: 'unconfigured',
-        latest: null,
-        summary: `Run on demand: ${item.cmd}`,
-      }
-    }
   }
 }
 
@@ -776,7 +766,7 @@ export async function collectWatchersSnapshot(options?: {
   force?: boolean
   githubOwner?: string | null
 }): Promise<WatchersSnapshot> {
-  const cacheKey = 'watchers_snapshot_v1'
+  const cacheKey = 'watchers_snapshot_v2'
   if (!options?.force) {
     const cached = await readCache<WatchersSnapshot>(cacheKey, WATCHERS_TTL_MS)
     if (cached?.isFresh) {
@@ -818,19 +808,19 @@ export async function collectWatchersSnapshot(options?: {
   for (const repo of ws.repos) {
     const { manifest, filePath, error } = await readRepoManifest(repo.localPath)
     if (error && filePath) {
-      manifestErrors.push({ repoKey: repo.folderName, filePath, message: error })
+      manifestErrors.push({ repoKey: repo.repoKey, filePath, message: error })
     }
 
     const declaredNames = new Set<string>()
     if (manifest) {
       for (const task of manifest.tasks) {
-        const lastRun = taskRuns[`${repo.folderName}::${task.id}`] ?? null
+        const lastRun = taskRuns[`${repo.repoKey}::${task.id}`] ?? null
         const cadenceMs = parseCadenceMs(task.cadence)
         const isOverdue = Boolean(
           cadenceMs && (!lastRun || Date.now() - Date.parse(lastRun.ranAt) > cadenceMs),
         )
         tasks.push({
-          repoKey: repo.folderName,
+          repoKey: repo.repoKey,
           repoFullName: repo.remoteFullName,
           localPath: repo.localPath,
           id: task.id,
@@ -860,8 +850,8 @@ export async function collectWatchersSnapshot(options?: {
     if (copier) {
       const drifted = Boolean(copierLatestTag && copier.commit !== copierLatestTag)
       watchers.push({
-        id: `${repo.folderName}::copier-template`,
-        repoKey: repo.folderName,
+        id: `${repo.repoKey}::copier-template`,
+        repoKey: repo.repoKey,
         repoFullName: repo.remoteFullName,
         name: 'copier-phil65 template',
         source: 'copier',
@@ -889,8 +879,8 @@ export async function collectWatchersSnapshot(options?: {
     for (const spec of agentsSpecs) {
       if (declaredNames.has(spec.name.toLowerCase())) continue
       watchers.push({
-        id: `${repo.folderName}::agents::${spec.name}`,
-        repoKey: repo.folderName,
+        id: `${repo.repoKey}::agents::${spec.name}`,
+        repoKey: repo.repoKey,
         repoFullName: repo.remoteFullName,
         name: spec.name,
         source: 'agents-md',

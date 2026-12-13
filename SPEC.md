@@ -123,18 +123,11 @@ last_checked = "2026-12-12"
 cadence = "30d"
 ```
 
-### 8. `command`
-Escape hatch for repo-specific check scripts (run on demand from RepoDeck, never executed automatically on page load).
-```toml
-[[watch]]
-name = "Custom schema check"
-type = "command"
-cmd = "uv run python -m aclientp.schema_reference latest"
-```
-
 ---
 
 ## Tasks (`[[tasks]]`)
+
+Runnable local shell checks (e.g. `kind = "check"` or `"verify"`) and agent sync tasks live under `[[tasks]]`.
 
 ```toml
 [[tasks]]
@@ -143,6 +136,7 @@ name = "Run ACP TCK conformance"
 kind = "verify"                      # "check" | "verify" | "sync" | "release"
 cmd = "ACP_TCK=1 uv run pytest tests/test_acp_tck.py -v"
 cadence = "14d"                      # optional staleness reminder
+timeout = 300                        # optional timeout in seconds (default 300)
 
 [[tasks]]
 id = "sync-acp-v1"

@@ -378,12 +378,23 @@ export function GitWorkbench({
     checkoutMutation.isPending ||
     deleteBranchMutation.isPending
 
+  const hasMultipleOwners = useMemo(
+    () => new Set(sortedRepos.map((r) => r.owner.toLowerCase())).size > 1,
+    [sortedRepos],
+  )
+
   // Filtered sidebar repo list
   const filteredSidebarRepos = useMemo(() => {
     const q = repoFilter.trim().toLowerCase()
     return sortedRepos.filter((r) => {
       if (dirtyOnly && (r.local?.dirtyCount ?? 0) === 0) return false
-      if (q && !r.key.toLowerCase().includes(q) && !(r.local?.branch ?? '').toLowerCase().includes(q)) {
+      if (
+        q &&
+        !r.key.toLowerCase().includes(q) &&
+        !r.name.toLowerCase().includes(q) &&
+        !(r.local?.folderName ?? '').toLowerCase().includes(q) &&
+        !(r.local?.branch ?? '').toLowerCase().includes(q)
+      ) {
         return false
       }
       return true
@@ -492,8 +503,11 @@ export function GitWorkbench({
                       dirty > 0 ? 'bg-amber-400' : 'bg-emerald-500/50',
                     )}
                   />
-                  <span className="truncate font-medium">
-                    {repo.key}
+                  <span className="truncate font-medium" title={repo.key}>
+                    {hasMultipleOwners && (
+                      <span className="font-normal text-slate-500">{repo.owner}/</span>
+                    )}
+                    {repo.name}
                     {dirty > 0 && <span className="text-amber-300">*</span>}
                   </span>
                   <span className="truncate text-[10px] text-slate-500">

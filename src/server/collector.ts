@@ -44,45 +44,59 @@ function computeStacks(repos: RepoRecord[]): {
   stacks: StackSummary[]
   repoStacks: Map<string, string[]>
 } {
-  const byKey = new Map(repos.map((r) => [r.key, r]))
   const reqAdj = new Map<string, string[]>()
   for (const r of repos) {
     reqAdj.set(r.key, r.requiredDeps)
   }
 
-  const rootKeys: string[] = []
-  for (const key of PREFERRED_STACK_ROOTS) {
-    if (byKey.has(key)) rootKeys.push(key)
+  const rootRepos: RepoRecord[] = []
+  const seenRootKeys = new Set<string>()
+  for (const preferred of PREFERRED_STACK_ROOTS) {
+    const match = repos.find(
+      (r) =>
+        r.name.toLowerCase() === preferred ||
+        r.local?.folderName.toLowerCase() === preferred,
+    )
+    if (match && !seenRootKeys.has(match.key)) {
+      seenRootKeys.add(match.key)
+      rootRepos.push(match)
+    }
   }
   for (const r of repos) {
     if (
-      !rootKeys.includes(r.key) &&
+      !seenRootKeys.has(r.key) &&
       r.requiredDeps.length >= 3 &&
       r.usedBy.length === 0 &&
       !r.isArchived
     ) {
-      rootKeys.push(r.key)
+      seenRootKeys.add(r.key)
+      rootRepos.push(r)
     }
   }
 
   const stackSets = new Map<string, Set<string>>()
   const stackMeta = new Map<string, { label: string; rootKey: string | null }>()
 
-  for (const root of rootKeys) {
-    const members = new Set<string>([root, ...getReachable(root, reqAdj)])
+  for (const rootRepo of rootRepos) {
+    const stackId = rootRepo.name.toLowerCase()
+    const members = new Set<string>([rootRepo.key, ...getReachable(rootRepo.key, reqAdj)])
     for (const r of repos) {
-      if (r.key.startsWith(`${root}-`) || r.name.toLowerCase().startsWith(`${root}-`)) {
+      const shortName = r.name.toLowerCase()
+      if (shortName.startsWith(`${stackId}-`)) {
         members.add(r.key)
       }
-      if (root === 'agentpool' && r.requiredDeps.includes('aclientp')) {
+      if (
+        stackId === 'agentpool' &&
+        r.requiredDeps.some((dep) => dep === 'aclientp' || dep.endsWith('/aclientp'))
+      ) {
         members.add(r.key)
       }
-      if (root === 'mknodes' && (r.key === 'mkconvert' || r.key === 'mkdocs-run-code')) {
+      if (stackId === 'mknodes' && (shortName === 'mkconvert' || shortName === 'mkdocs-run-code')) {
         members.add(r.key)
       }
     }
-    stackSets.set(root, members)
-    stackMeta.set(root, { label: root, rootKey: root })
+    stackSets.set(stackId, members)
+    stackMeta.set(stackId, { label: stackId, rootKey: rootRepo.key })
   }
 
   for (const r of repos) {
@@ -145,7 +159,7 @@ function computeStacks(repos: RepoRecord[]): {
 export async function collectDashboardSnapshot(options?: {
   force?: boolean
 }): Promise<DashboardSnapshot> {
-  const cacheKey = 'dashboard_snapshot_v3'
+  const cacheKey = 'dashboard_snapshot_v4'
   const isServerMirror = isServerMirrorMode()
   if (!options?.force) {
     const cached = await readCache<DashboardSnapshot>(cacheKey, SNAPSHOT_TTL_MS)
@@ -219,7 +233,7 @@ export async function collectDashboardSnapshot(options?: {
   for (const local of wsData.repos) {
     seenCanonical.add(local.canonicalKey)
     const remote = remoteByCanonical.get(local.canonicalKey)
-    const key = local.folderName
+    const key = local.repoKey
     usedKeys.add(key)
 
     let unreleasedCommits = remote?.unreleasedCommits ?? null
@@ -292,8 +306,8 @@ export async function collectDashboardSnapshot(options?: {
       if (seenCanonical.has(remote.canonicalKey)) continue
       seenCanonical.add(remote.canonicalKey)
 
-      const baseKey = remote.name.toLowerCase()
-      const key = usedKeys.has(baseKey) ? `${remote.forge}:${remote.fullName.toLowerCase()}` : baseKey
+      const baseKey = remote.fullName.toLowerCase()
+      const key = usedKeys.has(baseKey) ? `${remote.host}/${baseKey}` : baseKey
       usedKeys.add(key)
 
       records.push({

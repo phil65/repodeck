@@ -518,7 +518,7 @@ export async function collectOutdatedDepsSnapshot(options?: {
   /** Re-read local manifests/lockfiles without re-fetching fresh registry entries. */
   refreshLockfiles?: boolean
 }): Promise<OutdatedDepsSnapshot> {
-  const cacheKey = 'outdated_deps_snapshot_v1'
+  const cacheKey = 'outdated_deps_snapshot_v2'
   if (!options?.force && !options?.refreshLockfiles) {
     const cached = await readCache<OutdatedDepsSnapshot>(cacheKey, DEPS_SNAPSHOT_TTL_MS)
     if (cached?.isFresh) {
@@ -536,7 +536,7 @@ export async function collectOutdatedDepsSnapshot(options?: {
     allowedHostOwners.size > 0 ? allowedHostOwners : null,
   )
 
-  // Map `ecosystem:normalizedName` -> local repo folderName for ecosystem-safe own-stack detection
+  // Map `ecosystem:normalizedName` -> canonical repoKey (`owner/repo`) for ecosystem-safe own-stack detection
   const ownPkgOwner = new Map<string, string>()
   for (const r of ws.repos) {
     for (const entry of r.providedPackages) {
@@ -545,7 +545,7 @@ export async function collectOutdatedDepsSnapshot(options?: {
         const eco = entry.slice(0, colonIdx)
         const pkg = entry.slice(colonIdx + 1)
         const norm = eco === 'pypi' ? normPyName(pkg) : pkg.toLowerCase()
-        ownPkgOwner.set(`${eco}:${norm}`, r.folderName)
+        ownPkgOwner.set(`${eco}:${norm}`, r.repoKey)
       }
     }
   }
@@ -558,7 +558,7 @@ export async function collectOutdatedDepsSnapshot(options?: {
       extractNpmDeps(repo.localPath),
     ])
     return {
-      repoKey: repo.folderName,
+      repoKey: repo.repoKey,
       deps: [...py, ...rs, ...js],
     }
   })

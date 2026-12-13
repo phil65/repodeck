@@ -8,6 +8,8 @@ import type { LocalGitInfo, TechTag } from '../lib/types'
 const execFileAsync = promisify(execFile)
 
 export interface LocalRepoScan {
+  /** Canonical repo key: lowercase `owner/repo` (or `host/owner/repo` on cross-host collision) */
+  repoKey: string
   folderName: string
   localPath: string
   /** Forge host (lowercase, without www.), e.g. github.com, codeberg.org, gitlab.com */
@@ -31,7 +33,7 @@ export interface LocalRepoScan {
 export interface WorkspaceScanResult {
   workspaceRoot: string
   repos: LocalRepoScan[]
-  /** Folder-name keyed dependency edges */
+  /** `repoKey` (`owner/repo`) keyed dependency edges */
   requiredDeps: Map<string, string[]>
   optionalDeps: Map<string, string[]>
   usedBy: Map<string, string[]>
@@ -457,15 +459,17 @@ export async function scanWorkspace(
 
     const git = await inspectLocalGit(repoPath, folderName)
     const remoteFullName = `${parsed.owner}/${parsed.repo}`
-    const canonicalKey = `${parsed.host}/${remoteFullName}`.toLowerCase()
+    const remoteFullNameLower = remoteFullName.toLowerCase()
+    const canonicalKey = `${parsed.host}/${remoteFullNameLower}`
 
     return {
+      repoKey: remoteFullNameLower,
       folderName,
       localPath: repoPath,
       host: parsed.host,
       canonicalKey,
       remoteFullName,
-      remoteFullNameLower: remoteFullName.toLowerCase(),
+      remoteFullNameLower,
       owner: parsed.owner,
       remoteRepoName: parsed.repo,
       manifests,
@@ -477,23 +481,27 @@ export async function scanWorkspace(
     }
   })
 
-  // Deduplicate across multiple dev folders by canonical remote key (first folder wins)
+  // Deduplicate across multiple dev folders ONLY by canonical remote key (host/owner/repo),
+  // so distinct repos that share a local folder name in different dev folders are both kept.
   const seenCanonical = new Set<string>()
-  const seenFolders = new Set<string>()
+  const usedRepoKeys = new Set<string>()
   const repos: LocalRepoScan[] = []
   for (const r of scanned) {
     if (!r) continue
-    if (seenCanonical.has(r.canonicalKey) || seenFolders.has(r.folderName)) continue
+    if (seenCanonical.has(r.canonicalKey)) continue
     seenCanonical.add(r.canonicalKey)
-    seenFolders.add(r.folderName)
-    repos.push(r)
+    const repoKey = usedRepoKeys.has(r.remoteFullNameLower)
+      ? r.canonicalKey
+      : r.remoteFullNameLower
+    usedRepoKeys.add(repoKey)
+    repos.push({ ...r, repoKey })
   }
 
-  // Map package name -> repo folderName
+  // Map `ecosystem:pkg` -> canonical repoKey (`owner/repo`)
   const pkgOwner = new Map<string, string>()
   for (const r of repos) {
     for (const pkg of r.providedPackages) {
-      if (pkg) pkgOwner.set(pkg, r.folderName)
+      if (pkg) pkgOwner.set(pkg, r.repoKey)
     }
   }
 
@@ -503,32 +511,32 @@ export async function scanWorkspace(
   const optionalUsedBy = new Map<string, string[]>()
 
   for (const r of repos) {
-    usedBy.set(r.folderName, [])
-    optionalUsedBy.set(r.folderName, [])
+    usedBy.set(r.repoKey, [])
+    optionalUsedBy.set(r.repoKey, [])
   }
 
   for (const r of repos) {
     const reqSet = new Set<string>()
     for (const d of r.rawRequiredPackages) {
       const target = pkgOwner.get(d)
-      if (target && target !== r.folderName) reqSet.add(target)
+      if (target && target !== r.repoKey) reqSet.add(target)
     }
     const optSet = new Set<string>()
     for (const d of r.rawOptionalPackages) {
       const target = pkgOwner.get(d)
-      if (target && target !== r.folderName && !reqSet.has(target)) optSet.add(target)
+      if (target && target !== r.repoKey && !reqSet.has(target)) optSet.add(target)
     }
 
     const reqList = [...reqSet].sort()
     const optList = [...optSet].sort()
-    requiredDeps.set(r.folderName, reqList)
-    optionalDeps.set(r.folderName, optList)
+    requiredDeps.set(r.repoKey, reqList)
+    optionalDeps.set(r.repoKey, optList)
 
     for (const dep of reqList) {
-      usedBy.get(dep)?.push(r.folderName)
+      usedBy.get(dep)?.push(r.repoKey)
     }
     for (const dep of optList) {
-      optionalUsedBy.get(dep)?.push(r.folderName)
+      optionalUsedBy.get(dep)?.push(r.repoKey)
     }
   }
 
