@@ -9,8 +9,10 @@ Built with **TanStack Start (Vite)**, **TanStack Router / Query / Table**, **`@x
 - **Multi-provider / multi-account sync** via `githarbor-rs`: GitHub & GitLab (GraphQL batching), Codeberg / Gitea / Forgejo, Gitly, and GitCafe (dirty-gate cached REST). Uses host-scoped CLI credentials (`gh`, `glab`, `tea`) and environment variables without writing tokens to disk.
 - **Cross-language dependency graph**: Automatically scans `pyproject.toml`, `Cargo.toml`, and `package.json` (including workspaces) to group repos into product stacks, detect hybrid bindings (`py+rs`, `rs+ts`), filter by any package's upstream/downstream tree, and visualize the DAG in release order.
 - **Releases, CI, PRs, Issues, and Local Git state**: Unified overview table + dedicated cross-repo feeds, workflow-level CI health (respecting allowed-to-fail matrix jobs), unreleased commit counts since latest tag, 1-click **Re-run failed**, and a topological **Pending Release Queue**.
-- **Outdated Direct Dependencies**: Parses `uv.lock`, `Cargo.lock`, and `bun.lock` against PyPI, crates.io sparse index, and npm with own-stack drift highlighting, constraint/major-bump badges, **By Repo** / **By Package** views, and on-demand solver dry-runs (`uv lock --upgrade --dry-run`, `cargo update --dry-run`, `bun outdated`).
+- **Outdated Direct Dependencies**: Parses `uv.lock`, `Cargo.lock`, and `bun.lock` against PyPI, crates.io sparse index, and npm with own-stack drift highlighting, constraint/major-bump badges, **By Repo** / **By Package** views, solver dry-runs, and 1-click in-range / `--latest` updates (`uv`, `cargo`, `bun`).
 - **Formalized `.repodeck.toml` Watchers & Tasks** ([SPEC.md](./SPEC.md)): Track upstream GitHub releases/tags/watched-path commits/PRs, remote OpenAPI & JSON schemas (ETag + canonical SHA-256), npm/PyPI/crates.io versions, and manual review cadences—plus zero-config Copier template drift and `AGENTS.md ## Specs` inventory.
+- **Pluggable Agent Dispatch (ACP + T3 Network)**: Dispatch drifted specs or repo tasks directly to ACP servers (`acp-web` live streaming drawer, permissions, steer/queue, detached `session/resume`) or paired T3 Code hubs (multi-machine routing via `environmentId`, isolated worktrees, 1-click local auto-pair & silent token renewal).
+- **Built-in MCP Server (stdio + Streamable HTTP)**: Expose workspace health, upstream spec drift, outdated deps, dependency blast radius / release order, and task dispatch to any MCP-compatible agent.
 
 ## Quick Start
 
@@ -35,4 +37,22 @@ Generate / refresh the `.repodeck.toml` JSON Schema (`schema/repodeck.schema.jso
 bun run gen:schema
 ```
 
-See [SPEC.md](./SPEC.md) and [`examples/`](./examples/) for real-world `.repodeck.toml` manifests.
+See [SPEC.md](./SPEC.md), [ROADMAP.md](./ROADMAP.md), and [`examples/`](./examples/) for real-world `.repodeck.toml` manifests.
+
+## MCP Server
+
+RepoDeck exposes 9 MCP tools (`repodeck_overview`, `repodeck_watchers`, `repodeck_outdated_deps`, `repodeck_dep_graph`, `repodeck_repo_detail`, `repodeck_run_task`, `repodeck_update_deps`, `repodeck_runs`, `repodeck_dispatch_t3`) over both **stdio** and **Streamable HTTP**:
+
+- **Stdio** (works even when the web UI isn't running, sharing `.repodeck-cache/`):
+  ```json
+  {
+    "mcpServers": {
+      "repodeck": {
+        "command": "bun",
+        "args": ["/path/to/repodeck/scripts/mcp-stdio.ts"]
+      }
+    }
+  }
+  ```
+- **Streamable HTTP** (when `bun run dev` or production server is running):
+  `POST http://localhost:3000/api/mcp`

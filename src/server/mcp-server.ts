@@ -1,0 +1,746 @@
+/**
+ * RepoDeck MCP Server Core (MCP 2025-06-18 JSON-RPC 2.0).
+ *
+ * Transport-agnostic handler shared by:
+ * - Streamable HTTP endpoint: `POST /api/mcp` (`src/routes/api.mcp.ts`)
+ * - Standalone stdio server:  `bun run mcp` (`scripts/mcp-stdio.ts`)
+ *
+ * Both transports share the same `.repodeck-cache/` on disk with the web UI.
+ */
+
+import { getFocusedRepoKeys, topologicalReleaseOrder } from '../lib/graph'
+import { collectDashboardSnapshot } from './collector'
+import {
+  collectOutdatedDepsSnapshot,
+  runDepUpdate,
+  runSolverDryRun,
+  type DepEcosystem,
+  type DepGroup,
+  type DepUpdateMode,
+} from './deps'
+import { fetchForgeRepoDetail } from './forges'
+import {
+  createAgentRun,
+  getStoredRunner,
+  listRunnerSummaries,
+  loadAgentRuns,
+} from './runners'
+import { discoverT3Environments, getT3Session, launchT3Thread } from './t3-client'
+import { collectWatchersSnapshot, executeDeclaredTask } from './watchers'
+import type { RepoRecord } from '../lib/types'
+
+export const MCP_PROTOCOL_VERSION = '2025-06-18'
+
+export interface JsonRpcRequest {
+  jsonrpc?: string
+  id?: string | number | null
+  method: string
+  params?: Record<string, unknown>
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: '2.0'
+  id: string | number | null
+  result?: unknown
+  error?: { code: number; message: string; data?: unknown }
+}
+
+interface McpToolDefinition {
+  name: string
+  title: string
+  description: string
+  inputSchema: Record<string, unknown>
+  annotations?: {
+    readOnlyHint?: boolean
+    destructiveHint?: boolean
+    idempotentHint?: boolean
+    openWorldHint?: boolean
+  }
+  handler: (args: Record<string, unknown>) => Promise<Record<string, unknown>>
+}
+
+function strArg(args: Record<string, unknown>, key: string): string | undefined {
+  const v = args[key]
+  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined
+}
+
+function boolArg(args: Record<string, unknown>, key: string): boolean {
+  return args[key] === true
+}
+
+function numArg(args: Record<string, unknown>, key: string): number | undefined {
+  const v = args[key]
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
+function filterRepos(
+  repos: RepoRecord[],
+  opts: {
+    repo?: string
+    stack?: string
+    tech?: string
+    attention?: string
+    workspaceOnly?: boolean
+  },
+): RepoRecord[] {
+  return repos.filter((r) => {
+    if (opts.workspaceOnly !== false && !r.local) return false
+    if (r.isArchived) return false
+    if (opts.repo && r.key.toLowerCase() !== opts.repo.toLowerCase()) return false
+    if (opts.stack && !r.stacks.includes(opts.stack)) return false
+    if (opts.tech && r.tech !== opts.tech) return false
+    if (opts.attention) {
+      if (opts.attention === 'failing' && r.ciState !== 'FAILURE') return false
+      if (opts.attention === 'unreleased' && (r.unreleasedCommits ?? 0) <= 0) return false
+      if (opts.attention === 'prs' && r.openPrCount <= 0) return false
+      if (opts.attention === 'issues' && r.openIssueCount <= 0) return false
+      if (opts.attention === 'dirty' && (r.local?.dirtyCount ?? 0) <= 0) return false
+      if (opts.attention === 'behind' && (r.local?.behind ?? 0) <= 0) return false
+    }
+    return true
+  })
+}
+
+const TOOLS: McpToolDefinition[] = [
+  {
+    name: 'repodeck_overview',
+    title: 'Workspace Overview',
+    description:
+      'Get a structured health overview across all workspace repos: CI state, unreleased commits, open PRs/issues, local dirty/behind status, drifted upstream watchers, and outdated own-stack dependencies. Filter by stack, tech, attention, or repo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        stack: {
+          type: 'string',
+          description: 'Filter to a stack name (e.g. "agentpool", "contexter", "formcad").',
+        },
+        tech: {
+          type: 'string',
+          enum: ['python', 'rust', 'ts', 'mixed', 'other'],
+          description: 'Filter by primary language/tech.',
+        },
+        attention: {
+          type: 'string',
+          enum: ['failing', 'unreleased', 'prs', 'issues', 'dirty', 'behind'],
+          description: 'Filter to repos needing a specific kind of attention.',
+        },
+        repo: { type: 'string', description: 'Filter to a single repo key.' },
+        workspaceOnly: {
+          type: 'boolean',
+          description: 'Default true (only repos cloned locally). Set false to include remote-only repos.',
+        },
+        force: {
+          type: 'boolean',
+          description: 'Bypass cache and fetch fresh forge/watcher data.',
+        },
+      },
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+    handler: async (args) => {
+      const force = boolArg(args, 'force')
+      const [dashboard, watchersSnap, depsSnap] = await Promise.all([
+        collectDashboardSnapshot({ force }),
+        collectWatchersSnapshot({ force: false }),
+        collectOutdatedDepsSnapshot({ force: false }),
+      ])
+
+      const repos = filterRepos(dashboard.repos, {
+        repo: strArg(args, 'repo'),
+        stack: strArg(args, 'stack'),
+        tech: strArg(args, 'tech'),
+        attention: strArg(args, 'attention'),
+        workspaceOnly: args.workspaceOnly === false ? false : true,
+      })
+
+      const repoKeys = new Set(repos.map((r) => r.key))
+      const driftedByRepo = new Map<string, number>()
+      for (const w of watchersSnap.watchers) {
+        if (!repoKeys.has(w.repoKey)) continue
+        if (w.status === 'drifted' || w.status === 'overdue') {
+          driftedByRepo.set(w.repoKey, (driftedByRepo.get(w.repoKey) ?? 0) + 1)
+        }
+      }
+
+      const items = repos.map((r) => {
+        const deps = depsSnap.byRepo[r.key]
+        return {
+          repo: r.key,
+          fullName: r.fullName,
+          tech: r.tech,
+          stacks: r.stacks,
+          ciState: r.ciState,
+          latestRelease: r.latestRelease?.tagName ?? null,
+          unreleasedCommits: r.unreleasedCommits,
+          openPrCount: r.openPrCount,
+          openIssueCount: r.openIssueCount,
+          local: r.local
+            ? {
+                branch: r.local.branch,
+                dirtyCount: r.local.dirtyCount,
+                ahead: r.local.ahead,
+                behind: r.local.behind,
+                path: r.local.localPath,
+              }
+            : null,
+          driftedWatchers: driftedByRepo.get(r.key) ?? 0,
+          outdatedDeps: deps?.outdatedCount ?? 0,
+          ownStackOutdatedDeps: deps?.ownStackOutdatedCount ?? 0,
+        }
+      })
+
+      return {
+        generatedAt: dashboard.generatedAt,
+        fromCache: dashboard.fromCache,
+        workspaceRoot: dashboard.workspaceRoot,
+        totals: {
+          repos: items.length,
+          failingCi: items.filter((i) => i.ciState === 'FAILURE').length,
+          unreleasedRepos: items.filter((i) => (i.unreleasedCommits ?? 0) > 0).length,
+          openPrs: items.reduce((s, i) => s + i.openPrCount, 0),
+          dirtyRepos: items.filter((i) => (i.local?.dirtyCount ?? 0) > 0).length,
+          driftedWatchers: items.reduce((s, i) => s + i.driftedWatchers, 0),
+          outdatedOwnStackDeps: items.reduce((s, i) => s + i.ownStackOutdatedDeps, 0),
+        },
+        repos: items,
+      }
+    },
+  },
+  {
+    name: 'repodeck_watchers',
+    title: 'Upstream Spec & Drift Watchers',
+    description:
+      'List upstream spec watchers (.repodeck.toml), Copier template drift, AGENTS.md spec inventory, and declared repo tasks. Default returns actionable (drifted/overdue/error) watchers; pass status="all" for everything.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repo: { type: 'string', description: 'Optional repo key filter (e.g. "aclientp").' },
+        status: {
+          type: 'string',
+          enum: ['actionable', 'drifted', 'overdue', 'ok', 'error', 'unconfigured', 'all'],
+          description: 'Filter by watcher status. Defaults to "actionable" (drifted + overdue + error).',
+        },
+        source: {
+          type: 'string',
+          enum: ['all', 'manifest', 'copier', 'agents-md'],
+          description: 'Filter by watcher source. Defaults to "all".',
+        },
+        includeTasks: {
+          type: 'boolean',
+          description: 'Include declared .repodeck.toml [[tasks]] in the response (default true).',
+        },
+        force: {
+          type: 'boolean',
+          description: 'Force live upstream re-check instead of cached snapshot.',
+        },
+      },
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+    handler: async (args) => {
+      const repo = strArg(args, 'repo')?.toLowerCase()
+      const status = strArg(args, 'status') ?? 'actionable'
+      const source = strArg(args, 'source') ?? 'all'
+      const includeTasks = args.includeTasks !== false
+      const snap = await collectWatchersSnapshot({ force: boolArg(args, 'force') })
+
+      const watchers = snap.watchers.filter((w) => {
+        if (repo && w.repoKey.toLowerCase() !== repo) return false
+        if (source !== 'all' && w.source !== source) return false
+        if (status === 'actionable') {
+          return w.status === 'drifted' || w.status === 'overdue' || w.status === 'error'
+        }
+        if (status !== 'all' && w.status !== status) return false
+        return true
+      })
+
+      const tasks = includeTasks
+        ? snap.tasks.filter((t) => !repo || t.repoKey.toLowerCase() === repo)
+        : undefined
+
+      return {
+        generatedAt: snap.generatedAt,
+        fromCache: snap.fromCache,
+        copierLatestTag: snap.copierLatestTag,
+        totalWatchersChecked: snap.watchers.length,
+        matchedCount: watchers.length,
+        manifestErrors: snap.manifestErrors,
+        watchers,
+        ...(tasks ? { tasks } : {}),
+      }
+    },
+  },
+  {
+    name: 'repodeck_outdated_deps',
+    title: 'Outdated Direct Dependencies',
+    description:
+      'List outdated direct dependencies across PyPI (uv.lock), crates.io (Cargo.lock), and npm (bun.lock / package-lock.json), highlighting own-stack packages, semver severity, and manifest caps.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repo: { type: 'string', description: 'Optional repo key filter.' },
+        ecosystem: {
+          type: 'string',
+          enum: ['pypi', 'crates', 'npm'],
+          description: 'Optional registry filter.',
+        },
+        ownStackOnly: {
+          type: 'boolean',
+          description: 'Only show outdated dependencies that are your own workspace packages.',
+        },
+        majorOnly: { type: 'boolean', description: 'Only show major version bumps.' },
+        inRangeOnly: {
+          type: 'boolean',
+          description: 'Only show bumps satisfied by current manifest constraints.',
+        },
+        includeDev: { type: 'boolean', description: 'Include dev/build dependencies (default false).' },
+        force: { type: 'boolean', description: 'Force fresh registry queries.' },
+      },
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+    handler: async (args) => {
+      const repo = strArg(args, 'repo')?.toLowerCase()
+      const eco = strArg(args, 'ecosystem') as DepEcosystem | undefined
+      const ownStackOnly = boolArg(args, 'ownStackOnly')
+      const majorOnly = boolArg(args, 'majorOnly')
+      const inRangeOnly = boolArg(args, 'inRangeOnly')
+      const includeDev = boolArg(args, 'includeDev')
+
+      const snap = await collectOutdatedDepsSnapshot({ force: boolArg(args, 'force') })
+      const entries = Object.values(snap.byRepo)
+        .flatMap((s) => s.outdated)
+        .filter((e) => {
+          if (repo && e.repoKey.toLowerCase() !== repo) return false
+          if (eco && e.ecosystem !== eco) return false
+          if (!includeDev && (e.group === 'dev' || e.group === 'build')) return false
+          if (ownStackOnly && !e.isOwnStack) return false
+          if (majorOnly && e.severity !== 'major') return false
+          if (inRangeOnly && e.constrained) return false
+          return true
+        })
+
+      return {
+        generatedAt: snap.generatedAt,
+        fromCache: snap.fromCache,
+        uniquePackagesChecked: snap.uniquePackagesChecked,
+        matchedCount: entries.length,
+        entries,
+      }
+    },
+  },
+  {
+    name: 'repodeck_dep_graph',
+    title: 'Internal Dependency Graph & Release Order',
+    description:
+      'Inspect a repo’s internal workspace dependencies, downstream dependents (blast radius), and topological release order.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repo: {
+          type: 'string',
+          description: 'Repo key to focus on (e.g. "aclientp"). Omit to return the whole workspace release order.',
+        },
+        direction: {
+          type: 'string',
+          enum: ['both', 'upstream', 'downstream'],
+          description: 'Traversal direction when repo is specified (default "both").',
+        },
+      },
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true },
+    handler: async (args) => {
+      const dashboard = await collectDashboardSnapshot({ force: false })
+      const repos = dashboard.repos.filter((r) => r.local && !r.isArchived)
+      const repoKey = strArg(args, 'repo')
+
+      if (!repoKey) {
+        const ordered = topologicalReleaseOrder(repos)
+        return {
+          totalRepos: ordered.length,
+          releaseOrder: ordered.map((r) => ({
+            repo: r.key,
+            tech: r.tech,
+            unreleasedCommits: r.unreleasedCommits,
+            requiredDeps: r.requiredDeps,
+            usedBy: r.usedBy,
+          })),
+        }
+      }
+
+      const target = repos.find((r) => r.key.toLowerCase() === repoKey.toLowerCase())
+      if (!target) {
+        throw new Error(`Repo "${repoKey}" not found in local workspace`)
+      }
+
+      const dir = (strArg(args, 'direction') ?? 'both') as 'both' | 'upstream' | 'downstream'
+      const upstreamSet = getFocusedRepoKeys(repos, target.key, 'upstream')
+      upstreamSet.delete(target.key)
+      const downstreamSet = getFocusedRepoKeys(repos, target.key, 'downstream')
+      downstreamSet.delete(target.key)
+      const focusedSet = getFocusedRepoKeys(repos, target.key, dir)
+      const focusedRepos = repos.filter((r) => focusedSet.has(r.key))
+      const releaseOrder = topologicalReleaseOrder(focusedRepos).map((r) => r.key)
+
+      return {
+        repo: target.key,
+        tech: target.tech,
+        stacks: target.stacks,
+        direct: {
+          requiredDeps: target.requiredDeps,
+          optionalDeps: target.optionalDeps,
+          usedBy: target.usedBy,
+          optionalUsedBy: target.optionalUsedBy,
+        },
+        transitiveUpstream: [...upstreamSet].sort(),
+        transitiveDownstream: [...downstreamSet].sort(),
+        releaseOrder,
+      }
+    },
+  },
+  {
+    name: 'repodeck_repo_detail',
+    title: 'Single Repo Deep Detail',
+    description:
+      'Get a complete deep snapshot for one repo: local git state, remote workflow runs, unreleased commits, open PRs/issues, upstream watchers, outdated direct deps, and declared .repodeck.toml tasks.',
+    inputSchema: {
+      type: 'object',
+      required: ['repo'],
+      properties: {
+        repo: { type: 'string', description: 'Repo key (e.g. "aclientp", "githarbor-rs").' },
+        includeRemoteDetail: {
+          type: 'boolean',
+          description: 'Also fetch live workflow runs and commit list since latest release (default true).',
+        },
+      },
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+    handler: async (args) => {
+      const repoKey = strArg(args, 'repo')
+      if (!repoKey) throw new Error('Missing required argument "repo"')
+
+      const [dashboard, watchersSnap, depsSnap] = await Promise.all([
+        collectDashboardSnapshot({ force: false }),
+        collectWatchersSnapshot({ force: false }),
+        collectOutdatedDepsSnapshot({ force: false }),
+      ])
+
+      const repo = dashboard.repos.find((r) => r.key.toLowerCase() === repoKey.toLowerCase())
+      if (!repo) throw new Error(`Repo "${repoKey}" not found`)
+
+      const account = dashboard.accounts.find((a) => a.id === repo.accountId)
+      const remoteDetail =
+        args.includeRemoteDetail !== false
+          ? await fetchForgeRepoDetail({
+              repoUrl: repo.url,
+              fullName: repo.fullName,
+              account,
+              defaultBranch: repo.defaultBranch,
+              latestReleaseTag: repo.latestRelease?.tagName ?? null,
+            }).catch((err) => ({ error: err instanceof Error ? err.message : String(err) }))
+          : null
+
+      return {
+        repo,
+        remoteDetail,
+        watchers: watchersSnap.watchers.filter((w) => w.repoKey === repo.key),
+        tasks: watchersSnap.tasks.filter((t) => t.repoKey === repo.key),
+        deps: depsSnap.byRepo[repo.key] ?? null,
+      }
+    },
+  },
+  {
+    name: 'repodeck_run_task',
+    title: 'Run Declared Repo Task',
+    description:
+      'Execute a declared shell task (`cmd`) from a repo’s `.repodeck.toml` and return its exit code and output.',
+    inputSchema: {
+      type: 'object',
+      required: ['repo', 'taskId'],
+      properties: {
+        repo: { type: 'string', description: 'Repo key (e.g. "formcad").' },
+        taskId: { type: 'string', description: 'Task id from `.repodeck.toml` [[tasks]].' },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    handler: async (args) => {
+      const repoKey = strArg(args, 'repo')
+      const taskId = strArg(args, 'taskId')
+      if (!repoKey || !taskId) throw new Error('Both "repo" and "taskId" are required')
+      const record = await executeDeclaredTask({ repoKey, taskId })
+      return { ...record }
+    },
+  },
+  {
+    name: 'repodeck_update_deps',
+    title: 'Dry-Run or Update Repo Dependencies',
+    description:
+      'Run a solver dry-run (default) or apply a real dependency update (`uv`, `cargo`, or `bun`) for a whole ecosystem or a single package in a local workspace repo.',
+    inputSchema: {
+      type: 'object',
+      required: ['repo', 'ecosystem'],
+      properties: {
+        repo: { type: 'string', description: 'Local repo key.' },
+        ecosystem: { type: 'string', enum: ['pypi', 'crates', 'npm'] },
+        dryRun: {
+          type: 'boolean',
+          description: 'Default true (safe preview). Set false to write lockfile/manifest updates.',
+        },
+        mode: {
+          type: 'string',
+          enum: ['in-range', 'latest'],
+          description: 'When dryRun=false: "in-range" upgrades lockfile only; "latest" also bumps manifest constraint.',
+        },
+        packageName: { type: 'string', description: 'Optional single package to upgrade.' },
+        targetVersion: {
+          type: 'string',
+          description: 'Target version when mode="latest" on pypi/crates.',
+        },
+        group: {
+          type: 'string',
+          enum: ['runtime', 'dev', 'optional', 'peer', 'build'],
+          description: 'Dependency group for mode="latest".',
+        },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    handler: async (args) => {
+      const repoKey = strArg(args, 'repo')
+      const ecosystem = strArg(args, 'ecosystem') as DepEcosystem | undefined
+      if (!repoKey || !ecosystem) throw new Error('"repo" and "ecosystem" are required')
+
+      if (args.dryRun !== false) {
+        const res = await runSolverDryRun({ repoKey, ecosystem })
+        return { dryRun: true, ...res }
+      }
+
+      const res = await runDepUpdate({
+        repoKey,
+        ecosystem,
+        mode: (strArg(args, 'mode') as DepUpdateMode | undefined) ?? 'in-range',
+        packageName: strArg(args, 'packageName'),
+        targetVersion: strArg(args, 'targetVersion'),
+        group: strArg(args, 'group') as DepGroup | undefined,
+      })
+      if (res.ok) {
+        await collectOutdatedDepsSnapshot({ refreshLockfiles: true }).catch(() => null)
+      }
+      return { dryRun: false, ...res }
+    },
+  },
+  {
+    name: 'repodeck_runs',
+    title: 'List Runners & Agent Runs',
+    description:
+      'List configured ACP and T3 Network runners (secret-safe) and recent/active agent runs tracked by RepoDeck.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repo: { type: 'string', description: 'Optional repo key filter for runs.' },
+        limit: { type: 'number', description: 'Max number of runs to return (default 20).' },
+      },
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true },
+    handler: async (args) => {
+      const repo = strArg(args, 'repo')?.toLowerCase()
+      const limit = Math.min(Math.max(numArg(args, 'limit') ?? 20, 1), 100)
+      const [runners, runs] = await Promise.all([listRunnerSummaries(), loadAgentRuns()])
+      const filteredRuns = runs
+        .filter((r) => !repo || r.repoKey.toLowerCase() === repo)
+        .slice(0, limit)
+      return { runners, runs: filteredRuns }
+    },
+  },
+  {
+    name: 'repodeck_dispatch_t3',
+    title: 'Dispatch Task to T3 Network',
+    description:
+      'Launch a background agent thread on a paired T3 Code hub (or any linked peer machine via environmentId) in an isolated git worktree, and record it in RepoDeck’s run history.',
+    inputSchema: {
+      type: 'object',
+      required: ['repo', 'title', 'prompt'],
+      properties: {
+        repo: { type: 'string', description: 'Repo key (used to auto-match a registered T3 project).' },
+        title: { type: 'string', description: 'Short thread title.' },
+        prompt: { type: 'string', description: 'Full task instructions for the agent.' },
+        runnerId: {
+          type: 'string',
+          description: 'Optional T3 runner ID from repodeck_runs; defaults to the first enabled T3 hub.',
+        },
+        environmentId: {
+          type: 'string',
+          description: 'Optional target machine environmentId on the T3 hub; defaults to the hub itself.',
+        },
+        workspaceStrategy: {
+          type: 'string',
+          enum: ['worktree', 'default', 'scratch'],
+          description: 'Defaults to "worktree" when a matching project exists.',
+        },
+        baseRef: { type: 'string', description: 'Base git ref for worktree (default "origin/main").' },
+        watcherId: { type: 'string', description: 'Optional watcher id to link this run to.' },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    handler: async (args) => {
+      const repoKey = strArg(args, 'repo')
+      const title = strArg(args, 'title')
+      const prompt = strArg(args, 'prompt')
+      if (!repoKey || !title || !prompt) {
+        throw new Error('"repo", "title", and "prompt" are required')
+      }
+
+      const summaries = await listRunnerSummaries()
+      const runnerId =
+        strArg(args, 'runnerId') ?? summaries.find((r) => r.kind === 't3' && r.enabled)?.id
+      if (!runnerId) {
+        throw new Error('No enabled T3 Network runner is configured in RepoDeck')
+      }
+      const runner = await getStoredRunner(runnerId)
+      if (!runner || runner.kind !== 't3') {
+        throw new Error(`T3 runner "${runnerId}" not found`)
+      }
+
+      const session = getT3Session(runner.baseUrl, runner.accessToken)
+      const discovery = await discoverT3Environments(
+        session,
+        runner.environmentId,
+        runner.label,
+      )
+      const targetEnvId = strArg(args, 'environmentId') ?? runner.environmentId
+      const targetEnv =
+        discovery.environments.find((e) => e.environmentId === targetEnvId) ??
+        discovery.environments[0]
+      const isHub = targetEnv ? targetEnv.isHub : true
+      const projects = discovery.projectsByEnv[targetEnvId] ?? []
+      const matchedProject = projects.find(
+        (p) =>
+          p.name.toLowerCase() === repoKey.toLowerCase() ||
+          p.workspaceRoot?.toLowerCase().endsWith(`/${repoKey.toLowerCase()}`),
+      )
+
+      const strategy = (strArg(args, 'workspaceStrategy') ??
+        (matchedProject ? 'worktree' : 'scratch')) as 'worktree' | 'default' | 'scratch'
+      const launched = await launchT3Thread(session, {
+        environmentId: targetEnvId,
+        isHub,
+        projectId: matchedProject?.id ?? null,
+        scratch: strategy === 'scratch' || !matchedProject,
+        workspaceStrategy: strategy,
+        baseRef: strategy === 'worktree' ? strArg(args, 'baseRef') ?? 'origin/main' : null,
+        title,
+        message: prompt,
+      })
+
+      const run = await createAgentRun({
+        runnerId: runner.id,
+        runnerKind: 't3',
+        runnerLabel: runner.label,
+        repoKey,
+        watcherId: strArg(args, 'watcherId') ?? null,
+        title,
+        prompt,
+        status: 'running',
+        t3EnvironmentId: targetEnvId,
+        t3EnvironmentLabel: targetEnv?.label ?? runner.label,
+        t3ProjectId: matchedProject?.id ?? null,
+        t3ThreadId: launched.threadId,
+        t3RunId: launched.runId,
+        t3Link: launched.link ?? `${runner.baseUrl}/threads/${launched.threadId}`,
+        t3WorkspaceStrategy: strategy,
+      })
+
+      return { run }
+    },
+  },
+]
+
+const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]))
+
+export async function handleMcpJsonRpc(
+  req: JsonRpcRequest,
+): Promise<JsonRpcResponse | null> {
+  const id = req.id ?? null
+
+  // Notifications have no id and expect no JSON-RPC response
+  if (req.method === 'notifications/initialized' || req.method.startsWith('notifications/')) {
+    return null
+  }
+
+  if (req.method === 'ping') {
+    return { jsonrpc: '2.0', id, result: {} }
+  }
+
+  if (req.method === 'initialize') {
+    const requestedVersion =
+      typeof req.params?.protocolVersion === 'string'
+        ? req.params.protocolVersion
+        : MCP_PROTOCOL_VERSION
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion: requestedVersion || MCP_PROTOCOL_VERSION,
+        capabilities: {
+          tools: { listChanged: false },
+        },
+        serverInfo: {
+          name: 'repodeck',
+          version: '0.1.0',
+        },
+        instructions:
+          'RepoDeck provides deterministic, zero-token visibility into local workspace repos, CI state, unreleased commits, upstream spec drift (.repodeck.toml), outdated direct dependencies, internal dependency trees, and T3/ACP task dispatch.',
+      },
+    }
+  }
+
+  if (req.method === 'tools/list') {
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: {
+        tools: TOOLS.map(({ handler: _handler, ...meta }) => meta),
+      },
+    }
+  }
+
+  if (req.method === 'tools/call') {
+    const name = typeof req.params?.name === 'string' ? req.params.name : ''
+    const args =
+      req.params?.arguments && typeof req.params.arguments === 'object'
+        ? (req.params.arguments as Record<string, unknown>)
+        : {}
+    const tool = TOOL_MAP.get(name)
+    if (!tool) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32602, message: `Unknown tool: ${name}` },
+      }
+    }
+    try {
+      const data = await tool.handler(args)
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+          structuredContent: data,
+          isError: false,
+        },
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [{ type: 'text', text: msg }],
+          isError: true,
+        },
+      }
+    }
+  }
+
+  return {
+    jsonrpc: '2.0',
+    id,
+    error: { code: -32601, message: `Method not found: ${req.method}` },
+  }
+}
