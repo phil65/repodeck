@@ -91,13 +91,36 @@ async function syncSingleRepo(
   }
 }
 
+const MIRROR_MARKER = '.repodeck-mirror'
+
+async function assertSafeMirrorRoot(workspaceRoot: string): Promise<void> {
+  await fs.mkdir(workspaceRoot, { recursive: true })
+  const markerPath = path.join(workspaceRoot, MIRROR_MARKER)
+  const hasMarker = await fs
+    .stat(markerPath)
+    .then(() => true)
+    .catch(() => false)
+  if (hasMarker) return
+
+  const entries = await fs.readdir(workspaceRoot)
+  const isContainerMirror =
+    path.resolve(workspaceRoot) === '/data/mirror' ||
+    process.env.REPODECK_MIRROR_FORCE === '1'
+  if (entries.length > 0 && !isContainerMirror) {
+    throw new Error(
+      `Refusing to mirror into non-empty directory "${workspaceRoot}" without ${MIRROR_MARKER} marker (protects local dev checkouts from git reset --hard). Point REPODECK_ROOT at an empty dedicated mirror folder.`,
+    )
+  }
+  await fs.writeFile(markerPath, `repodeck-mirror ${new Date().toISOString()}\n`, 'utf8')
+}
+
 export async function syncWorkspaceMirror(): Promise<MirrorSyncSummary> {
   if (mirrorInFlight) return mirrorInFlight
 
   mirrorInFlight = (async () => {
     const t0 = Date.now()
     const workspaceRoot = getWorkspaceRoot()
-    await fs.mkdir(workspaceRoot, { recursive: true })
+    await assertSafeMirrorRoot(workspaceRoot)
 
     const accounts = (await loadAccounts()).filter((a) => a.enabled)
     const targets: Array<{

@@ -13,7 +13,7 @@ fail() {
   exit 1
 }
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(dirname "$0")/.."
 
 branch=$(git symbolic-ref -q --short HEAD) || fail "detached HEAD; check out main first"
 [[ "$branch" == main ]] || fail "on branch $branch; check out main first"

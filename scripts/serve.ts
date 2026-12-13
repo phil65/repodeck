@@ -65,7 +65,7 @@ const server = Bun.serve({
 
 console.log(`[repodeck] listening on http://${server.hostname}:${server.port}`)
 
-if (process.env.REPODECK_MIRROR === '1') {
+if (process.env.REPODECK_MIRROR === '1' && process.env.REPODECK_MIRROR_SYNC !== '0') {
   const intervalMin = Math.max(5, Number(process.env.REPODECK_MIRROR_INTERVAL_MIN ?? 15))
   const { syncWorkspaceMirror } = await import('../src/server/mirror')
 

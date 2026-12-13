@@ -12,6 +12,7 @@ import type { AttentionFilter, RepoRecord } from '../lib/types'
 interface KpiStripProps {
   repos: RepoRecord[]
   activeAttention: AttentionFilter[]
+  isServerMirror?: boolean
   onToggleAttention: (key: AttentionFilter) => void
   onClearAttention: () => void
 }
@@ -19,6 +20,7 @@ interface KpiStripProps {
 export function KpiStrip({
   repos,
   activeAttention,
+  isServerMirror = false,
   onToggleAttention,
   onClearAttention,
 }: KpiStripProps) {
@@ -45,7 +47,7 @@ export function KpiStrip({
       id: 'all',
       label: 'Matching Repos',
       value: repos.length,
-      sub: `${repos.filter((r) => r.local).length} cloned locally`,
+      sub: `${repos.filter((r) => r.local).length} ${isServerMirror ? 'mirrored' : 'cloned locally'}`,
       icon: <Layers className="h-4 w-4 text-sky-400" />,
       accent: 'text-slate-100',
       activeRing: 'border-sky-500/40 bg-sky-500/10',
@@ -86,19 +88,28 @@ export function KpiStrip({
       accent: totalOpenIssues > 0 ? 'text-cyan-300' : 'text-slate-300',
       activeRing: 'border-cyan-500/50 bg-cyan-500/12',
     },
-    {
-      id: 'dirty',
-      label: 'Local Dirty',
-      value: dirtyLocalCount,
-      sub: behindCount > 0 ? `${behindCount} behind origin` : 'Working trees',
-      icon: <FolderGit2 className="h-4 w-4 text-emerald-400" />,
-      accent: dirtyLocalCount > 0 ? 'text-emerald-300' : 'text-slate-300',
-      activeRing: 'border-emerald-500/50 bg-emerald-500/12',
-    },
+    ...(!isServerMirror
+      ? [
+          {
+            id: 'dirty' as const,
+            label: 'Local Dirty',
+            value: dirtyLocalCount,
+            sub: behindCount > 0 ? `${behindCount} behind origin` : 'Working trees',
+            icon: <FolderGit2 className="h-4 w-4 text-emerald-400" />,
+            accent: dirtyLocalCount > 0 ? 'text-emerald-300' : 'text-slate-300',
+            activeRing: 'border-emerald-500/50 bg-emerald-500/12',
+          },
+        ]
+      : []),
   ]
 
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+    <div
+      className={cn(
+        'grid grid-cols-2 gap-2.5 sm:grid-cols-3',
+        isServerMirror ? 'lg:grid-cols-5' : 'lg:grid-cols-6',
+      )}
+    >
       {cards.map((card) => {
         const isActive =
           card.id === 'all'

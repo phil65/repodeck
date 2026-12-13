@@ -106,6 +106,7 @@ interface WatchersViewProps {
   snapshot: WatchersSnapshot | undefined
   runs?: AgentRunRecord[]
   isLoading: boolean
+  isServerMirror?: boolean
   onSelectRepo: (repoKey: string) => void
   onDispatch: (draft: DispatchDraft) => void
   onOpenRun: (runId: string) => void
@@ -116,6 +117,7 @@ export function WatchersView({
   snapshot,
   runs = [],
   isLoading,
+  isServerMirror = false,
   onSelectRepo,
   onDispatch,
   onOpenRun,
@@ -402,7 +404,7 @@ export function WatchersView({
                             buildTaskDispatchDraft(
                               task,
                               taskRepo?.fullName ?? null,
-                              taskRepo?.local?.localPath ?? null,
+                              isServerMirror ? null : (taskRepo?.local?.localPath ?? null),
                               taskRepo?.url ?? null,
                             ),
                           )
@@ -429,7 +431,7 @@ export function WatchersView({
                         </button>
                       )}
 
-                      {task.cmd && (
+                      {!isServerMirror && task.cmd && (
                         <button
                           type="button"
                           disabled={isRunning}
@@ -571,7 +573,7 @@ export function WatchersView({
                               buildWatcherDispatchDraft(
                                 w,
                                 linkedTask,
-                                repo?.local?.localPath ?? null,
+                                isServerMirror ? null : (repo?.local?.localPath ?? null),
                                 repo?.url ?? null,
                               ),
                             )

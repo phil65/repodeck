@@ -8,6 +8,12 @@ import {
 } from '../server/accounts'
 import { collectDashboardSnapshot } from '../server/collector'
 import { fetchForgeRepoDetail, rerunForgeWorkflow } from '../server/forges'
+import {
+  addWorkspaceFolder,
+  listWorkspaceFolderStatuses,
+  removeWorkspaceFolder,
+  toggleWorkspaceFolder,
+} from '../server/workspaces'
 
 export const getDashboardSnapshot = createServerFn({ method: 'GET' })
   .validator(
@@ -103,4 +109,40 @@ export const removeForgeAccount = createServerFn({ method: 'POST' })
   )
   .handler(async ({ data }) => {
     return removeAccount(data.id)
+  })
+
+export const getWorkspaceFoldersFn = createServerFn({ method: 'GET' }).handler(async () => {
+  return listWorkspaceFolderStatuses()
+})
+
+export const addWorkspaceFolderFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      path: z.string().min(1),
+      label: z.string().optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    return addWorkspaceFolder(data)
+  })
+
+export const toggleWorkspaceFolderFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      id: z.string().min(1),
+      enabled: z.boolean(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    return toggleWorkspaceFolder(data.id, data.enabled)
+  })
+
+export const removeWorkspaceFolderFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      id: z.string().min(1),
+    }),
+  )
+  .handler(async ({ data }) => {
+    return removeWorkspaceFolder(data.id)
   })

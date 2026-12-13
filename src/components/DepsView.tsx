@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
   ArrowUpCircle,
+  Bot,
   CheckCircle2,
   ExternalLink,
   Layers,
@@ -18,6 +19,7 @@ import {
   triggerDepUpdate,
   triggerSolverDryRun,
 } from '../functions/deps'
+import { buildRepoDispatchDraft, type DispatchDraft } from '../lib/runner-types'
 import { cn } from '../lib/utils'
 import { TechBadge } from './StatusBadges'
 import type { RepoRecord } from '../lib/types'
@@ -80,14 +82,18 @@ interface DepsViewProps {
   repos: RepoRecord[]
   snapshot: OutdatedDepsSnapshot | undefined
   isLoading: boolean
+  isServerMirror?: boolean
   onSelectRepo: (repoKey: string) => void
+  onDispatch?: (draft: DispatchDraft) => void
 }
 
 export function DepsView({
   repos,
   snapshot,
   isLoading,
+  isServerMirror = false,
   onSelectRepo,
+  onDispatch,
 }: DepsViewProps) {
   const queryClient = useQueryClient()
   const [bucket, setBucket] = useState<BucketFilter>('all')
@@ -362,7 +368,38 @@ export function DepsView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {ecosystems.map((eco) => {
+                    {onDispatch && repo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const depLines = entries
+                            .slice(0, 15)
+                            .map(
+                              (e) =>
+                                `- \`${e.name}\` (${e.ecosystem}/${e.group}): \`${e.locked}\` → \`${e.latest}\` (${e.spec}${e.constrained ? ', capped' : ''})`,
+                            )
+                            .join('\n')
+                          const base = buildRepoDispatchDraft(
+                            repo.key,
+                            repo.fullName,
+                            isServerMirror ? null : (repo.local?.localPath ?? null),
+                            repo.url,
+                          )
+                          onDispatch({
+                            ...base,
+                            title: `Update ${entries.length} outdated dep(s) in ${repo.key}`,
+                            prompt: `Update outdated direct dependencies in \`${repo.fullName}\`, run the test suite & typechecks, and verify nothing breaks:\n\n${depLines}`,
+                          })
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-violet-500/35 bg-violet-500/15 px-2 py-1 font-mono text-[10px] font-medium text-violet-200 hover:bg-violet-500/25"
+                        title="Dispatch dependency update task to an ACP or T3 Network agent"
+                      >
+                        <Bot className="h-3 w-3" />
+                        Dispatch
+                      </button>
+                    )}
+                    {!isServerMirror &&
+                      ecosystems.map((eco) => {
                       const runKey = `${repoKey}:${eco}`
                       const isDryRunning =
                         dryRunMutation.isPending &&
@@ -566,7 +603,7 @@ export function DepsView({
                             constrained={e.constrained}
                             isOwnStack={e.isOwnStack}
                           />
-                          {(!e.constrained || canBumpConstraint) && (
+                          {!isServerMirror && (!e.constrained || canBumpConstraint) && (
                             <button
                               type="button"
                               disabled={updateMutation.isPending}
@@ -661,7 +698,7 @@ export function DepsView({
                         <span>{e.repoKey}</span>
                         <span className="text-slate-500">{e.locked}</span>
                       </button>
-                      {(!e.constrained || canBump) && (
+                      {!isServerMirror && (!e.constrained || canBump) && (
                         <button
                           type="button"
                           disabled={updateMutation.isPending}

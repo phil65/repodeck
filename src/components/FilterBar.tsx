@@ -32,6 +32,7 @@ interface FilterBarProps {
   scope: 'workspace' | 'all'
   showArchived: boolean
   query: string
+  isServerMirror?: boolean
   onChangeAccount: (accountId: string | undefined) => void
   onChangeStack: (stack: string | undefined) => void
   onToggleTech: (tech: TechTag) => void
@@ -56,6 +57,7 @@ export function FilterBar({
   scope,
   showArchived,
   query,
+  isServerMirror = false,
   onChangeAccount,
   onChangeStack,
   onToggleTech,
@@ -179,7 +181,7 @@ export function FilterBar({
                 : 'text-slate-400 hover:text-slate-200',
             )}
           >
-            Workspace
+            {isServerMirror ? 'Mirrored' : 'Workspace'}
           </button>
           <button
             type="button"
@@ -343,22 +345,26 @@ export function FilterBar({
           })}
         </div>
 
-        <div className="hidden h-4 w-px bg-white/10 sm:block" />
+        {!isServerMirror && (
+          <>
+            <div className="hidden h-4 w-px bg-white/10 sm:block" />
 
-        {/* Quick local behind filter */}
-        <button
-          type="button"
-          onClick={() => onToggleAttention('behind')}
-          className={cn(
-            'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition',
-            attention.includes('behind')
-              ? 'border-amber-500/50 bg-amber-500/20 text-amber-200'
-              : 'border-white/8 bg-[#0b0e14] text-slate-400 hover:text-slate-200',
-          )}
-        >
-          <GitBranch className="h-3 w-3" />
-          Behind origin
-        </button>
+            {/* Quick local behind filter */}
+            <button
+              type="button"
+              onClick={() => onToggleAttention('behind')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition',
+                attention.includes('behind')
+                  ? 'border-amber-500/50 bg-amber-500/20 text-amber-200'
+                  : 'border-white/8 bg-[#0b0e14] text-slate-400 hover:text-slate-200',
+              )}
+            >
+              <GitBranch className="h-3 w-3" />
+              Behind origin
+            </button>
+          </>
+        )}
       </div>
     </div>
   )

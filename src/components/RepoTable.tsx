@@ -38,6 +38,7 @@ interface RepoTableProps {
   depsByRepo?: Record<string, RepoDepsSummary>
   selectedRepoKey: string | undefined
   focusedRepoKey: string | undefined
+  isServerMirror?: boolean
   onSelectRepo: (repoKey: string) => void
   onFocusTree: (repoKey: string) => void
   onSelectStack: (stack: string) => void
@@ -48,6 +49,7 @@ export function RepoTable({
   depsByRepo,
   selectedRepoKey,
   focusedRepoKey,
+  isServerMirror = false,
   onSelectRepo,
   onFocusTree,
   onSelectStack,
@@ -331,42 +333,46 @@ export function RepoTable({
           )
         },
       }),
-      columnHelper.accessor((r) => r.local?.dirtyCount ?? -1, {
-        id: 'local',
-        header: 'Local Git',
-        cell: (info) => {
-          const loc = info.row.original.local
-          if (!loc) {
-            return <span className="text-[11px] text-slate-600">remote only</span>
-          }
-          return (
-            <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
-              <span
-                className={cn(
-                  'max-w-[90px] truncate rounded px-1 py-0.2',
-                  loc.branch === 'main' || loc.branch === 'master'
-                    ? 'bg-white/5 text-slate-400'
-                    : 'bg-sky-500/15 text-sky-300',
-                )}
-                title={loc.branch}
-              >
-                {loc.branch}
-              </span>
-              {loc.dirtyCount > 0 && (
-                <span className="rounded bg-amber-500/20 px-1 text-amber-300">
-                  *{loc.dirtyCount}
-                </span>
-              )}
-              {loc.ahead > 0 && (
-                <span className="text-emerald-400">↑{loc.ahead}</span>
-              )}
-              {loc.behind > 0 && (
-                <span className="text-rose-400">↓{loc.behind}</span>
-              )}
-            </div>
-          )
-        },
-      }),
+      ...(!isServerMirror
+        ? [
+            columnHelper.accessor((r) => r.local?.dirtyCount ?? -1, {
+              id: 'local',
+              header: 'Local Git',
+              cell: (info) => {
+                const loc = info.row.original.local
+                if (!loc) {
+                  return <span className="text-[11px] text-slate-600">remote only</span>
+                }
+                return (
+                  <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
+                    <span
+                      className={cn(
+                        'max-w-[90px] truncate rounded px-1 py-0.2',
+                        loc.branch === 'main' || loc.branch === 'master'
+                          ? 'bg-white/5 text-slate-400'
+                          : 'bg-sky-500/15 text-sky-300',
+                      )}
+                      title={loc.branch}
+                    >
+                      {loc.branch}
+                    </span>
+                    {loc.dirtyCount > 0 && (
+                      <span className="rounded bg-amber-500/20 px-1 text-amber-300">
+                        *{loc.dirtyCount}
+                      </span>
+                    )}
+                    {loc.ahead > 0 && (
+                      <span className="text-emerald-400">↑{loc.ahead}</span>
+                    )}
+                    {loc.behind > 0 && (
+                      <span className="text-rose-400">↓{loc.behind}</span>
+                    )}
+                  </div>
+                )
+              },
+            }),
+          ]
+        : []),
       columnHelper.accessor((r) => r.pushedAt ?? '', {
         id: 'pushedAt',
         header: 'Pushed',
@@ -377,7 +383,7 @@ export function RepoTable({
         ),
       }),
     ],
-    [depsByRepo, focusedRepoKey, onFocusTree, onSelectStack],
+    [depsByRepo, focusedRepoKey, isServerMirror, onFocusTree, onSelectStack],
   )
 
   const table = useLegacyTable({

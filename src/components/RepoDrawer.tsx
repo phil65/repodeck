@@ -54,6 +54,7 @@ interface RepoDrawerProps {
   watchers?: WatchCheckResult[]
   runs?: AgentRunRecord[]
   depsSummary?: RepoDepsSummary | null
+  isServerMirror?: boolean
   onClose: () => void
   onSelectRepo: (repoKey: string) => void
   onFocusTree: (repoKey: string) => void
@@ -66,6 +67,7 @@ export function RepoDrawer({
   watchers = [],
   runs = [],
   depsSummary = null,
+  isServerMirror = false,
   onClose,
   onSelectRepo,
   onFocusTree,
@@ -223,7 +225,7 @@ export function RepoDrawer({
                 buildRepoDispatchDraft(
                   repo.key,
                   repo.fullName,
-                  repo.local?.localPath ?? null,
+                  isServerMirror ? null : (repo.local?.localPath ?? null),
                   repo.url,
                 ),
               )
@@ -247,7 +249,7 @@ export function RepoDrawer({
         {/* Scrollable body */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4 text-xs">
           {/* Local workspace status */}
-          {repo.local && (
+          {!isServerMirror && repo.local && (
             <section className="rounded-lg border border-white/8 bg-[#111622] p-3">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -343,51 +345,56 @@ export function RepoDrawer({
                   <Package className="h-3.5 w-3.5" />
                   Outdated Direct Deps ({depsSummary.outdatedCount}/{depsSummary.totalDirect})
                 </h3>
-                <div className="flex flex-wrap items-center gap-1">
-                  {depsSummary.ecosystems.map((eco) => {
-                    const tool = eco === 'pypi' ? 'uv' : eco === 'crates' ? 'cargo' : 'bun'
-                    const isUpdating =
-                      depUpdateMutation.isPending &&
-                      depUpdateMutation.variables?.ecosystem === eco &&
-                      !depUpdateMutation.variables?.packageName
-                    return (
-                      <div key={eco} className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={dryRunMutation.isPending || depUpdateMutation.isPending}
-                          onClick={() => dryRunMutation.mutate({ repoKey: repo.key, ecosystem: eco })}
-                          className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200 disabled:opacity-50"
-                        >
-                          {dryRunMutation.isPending && dryRunMutation.variables?.ecosystem === eco ? (
-                            <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-                          ) : (
-                            <Play className="h-2.5 w-2.5" />
-                          )}
-                          dry-run ({tool})
-                        </button>
-                        <button
-                          type="button"
-                          disabled={dryRunMutation.isPending || depUpdateMutation.isPending}
-                          onClick={() =>
-                            depUpdateMutation.mutate({
-                              repoKey: repo.key,
-                              ecosystem: eco,
-                              mode: 'in-range',
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-                        >
-                          {isUpdating ? (
-                            <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-                          ) : (
-                            <ArrowUpCircle className="h-2.5 w-2.5" />
-                          )}
-                          update ({tool})
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
+                {!isServerMirror && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {depsSummary.ecosystems.map((eco) => {
+                      const tool = eco === 'pypi' ? 'uv' : eco === 'crates' ? 'cargo' : 'bun'
+                      const isUpdating =
+                        depUpdateMutation.isPending &&
+                        depUpdateMutation.variables?.ecosystem === eco &&
+                        !depUpdateMutation.variables?.packageName
+                      return (
+                        <div key={eco} className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={dryRunMutation.isPending || depUpdateMutation.isPending}
+                            onClick={() =>
+                              dryRunMutation.mutate({ repoKey: repo.key, ecosystem: eco })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200 disabled:opacity-50"
+                          >
+                            {dryRunMutation.isPending &&
+                            dryRunMutation.variables?.ecosystem === eco ? (
+                              <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                            ) : (
+                              <Play className="h-2.5 w-2.5" />
+                            )}
+                            dry-run ({tool})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={dryRunMutation.isPending || depUpdateMutation.isPending}
+                            onClick={() =>
+                              depUpdateMutation.mutate({
+                                repoKey: repo.key,
+                                ecosystem: eco,
+                                mode: 'in-range',
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                          >
+                            {isUpdating ? (
+                              <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                            ) : (
+                              <ArrowUpCircle className="h-2.5 w-2.5" />
+                            )}
+                            update ({tool})
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
 
               {depUpdateResult && (
@@ -477,7 +484,7 @@ export function RepoDrawer({
                             constrained={d.constrained}
                             isOwnStack={d.isOwnStack}
                           />
-                          {(!d.constrained || canBump) && (
+                          {!isServerMirror && (!d.constrained || canBump) && (
                             <button
                               type="button"
                               disabled={depUpdateMutation.isPending}
@@ -561,7 +568,7 @@ export function RepoDrawer({
                             buildWatcherDispatchDraft(
                               w,
                               null,
-                              repo.local?.localPath ?? null,
+                              isServerMirror ? null : (repo.local?.localPath ?? null),
                               repo.url,
                             ),
                           )
