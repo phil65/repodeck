@@ -762,27 +762,71 @@ async function saveTaskRun(record: TaskRunRecord): Promise<void> {
   })
 }
 
+const WATCHERS_CACHE_KEY = 'watchers_snapshot_v2'
+let inFlightWatchers: Promise<WatchersSnapshot> | null = null
+
+async function withLatestTaskRuns(snapshot: WatchersSnapshot): Promise<WatchersSnapshot> {
+  const runs = await readTaskRuns()
+  const tasks = snapshot.tasks.map((t) => {
+    const lastRun = runs[`${t.repoKey}::${t.id}`] ?? t.lastRun
+    const cadenceMs = parseCadenceMs(t.cadence)
+    const isOverdue = Boolean(
+      cadenceMs && (!lastRun || Date.now() - Date.parse(lastRun.ranAt) > cadenceMs),
+    )
+    return { ...t, lastRun, isOverdue }
+  })
+  return { ...snapshot, fromCache: true, tasks }
+}
+
+/** Reads the cached watchers snapshot from disk without triggering any upstream network work. */
+export async function readCachedWatchersSnapshot(): Promise<WatchersSnapshot | null> {
+  const cached = await readCache<WatchersSnapshot>(WATCHERS_CACHE_KEY)
+  if (!cached) return null
+  return withLatestTaskRuns(cached.data)
+}
+
 export async function collectWatchersSnapshot(options?: {
   force?: boolean
   githubOwner?: string | null
 }): Promise<WatchersSnapshot> {
-  const cacheKey = 'watchers_snapshot_v2'
   if (!options?.force) {
-    const cached = await readCache<WatchersSnapshot>(cacheKey, WATCHERS_TTL_MS)
-    if (cached?.isFresh) {
-      // Merge latest local task run records onto cached snapshot so task runs reflect immediately
-      const runs = await readTaskRuns()
-      const tasks = cached.data.tasks.map((t) => {
-        const lastRun = runs[`${t.repoKey}::${t.id}`] ?? t.lastRun
-        const cadenceMs = parseCadenceMs(t.cadence)
-        const isOverdue = Boolean(
-          cadenceMs && (!lastRun || Date.now() - Date.parse(lastRun.ranAt) > cadenceMs),
+    const cached = await readCache<WatchersSnapshot>(WATCHERS_CACHE_KEY, WATCHERS_TTL_MS)
+    if (cached) {
+      if (!cached.isFresh) {
+        void refreshWatchersSnapshot({ force: false, githubOwner: options?.githubOwner }).catch(
+          () => {},
         )
-        return { ...t, lastRun, isOverdue }
-      })
-      return { ...cached.data, fromCache: true, tasks }
+      }
+      return withLatestTaskRuns(cached.data)
     }
   }
+
+  return refreshWatchersSnapshot(options)
+}
+
+function refreshWatchersSnapshot(options?: {
+  force?: boolean
+  githubOwner?: string | null
+}): Promise<WatchersSnapshot> {
+  if (!options?.force && inFlightWatchers) {
+    return inFlightWatchers
+  }
+  const promise = computeWatchersSnapshot(options).finally(() => {
+    if (inFlightWatchers === promise) {
+      inFlightWatchers = null
+    }
+  })
+  if (!options?.force) {
+    inFlightWatchers = promise
+  }
+  return promise
+}
+
+async function computeWatchersSnapshot(options?: {
+  force?: boolean
+  githubOwner?: string | null
+}): Promise<WatchersSnapshot> {
+  const cacheKey = WATCHERS_CACHE_KEY
 
   const [workspaceRoots, allowedHostOwners] = await Promise.all([
     getEnabledWorkspaceRoots(),

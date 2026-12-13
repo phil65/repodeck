@@ -43,7 +43,11 @@ import { RunDrawer } from '../components/RunDrawer'
 import { RunnersModal } from '../components/RunnersModal'
 import { WatchersView } from '../components/WatchersView'
 import { WorkspacesModal } from '../components/WorkspacesModal'
-import { getActivitySnapshot, getDashboardSnapshot } from '../functions/dashboard'
+import {
+  getActivitySnapshot,
+  getCachedDashboardSnapshot,
+  getDashboardSnapshot,
+} from '../functions/dashboard'
 import { getOutdatedDepsSnapshot } from '../functions/deps'
 import {
   getQuotaOverviewFn,
@@ -67,12 +71,14 @@ import type {
 
 export const Route = createFileRoute('/')({
   validateSearch: (search) => dashboardSearchSchema.parse(search),
-  loader: ({ context }) =>
-    context.queryClient.ensureQueryData({
-      queryKey: ['dashboard-snapshot'],
-      queryFn: () => getDashboardSnapshot({ data: { force: false } }),
-      staleTime: 60_000,
-    }),
+  loader: async ({ context }) => {
+    // Non-blocking SSR: seed immediately from disk cache if present (SWR refreshes in background);
+    // on a brand-new cold cache, render the shell immediately instead of stalling HTML TTFB.
+    const cached = await getCachedDashboardSnapshot()
+    if (cached) {
+      context.queryClient.setQueryData(['dashboard-snapshot'], cached)
+    }
+  },
   component: DashboardPage,
 })
 
@@ -736,25 +742,31 @@ function DashboardPage() {
             onOpenRunnersSettings={() => setRunnersOpen(true)}
           />
         )}
-        {activeView === 'overview' && (
-          <RepoTable
-            repos={filteredRepos}
-            depsByRepo={depsSnapshot?.byRepo}
-            selectedRepoKey={search.repo}
-            focusedRepoKey={search.focus}
-            isServerMirror={isServerMirror}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
-            onFocusTree={(repoKey) =>
-              updateSearch({
-                focus: search.focus === repoKey ? undefined : repoKey,
-                dir: search.focus === repoKey ? undefined : 'both',
-              })
-            }
-            onSelectStack={(stack) =>
-              updateSearch({ stack: search.stack === stack ? undefined : stack })
-            }
-          />
-        )}
+        {activeView === 'overview' &&
+          (!snapshot && snapshotQuery.isLoading ? (
+            <div className="flex items-center gap-3 rounded-xl border border-white/8 bg-[#111622] px-5 py-8 text-xs text-slate-300">
+              <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
+              <span>Syncing workspace and forge repositories for the first time...</span>
+            </div>
+          ) : (
+            <RepoTable
+              repos={filteredRepos}
+              depsByRepo={depsSnapshot?.byRepo}
+              selectedRepoKey={search.repo}
+              focusedRepoKey={search.focus}
+              isServerMirror={isServerMirror}
+              onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+              onFocusTree={(repoKey) =>
+                updateSearch({
+                  focus: search.focus === repoKey ? undefined : repoKey,
+                  dir: search.focus === repoKey ? undefined : 'both',
+                })
+              }
+              onSelectStack={(stack) =>
+                updateSearch({ stack: search.stack === stack ? undefined : stack })
+              }
+            />
+          ))}
 
         {activeView === 'activity' && (
           <ActivityTimelineView

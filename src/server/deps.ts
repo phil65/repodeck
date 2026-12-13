@@ -513,18 +513,56 @@ async function runPool<T, R>(
   return results
 }
 
+const DEPS_CACHE_KEY = 'outdated_deps_snapshot_v2'
+let inFlightDeps: Promise<OutdatedDepsSnapshot> | null = null
+
+/** Reads the cached outdated-deps snapshot from disk without triggering registry checks. */
+export async function readCachedOutdatedDepsSnapshot(): Promise<OutdatedDepsSnapshot | null> {
+  const cached = await readCache<OutdatedDepsSnapshot>(DEPS_CACHE_KEY)
+  return cached ? { ...cached.data, fromCache: true } : null
+}
+
 export async function collectOutdatedDepsSnapshot(options?: {
   force?: boolean
   /** Re-read local manifests/lockfiles without re-fetching fresh registry entries. */
   refreshLockfiles?: boolean
 }): Promise<OutdatedDepsSnapshot> {
-  const cacheKey = 'outdated_deps_snapshot_v2'
   if (!options?.force && !options?.refreshLockfiles) {
-    const cached = await readCache<OutdatedDepsSnapshot>(cacheKey, DEPS_SNAPSHOT_TTL_MS)
-    if (cached?.isFresh) {
+    const cached = await readCache<OutdatedDepsSnapshot>(DEPS_CACHE_KEY, DEPS_SNAPSHOT_TTL_MS)
+    if (cached) {
+      if (!cached.isFresh) {
+        void refreshOutdatedDepsSnapshot({ force: false }).catch(() => {})
+      }
       return { ...cached.data, fromCache: true }
     }
   }
+
+  return refreshOutdatedDepsSnapshot(options)
+}
+
+function refreshOutdatedDepsSnapshot(options?: {
+  force?: boolean
+  refreshLockfiles?: boolean
+}): Promise<OutdatedDepsSnapshot> {
+  if (!options?.force && !options?.refreshLockfiles && inFlightDeps) {
+    return inFlightDeps
+  }
+  const promise = computeOutdatedDepsSnapshot(options).finally(() => {
+    if (inFlightDeps === promise) {
+      inFlightDeps = null
+    }
+  })
+  if (!options?.force && !options?.refreshLockfiles) {
+    inFlightDeps = promise
+  }
+  return promise
+}
+
+async function computeOutdatedDepsSnapshot(options?: {
+  force?: boolean
+  refreshLockfiles?: boolean
+}): Promise<OutdatedDepsSnapshot> {
+  const cacheKey = DEPS_CACHE_KEY
 
   const t0 = Date.now()
   const [workspaceRoots, allowedHostOwners] = await Promise.all([

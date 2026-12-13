@@ -184,15 +184,19 @@ describe('ACP v2 quota policy math', () => {
 describe('Work queue & quota policy persistence', () => {
   let tmpCacheDir = ''
   const origCacheDir = process.env.REPODECK_CACHE_DIR
+  const origRoot = process.env.REPODECK_ROOT
 
   beforeAll(async () => {
     tmpCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'repodeck-queue-test-'))
     process.env.REPODECK_CACHE_DIR = tmpCacheDir
+    process.env.REPODECK_ROOT = tmpCacheDir
   })
 
   afterAll(async () => {
     if (origCacheDir === undefined) delete process.env.REPODECK_CACHE_DIR
     else process.env.REPODECK_CACHE_DIR = origCacheDir
+    if (origRoot === undefined) delete process.env.REPODECK_ROOT
+    else process.env.REPODECK_ROOT = origRoot
     await fs.rm(tmpCacheDir, { recursive: true, force: true })
   })
 

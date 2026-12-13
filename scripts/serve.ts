@@ -107,3 +107,33 @@ if (process.env.REPODECK_QUOTA_POLL !== '0') {
   setTimeout(() => void pollQuotas(), 4000)
   setInterval(() => void pollQuotas(), quotaIntervalMin * 60 * 1000)
 }
+
+// Background cache warm-up so even the first browser load after a restart/deploy hits warm cache
+if (process.env.REPODECK_WARMUP !== '0') {
+  const dashIntervalMin = Math.max(3, Number(process.env.REPODECK_DASHBOARD_REFRESH_MIN ?? 5))
+  const warmAll = async () => {
+    try {
+      const { collectDashboardSnapshot } = await import('../src/server/collector')
+      await collectDashboardSnapshot({ force: false })
+      const { collectWatchersSnapshot } = await import('../src/server/watchers')
+      await collectWatchersSnapshot({ force: false })
+      const { collectOutdatedDepsSnapshot } = await import('../src/server/deps')
+      await collectOutdatedDepsSnapshot({ force: false })
+      console.log('[repodeck:warmup] dashboard, watchers, and deps caches warm')
+    } catch (err) {
+      console.error('[repodeck:warmup] error:', err)
+    }
+  }
+
+  const refreshDashboard = async () => {
+    try {
+      const { collectDashboardSnapshot } = await import('../src/server/collector')
+      await collectDashboardSnapshot({ force: false })
+    } catch (err) {
+      console.error('[repodeck:refresh] dashboard error:', err)
+    }
+  }
+
+  setTimeout(() => void warmAll(), 600)
+  setInterval(() => void refreshDashboard(), dashIntervalMin * 60 * 1000)
+}

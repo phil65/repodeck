@@ -156,14 +156,41 @@ function computeStacks(repos: RepoRecord[]): {
   return { stacks, repoStacks }
 }
 
+const DASHBOARD_CACHE_KEY = 'dashboard_snapshot_v4'
+let inFlightDashboard: Promise<DashboardSnapshot> | null = null
+
+/**
+ * Returns the cached dashboard snapshot immediately without blocking on live network/git I/O.
+ * If the cache is stale or missing, kicks off a deduplicated background refresh.
+ */
+export async function readCachedDashboardSnapshot(): Promise<DashboardSnapshot | null> {
+  const isServerMirror = isServerMirrorMode()
+  const cached = await readCache<DashboardSnapshot>(DASHBOARD_CACHE_KEY, SNAPSHOT_TTL_MS)
+  if (!cached) {
+    void refreshDashboardSnapshot({ force: false }).catch(() => {})
+    return null
+  }
+  if (!cached.isFresh) {
+    void refreshDashboardSnapshot({ force: false }).catch(() => {})
+  }
+  return {
+    ...cached.data,
+    isServerMirror,
+    workspaceFolders: cached.data.workspaceFolders ?? (await listWorkspaceFolderStatuses()),
+    fromCache: true,
+  }
+}
+
 export async function collectDashboardSnapshot(options?: {
   force?: boolean
 }): Promise<DashboardSnapshot> {
-  const cacheKey = 'dashboard_snapshot_v4'
   const isServerMirror = isServerMirrorMode()
   if (!options?.force) {
-    const cached = await readCache<DashboardSnapshot>(cacheKey, SNAPSHOT_TTL_MS)
-    if (cached?.isFresh) {
+    const cached = await readCache<DashboardSnapshot>(DASHBOARD_CACHE_KEY, SNAPSHOT_TTL_MS)
+    if (cached) {
+      if (!cached.isFresh) {
+        void refreshDashboardSnapshot({ force: false }).catch(() => {})
+      }
       return {
         ...cached.data,
         isServerMirror,
@@ -172,6 +199,32 @@ export async function collectDashboardSnapshot(options?: {
       }
     }
   }
+
+  return refreshDashboardSnapshot(options)
+}
+
+function refreshDashboardSnapshot(options?: {
+  force?: boolean
+}): Promise<DashboardSnapshot> {
+  if (!options?.force && inFlightDashboard) {
+    return inFlightDashboard
+  }
+  const promise = computeDashboardSnapshot(options).finally(() => {
+    if (inFlightDashboard === promise) {
+      inFlightDashboard = null
+    }
+  })
+  if (!options?.force) {
+    inFlightDashboard = promise
+  }
+  return promise
+}
+
+async function computeDashboardSnapshot(options?: {
+  force?: boolean
+}): Promise<DashboardSnapshot> {
+  const cacheKey = DASHBOARD_CACHE_KEY
+  const isServerMirror = isServerMirrorMode()
 
   const [workspaceRoots, workspaceFolders, configuredAccounts] = await Promise.all([
     getEnabledWorkspaceRoots(),
@@ -229,76 +282,84 @@ export async function collectDashboardSnapshot(options?: {
   const seenCanonical = new Set<string>()
   const usedKeys = new Set<string>()
 
-  // 1. Local workspace checkouts matched against their forge remote
-  for (const local of wsData.repos) {
-    seenCanonical.add(local.canonicalKey)
-    const remote = remoteByCanonical.get(local.canonicalKey)
-    const key = local.repoKey
-    usedKeys.add(key)
+  // 1. Local workspace checkouts matched against their forge remote (parallelized)
+  const localRecords = await Promise.all(
+    wsData.repos.map(async (local): Promise<RepoRecord> => {
+      seenCanonical.add(local.canonicalKey)
+      const remote = remoteByCanonical.get(local.canonicalKey)
+      const key = local.repoKey
+      usedKeys.add(key)
 
-    let unreleasedCommits = remote?.unreleasedCommits ?? null
-    let unreleasedCapped = remote?.unreleasedCapped ?? false
+      let unreleasedCommits = remote?.unreleasedCommits ?? null
+      let unreleasedCapped = remote?.unreleasedCapped ?? false
 
-    if (unreleasedCapped && remote?.latestRelease?.commitOid && remote.headCommit?.oid) {
-      const exact = await countLocalCommitsBetween(
-        local.localPath,
-        remote.latestRelease.commitOid,
-        remote.headCommit.oid,
-      )
-      if (exact !== null) {
-        unreleasedCommits = exact
+      const [exactUnreleased, manifestRes] = await Promise.all([
+        unreleasedCapped && remote?.latestRelease?.commitOid && remote.headCommit?.oid
+          ? countLocalCommitsBetween(
+              local.localPath,
+              remote.latestRelease.commitOid,
+              remote.headCommit.oid,
+            )
+          : Promise.resolve(null),
+        readRepoManifest(local.localPath),
+      ])
+
+      if (exactUnreleased !== null) {
+        unreleasedCommits = exactUnreleased
         unreleasedCapped = false
       }
-    }
 
-    const tech: TechTag =
-      local.tech !== 'other'
-        ? local.tech
-        : remote
-          ? classifyTechFromLanguages(remote.languages, remote.primaryLanguage)
-          : 'other'
+      const tech: TechTag =
+        local.tech !== 'other'
+          ? local.tech
+          : remote
+            ? classifyTechFromLanguages(remote.languages, remote.primaryLanguage)
+            : 'other'
 
-    const { manifest } = await readRepoManifest(local.localPath)
-    const fallbackAcct = accountByHostOwner.get(`${local.host}/${local.owner}`.toLowerCase())
+      const { manifest } = manifestRes
+      const fallbackAcct = accountByHostOwner.get(`${local.host}/${local.owner}`.toLowerCase())
 
-    records.push({
-      key,
-      forge: remote?.forge ?? fallbackAcct?.forge ?? 'github',
-      accountId: remote?.accountId ?? fallbackAcct?.id ?? `local:${local.host}/${local.owner}`,
-      accountLabel: remote?.accountLabel ?? fallbackAcct?.label ?? `${local.host} (@${local.owner})`,
-      host: remote?.host ?? local.host,
-      fullName: remote?.fullName ?? local.remoteFullName,
-      name: remote?.name ?? local.remoteRepoName,
-      owner: remote?.owner ?? local.owner,
-      url: remote?.url ?? `https://${local.host}/${local.remoteFullName}`,
-      description: remote?.description ?? null,
-      isPrivate: remote?.isPrivate ?? false,
-      isArchived: remote?.isArchived ?? local.git.isRetired,
-      pushedAt: remote?.pushedAt ?? null,
-      primaryLanguage: remote?.primaryLanguage ?? null,
-      languages: remote?.languages ?? [],
-      topics: remote?.topics ?? [],
-      tech,
-      manifests: local.manifests,
-      stacks: manifest?.stacks ?? [],
-      requiredDeps: wsData.requiredDeps.get(key) ?? [],
-      optionalDeps: wsData.optionalDeps.get(key) ?? [],
-      usedBy: wsData.usedBy.get(key) ?? [],
-      optionalUsedBy: wsData.optionalUsedBy.get(key) ?? [],
-      defaultBranch: remote?.defaultBranch ?? local.git.branch,
-      headCommit: remote?.headCommit ?? null,
-      ciState: remote?.ciState ?? 'NONE',
-      workflows: remote?.workflows ?? [],
-      latestRelease: remote?.latestRelease ?? null,
-      unreleasedCommits,
-      unreleasedCapped,
-      openPrCount: remote?.openPrCount ?? 0,
-      openPrs: (remote?.openPrs ?? []).map((pr) => ({ ...pr, repoKey: key })),
-      openIssueCount: remote?.openIssueCount ?? 0,
-      openIssues: (remote?.openIssues ?? []).map((iss) => ({ ...iss, repoKey: key })),
-      local: local.git,
-    })
-  }
+      return {
+        key,
+        forge: remote?.forge ?? fallbackAcct?.forge ?? 'github',
+        accountId: remote?.accountId ?? fallbackAcct?.id ?? `local:${local.host}/${local.owner}`,
+        accountLabel:
+          remote?.accountLabel ?? fallbackAcct?.label ?? `${local.host} (@${local.owner})`,
+        host: remote?.host ?? local.host,
+        fullName: remote?.fullName ?? local.remoteFullName,
+        name: remote?.name ?? local.remoteRepoName,
+        owner: remote?.owner ?? local.owner,
+        url: remote?.url ?? `https://${local.host}/${local.remoteFullName}`,
+        description: remote?.description ?? null,
+        isPrivate: remote?.isPrivate ?? false,
+        isArchived: remote?.isArchived ?? local.git.isRetired,
+        pushedAt: remote?.pushedAt ?? null,
+        primaryLanguage: remote?.primaryLanguage ?? null,
+        languages: remote?.languages ?? [],
+        topics: remote?.topics ?? [],
+        tech,
+        manifests: local.manifests,
+        stacks: manifest?.stacks ?? [],
+        requiredDeps: wsData.requiredDeps.get(key) ?? [],
+        optionalDeps: wsData.optionalDeps.get(key) ?? [],
+        usedBy: wsData.usedBy.get(key) ?? [],
+        optionalUsedBy: wsData.optionalUsedBy.get(key) ?? [],
+        defaultBranch: remote?.defaultBranch ?? local.git.branch,
+        headCommit: remote?.headCommit ?? null,
+        ciState: remote?.ciState ?? 'NONE',
+        workflows: remote?.workflows ?? [],
+        latestRelease: remote?.latestRelease ?? null,
+        unreleasedCommits,
+        unreleasedCapped,
+        openPrCount: remote?.openPrCount ?? 0,
+        openPrs: (remote?.openPrs ?? []).map((pr) => ({ ...pr, repoKey: key })),
+        openIssueCount: remote?.openIssueCount ?? 0,
+        openIssues: (remote?.openIssues ?? []).map((iss) => ({ ...iss, repoKey: key })),
+        local: local.git,
+      }
+    }),
+  )
+  records.push(...localRecords)
 
   // 2. Remote-only repositories across all enabled forge accounts
   for (const res of accountResults) {

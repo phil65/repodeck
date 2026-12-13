@@ -7,7 +7,10 @@ import {
   toggleAccountEnabled,
 } from '../server/accounts'
 import { collectActivitySnapshot } from '../server/activity'
-import { collectDashboardSnapshot } from '../server/collector'
+import {
+  collectDashboardSnapshot,
+  readCachedDashboardSnapshot,
+} from '../server/collector'
 import { fetchForgeRepoDetail, rerunForgeWorkflow } from '../server/forges'
 import {
   addWorkspaceFolder,
@@ -15,6 +18,12 @@ import {
   removeWorkspaceFolder,
   toggleWorkspaceFolder,
 } from '../server/workspaces'
+
+export const getCachedDashboardSnapshot = createServerFn({ method: 'GET' }).handler(
+  async () => {
+    return readCachedDashboardSnapshot()
+  },
+)
 
 export const getDashboardSnapshot = createServerFn({ method: 'GET' })
   .validator(

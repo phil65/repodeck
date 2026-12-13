@@ -14,8 +14,8 @@ import { buildWatcherDispatchDraft } from '../lib/runner-types'
 import { getCacheDir } from './config'
 import type { OutdatedDepsSnapshot } from './deps'
 import { readValidatedListStore, updateValidatedListStore } from './json-store'
-import { collectOutdatedDepsSnapshot } from './deps'
-import { collectWatchersSnapshot } from './watchers'
+import { readCachedOutdatedDepsSnapshot } from './deps'
+import { readCachedWatchersSnapshot } from './watchers'
 import { resolveRepoLocalPath } from './workspaces'
 
 const workQueueItemSchema = z.object({
@@ -201,10 +201,10 @@ export async function buildSuggestedCandidates(
 
   const candidates: SuggestedQueueCandidate[] = []
 
-  // 1. Drifted upstream watchers (`status === 'behind'`)
+  // 1. Drifted upstream watchers (`status === 'drifted' | 'overdue'`, cache-only so queue loads instantly)
   let watchersSnap: WatchersSnapshot | null = null
   try {
-    watchersSnap = await collectWatchersSnapshot({ force: false })
+    watchersSnap = await readCachedWatchersSnapshot()
   } catch {
     watchersSnap = null
   }
@@ -235,10 +235,10 @@ export async function buildSuggestedCandidates(
     }
   }
 
-  // 2. Outdated dependencies (group by repo so each repo is 1 clean candidate)
+  // 2. Outdated dependencies (cache-only; group by repo so each repo is 1 clean candidate)
   let depsSnap: OutdatedDepsSnapshot | null = null
   try {
-    depsSnap = await collectOutdatedDepsSnapshot({ force: false })
+    depsSnap = await readCachedOutdatedDepsSnapshot()
   } catch {
     depsSnap = null
   }

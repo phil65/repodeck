@@ -82,6 +82,7 @@ export async function loadWorkspaceFolders(): Promise<WorkspaceFolderConfig[]> {
 
 export async function saveWorkspaceFolders(workspaces: WorkspaceFolderConfig[]): Promise<void> {
   await atomicWriteJson(getWorkspacesJsonPath(), { workspaces })
+  invalidateRepoPathIndex()
 }
 
 async function inspectFolderStatus(folder: WorkspaceFolderConfig): Promise<WorkspaceFolderStatus> {
@@ -127,10 +128,23 @@ export async function getEnabledWorkspaceRoots(): Promise<string[]> {
   return roots
 }
 
+const REPO_PATH_INDEX_TTL_MS = 30_000
+let repoPathIndexCache: {
+  cacheKey: string
+  expiresAt: number
+  exactMap: Map<string, string>
+  byShortName: Map<string, string[]>
+} | null = null
+
+export function invalidateRepoPathIndex(): void {
+  repoPathIndexCache = null
+}
+
 /**
  * Strictly resolves a repoKey (`owner/repo`, or unambiguous legacy bare name)
  * to its local checkout path by looking it up in the scanned workspace repos.
- * Returns `null` if the repo is not cloned locally.
+ * Uses a 30s in-memory index cache so Git workbench & queue calls never re-scan
+ * every repo on disk on each click. Returns `null` if not cloned locally.
  */
 export async function resolveRepoLocalPath(repoKey: string): Promise<string | null> {
   const keyLower = repoKey.trim().toLowerCase()
@@ -140,22 +154,41 @@ export async function resolveRepoLocalPath(repoKey: string): Promise<string | nu
     getAllowedHostOwners(),
   ])
   if (roots.length === 0) return null
-  const ws = await scanWorkspace(roots, allowedHostOwners.size > 0 ? allowedHostOwners : null)
+
+  const cacheKey = `${roots.join('|')}::${[...allowedHostOwners].sort().join(',')}`
+  const now = Date.now()
+  let index =
+    repoPathIndexCache &&
+    repoPathIndexCache.cacheKey === cacheKey &&
+    repoPathIndexCache.expiresAt > now
+      ? repoPathIndexCache
+      : null
+
+  if (!index) {
+    const ws = await scanWorkspace(roots, allowedHostOwners.size > 0 ? allowedHostOwners : null)
+    const exactMap = new Map<string, string>()
+    const byShortName = new Map<string, string[]>()
+    for (const r of ws.repos) {
+      exactMap.set(r.repoKey.toLowerCase(), r.localPath)
+      exactMap.set(r.canonicalKey.toLowerCase(), r.localPath)
+      for (const short of new Set([r.remoteRepoName.toLowerCase(), r.folderName.toLowerCase()])) {
+        const list = byShortName.get(short) ?? []
+        if (!list.includes(r.localPath)) list.push(r.localPath)
+        byShortName.set(short, list)
+      }
+    }
+    index = { cacheKey, expiresAt: now + REPO_PATH_INDEX_TTL_MS, exactMap, byShortName }
+    repoPathIndexCache = index
+  }
 
   // 1. Exact canonical repoKey match (`owner/repo` or `host/owner/repo`)
-  const exact = ws.repos.find(
-    (r) => r.repoKey.toLowerCase() === keyLower || r.canonicalKey === keyLower,
-  )
-  if (exact) return exact.localPath
+  const exact = index.exactMap.get(keyLower)
+  if (exact) return exact
 
   // 2. Backwards-compatible fallback for bare short names (no `/` or `:`) ONLY if unambiguous
   if (!keyLower.includes('/') && !keyLower.includes(':')) {
-    const byName = ws.repos.filter(
-      (r) =>
-        r.remoteRepoName.toLowerCase() === keyLower ||
-        r.folderName.toLowerCase() === keyLower,
-    )
-    if (byName.length === 1) return byName[0]!.localPath
+    const matches = index.byShortName.get(keyLower)
+    if (matches && matches.length === 1) return matches[0]!
   }
 
   return null
@@ -188,6 +221,7 @@ export async function addWorkspaceFolder(input: {
       return { next: folders, result: folders }
     },
   )
+  invalidateRepoPathIndex()
   return listWorkspaceFolderStatuses()
 }
 
@@ -206,6 +240,7 @@ export async function toggleWorkspaceFolder(
       return { next: updated, result: updated }
     },
   )
+  invalidateRepoPathIndex()
   return listWorkspaceFolderStatuses()
 }
 
@@ -221,5 +256,6 @@ export async function removeWorkspaceFolder(id: string): Promise<WorkspaceFolder
       return { next: updated, result: updated }
     },
   )
+  invalidateRepoPathIndex()
   return listWorkspaceFolderStatuses()
 }
