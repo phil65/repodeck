@@ -1,0 +1,86 @@
+#!/usr/bin/env bun
+/**
+ * Production HTTP server for RepoDeck (`dist/client` static assets + TanStack Start SSR/API).
+ *
+ * When `REPODECK_MIRROR=1` is set (server deployments such as `phil65.cloud`), also runs
+ * a lightweight background shallow-mirror sync of enabled forge repos into `REPODECK_ROOT`
+ * on startup and every `REPODECK_MIRROR_INTERVAL_MIN` minutes (default 15).
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+
+declare const Bun: {
+  file(path: string): Blob
+  serve(options: {
+    hostname: string
+    port: number
+    idleTimeout?: number
+    fetch(req: Request): Response | Promise<Response>
+  }): { hostname: string; port: number }
+}
+
+const repoRoot = path.resolve(import.meta.dirname, '..')
+const clientDir = path.join(repoRoot, 'dist', 'client')
+const serverEntryPath = path.join(repoRoot, 'dist', 'server', 'server.js')
+
+const serverMod = (await import(serverEntryPath)) as {
+  default: { fetch: (req: Request) => Response | Promise<Response> }
+}
+const handler = serverMod.default
+
+const port = Number(process.env.PORT ?? 3000)
+const host = process.env.HOST ?? '0.0.0.0'
+
+function tryServeStatic(pathname: string): Response | null {
+  if (pathname === '/' || pathname.startsWith('/api/')) return null
+  const decoded = decodeURIComponent(pathname)
+  const resolved = path.resolve(clientDir, `.${decoded}`)
+  if (!resolved.startsWith(clientDir + path.sep)) return null
+  if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) return null
+
+  const file = Bun.file(resolved)
+  const headers: Record<string, string> = {}
+  if (pathname.startsWith('/assets/')) {
+    headers['cache-control'] = 'public, max-age=31536000, immutable'
+  } else {
+    headers['cache-control'] = 'public, max-age=300'
+  }
+  return new Response(file, { headers })
+}
+
+const server = Bun.serve({
+  hostname: host,
+  port,
+  idleTimeout: 120,
+  async fetch(req) {
+    const url = new URL(req.url)
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const staticRes = tryServeStatic(url.pathname)
+      if (staticRes) return staticRes
+    }
+    return handler.fetch(req)
+  },
+})
+
+console.log(`[repodeck] listening on http://${server.hostname}:${server.port}`)
+
+if (process.env.REPODECK_MIRROR === '1') {
+  const intervalMin = Math.max(5, Number(process.env.REPODECK_MIRROR_INTERVAL_MIN ?? 15))
+  const { syncWorkspaceMirror } = await import('../src/server/mirror')
+
+  const runMirror = async () => {
+    try {
+      const res = await syncWorkspaceMirror()
+      console.log(
+        `[repodeck:mirror] synced ${res.total} repos (${res.cloned} cloned, ${res.updated} updated, ${res.failed} failed) in ${res.durationMs}ms`,
+      )
+    } catch (err) {
+      console.error('[repodeck:mirror] sync error:', err)
+    }
+  }
+
+  // Kick off initial mirror in background so healthcheck passes immediately
+  setTimeout(() => void runMirror(), 1500)
+  setInterval(() => void runMirror(), intervalMin * 60 * 1000)
+}

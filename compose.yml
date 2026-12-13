@@ -1,0 +1,51 @@
+# Production on phil65.cloud (compose project `repodeck`, /opt/repodeck),
+# exposed tailnet-only via `tailscale serve --bg --https=8444 http://127.0.0.1:3110`.
+# Deployed by `scripts/deploy.sh`. Needs a `.env` next to this file (see `.env.example`).
+
+name: repodeck
+
+services:
+  repodeck-app:
+    image: repodeck:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      REPODECK_CACHE_DIR: /data/cache
+      REPODECK_ROOT: /data/workspace
+      REPODECK_MIRROR: ${REPODECK_MIRROR:-1}
+      APP_COMMIT: ${APP_COMMIT:-}
+    ports:
+      # Loopback only (Docker bypasses ufw). Tailscale Serve proxies to this port.
+      - "127.0.0.1:3110:3000"
+    volumes:
+      - cache:/data/cache
+      - workspace:/data/workspace
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    mem_limit: 1g
+    healthcheck:
+      test:
+        - CMD
+        - bun
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/health')
+            .then((r) => process.exit(r.ok ? 0 : 1))
+            .catch(() => process.exit(1))
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  cache:
+  workspace:

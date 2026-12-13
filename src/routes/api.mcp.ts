@@ -13,7 +13,17 @@ function isAllowedOrigin(origin: string | null): boolean {
   try {
     const u = new URL(origin)
     const host = u.hostname.toLowerCase()
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.ts.net')
+    ) {
+      return true
+    }
+    const extra = process.env.REPODECK_ALLOWED_ORIGIN?.trim()
+    return Boolean(extra && origin === extra)
   } catch {
     return false
   }

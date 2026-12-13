@@ -7,6 +7,7 @@
   },
   "scripts": {
     "dev": "vite dev --port 3000",
+    "start": "bun scripts/serve.ts",
     "generate-routes": "vite build",
     "gen:schema": "bun scripts/gen-schema.ts",
     "mcp": "bun scripts/mcp-stdio.ts",

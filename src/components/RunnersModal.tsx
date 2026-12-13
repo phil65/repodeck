@@ -57,10 +57,10 @@ const ACP_PRESETS: Array<{
     hint: 'agentpool serve-acp --transport websocket',
   },
   {
-    label: 'phil65.cloud agentpool',
-    transport: 'http-sse',
-    url: 'https://phil65.cloud/api/acp',
-    hint: 'Proxied server-side with Bearer token (no CORS/token leak)',
+    label: 'phil65.cloud agentpool (tailnet WS)',
+    transport: 'websocket',
+    url: 'ws://srv2203323:8765',
+    hint: 'agentpool-acp.service on phil65-cloud (tailnet-only WebSocket, detached sessions)',
   },
 ]
 

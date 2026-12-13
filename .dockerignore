@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.repodeck-cache
+.tanstack
+.vscode
+node_modules
+dist
+README.md
+SPEC.md
+ROADMAP.md
+examples
+schema
