@@ -19,6 +19,8 @@ import {
   type DepUpdateMode,
 } from './deps'
 import { fetchForgeRepoDetail } from './forges'
+import { getQuotaOverview } from './quota'
+import { enqueueWorkItem, getWorkQueueOverview } from './queue'
 import {
   createAgentRun,
   getStoredRunner,
@@ -676,6 +678,88 @@ const TOOLS: McpToolDefinition[] = [
 
         return { run }
       })
+    },
+  },
+  {
+    name: 'repodeck_quota',
+    title: 'ACP Runner Quotas & Pacing',
+    description:
+      'Inspect ACP v2 plan quotas (5-hour and 7-day rolling windows, per-model limits, reset times) across enabled ACP runners plus the dry-run token-maxxing pacing verdict. Pass refresh=true to actively probe runners via ACP quota/status.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        refresh: {
+          type: 'boolean',
+          description: 'When true, actively probe ACP runners via quota/status instead of reading cached snapshots.',
+        },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    handler: async (args) => {
+      const overview = await getQuotaOverview({ refresh: boolArg(args, 'refresh') })
+      return {
+        checkedAt: overview.checkedAt,
+        policy: overview.policy,
+        verdicts: overview.verdicts,
+        snapshots: overview.snapshots,
+        historyPoints: overview.history.length,
+      }
+    },
+  },
+  {
+    name: 'repodeck_queue',
+    title: 'Deferred Work Queue',
+    description:
+      'List or enqueue deferred maintenance/sync tasks in RepoDeck’s work queue (for burning surplus quota later). Never executes tasks automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'add'],
+          description: 'Defaults to "list". Use "add" to enqueue a new deferred task.',
+        },
+        repo: { type: 'string', description: 'Canonical repoKey (e.g. "phil65/repodeck") when action="add".' },
+        title: { type: 'string', description: 'Short task title when action="add".' },
+        prompt: { type: 'string', description: 'Instructions for the agent when action="add".' },
+        priority: {
+          type: 'string',
+          enum: ['high', 'normal', 'low'],
+          description: 'Queue priority (default "normal").',
+        },
+        dedupeKey: { type: 'string', description: 'Optional deduplication key.' },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    handler: async (args) => {
+      const action = strArg(args, 'action') ?? 'list'
+      if (action === 'add') {
+        const repoKey = strArg(args, 'repo')
+        const title = strArg(args, 'title')
+        const prompt = strArg(args, 'prompt')
+        if (!repoKey || !title || !prompt) {
+          throw new Error('action="add" requires repo, title, and prompt')
+        }
+        const priorityRaw = strArg(args, 'priority')
+        const priority =
+          priorityRaw === 'high' || priorityRaw === 'low' ? priorityRaw : 'normal'
+        const res = await enqueueWorkItem({
+          source: 'manual',
+          repoKey,
+          title,
+          prompt,
+          priority,
+          dedupeKey: strArg(args, 'dedupeKey') ?? null,
+        })
+        return { item: res.item, deduplicated: res.deduplicated }
+      }
+      const q = await getWorkQueueOverview()
+      return {
+        queuedCount: q.items.filter((i) => i.status === 'queued').length,
+        items: q.items,
+        suggestedCandidatesCount: q.suggestions.filter((s) => !s.alreadyQueued).length,
+        suggestions: q.suggestions.slice(0, 15),
+      }
     },
   },
 ]

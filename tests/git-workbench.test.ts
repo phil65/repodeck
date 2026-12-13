@@ -145,13 +145,13 @@ describe('Git stashes & conventional commit auto-draft', () => {
   let tmpRoot = ''
   let tmpDataDir = ''
   let repoDir = ''
-  const origDataDir = process.env.REPODECK_DATA_DIR
+  const origCacheDir = process.env.REPODECK_CACHE_DIR
   const origMirror = process.env.REPODECK_MIRROR
 
   beforeAll(async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'repodeck-git-test-'))
     tmpDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'repodeck-git-data-'))
-    process.env.REPODECK_DATA_DIR = tmpDataDir
+    process.env.REPODECK_CACHE_DIR = tmpDataDir
     delete process.env.REPODECK_MIRROR
 
     repoDir = path.join(tmpRoot, 'sample-repo')
@@ -181,8 +181,8 @@ describe('Git stashes & conventional commit auto-draft', () => {
   })
 
   afterAll(async () => {
-    if (origDataDir === undefined) delete process.env.REPODECK_DATA_DIR
-    else process.env.REPODECK_DATA_DIR = origDataDir
+    if (origCacheDir === undefined) delete process.env.REPODECK_CACHE_DIR
+    else process.env.REPODECK_CACHE_DIR = origCacheDir
     if (origMirror !== undefined) process.env.REPODECK_MIRROR = origMirror
     await fs.rm(tmpRoot, { recursive: true, force: true })
     await fs.rm(tmpDataDir, { recursive: true, force: true })

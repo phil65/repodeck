@@ -217,6 +217,7 @@ export const dashboardViewSchema = z.enum([
   'overview',
   'activity',
   'git',
+  'quota',
   'graph',
   'deps',
   'watchers',

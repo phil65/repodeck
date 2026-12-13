@@ -1,0 +1,387 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import {
+  AcpClient,
+  createHttpSseTransport,
+  createWebSocketTransport,
+  type QuotaPool as AcpQuotaPool,
+} from 'acp-web'
+import { z } from 'zod'
+import { evaluateQuotaPolicy, extractPrimaryWindows } from '../lib/quota-policy'
+import {
+  DEFAULT_QUOTA_POLICY,
+  type QuotaHistoryPoint,
+  type QuotaOverviewResponse,
+  type QuotaPolicyConfig,
+  type QuotaPool,
+  type RunnerQuotaSnapshot,
+} from '../lib/quota-types'
+import { getCacheDir } from './config'
+import { atomicWriteJson, withFileLock } from './json-store'
+import {
+  loadStoredRunners,
+  resolveAcpBearerToken,
+  type StoredAcpRunner,
+} from './runners'
+
+const PROBE_TIMEOUT_MS = 10_000
+const HISTORY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+const HISTORY_MAX_POINTS = 1000
+const HISTORY_MIN_GAP_MS = 10 * 60 * 1000
+
+const quotaPolicySchema = z.object({
+  autoDispatch: z.boolean().default(false),
+  mode: z.enum(['pacing', 'end-of-window']).default('pacing'),
+  targetWeeklyPct: z.number().min(10).max(100).default(85),
+  shortWindowCeilingPct: z.number().min(10).max(95).default(65),
+  endWindowHours: z.number().min(1).max(168).default(24),
+  minSurplusPct: z.number().min(1).max(80).default(12),
+  maxRecommendedBatch: z.number().int().min(1).max(10).default(3),
+  pollIntervalMinutes: z.number().int().min(5).max(240).default(15),
+})
+
+interface PersistedQuotaState {
+  snapshots: Record<string, RunnerQuotaSnapshot>
+  history: QuotaHistoryPoint[]
+}
+
+function normalizePools(rawPools: readonly (AcpQuotaPool | QuotaPool)[]): QuotaPool[] {
+  return rawPools.map((p) => ({
+    poolId: p.poolId,
+    label: p.label ?? null,
+    description: p.description ?? null,
+    state: p.state ?? null,
+    meters: (p.meters ?? []).map((m) => ({
+      meterId: m.meterId,
+      label: m.label ?? null,
+      usedPercent: m.usedPercent ?? null,
+      used: m.used ?? null,
+      limit: m.limit ?? null,
+      remaining: m.remaining ?? null,
+      unit: m.unit ?? null,
+      window: m.window ?? null,
+      resetsAt: m.resetsAt ?? null,
+      status: m.status ?? null,
+    })),
+  }))
+}
+
+function getQuotaStatePath(): string {
+  return path.join(getCacheDir(), 'quota-state.json')
+}
+
+function getQuotaPolicyPath(): string {
+  return path.join(getCacheDir(), 'quota-policy.json')
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    promise.then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
+async function readQuotaState(): Promise<PersistedQuotaState> {
+  try {
+    const raw = await fs.readFile(getQuotaStatePath(), 'utf8')
+    const parsed = JSON.parse(raw) as Partial<PersistedQuotaState>
+    return {
+      snapshots:
+        parsed.snapshots && typeof parsed.snapshots === 'object' ? parsed.snapshots : {},
+      history: Array.isArray(parsed.history) ? parsed.history : [],
+    }
+  } catch {
+    return { snapshots: {}, history: [] }
+  }
+}
+
+function appendHistoryPoint(
+  history: QuotaHistoryPoint[],
+  snapshot: RunnerQuotaSnapshot,
+): QuotaHistoryPoint[] {
+  const cutoff = Date.now() - HISTORY_MAX_AGE_MS
+  const pruned = history.filter((pt) => {
+    const t = Date.parse(pt.timestamp)
+    return Number.isFinite(t) && t >= cutoff
+  })
+
+  if (snapshot.status !== 'ok' || !snapshot.checkedAt) {
+    return pruned.slice(-HISTORY_MAX_POINTS)
+  }
+
+  const { shortWindow, longWindow } = extractPrimaryWindows(
+    snapshot.pools,
+    Date.parse(snapshot.checkedAt),
+  )
+  if (!shortWindow && !longWindow) {
+    return pruned.slice(-HISTORY_MAX_POINTS)
+  }
+
+  const nextPoint: QuotaHistoryPoint = {
+    timestamp: snapshot.checkedAt,
+    runnerId: snapshot.runnerId,
+    shortUsedPct: shortWindow ? shortWindow.usedPercent : null,
+    longUsedPct: longWindow ? longWindow.usedPercent : null,
+    longResetsAt: longWindow?.resetsAt ?? null,
+  }
+
+  // Deduplicate rapid identical samples for the same runner
+  for (let i = pruned.length - 1; i >= 0; i--) {
+    const prev = pruned[i]!
+    if (prev.runnerId !== snapshot.runnerId) continue
+    const gapMs = Date.parse(nextPoint.timestamp) - Date.parse(prev.timestamp)
+    const shortDiff =
+      prev.shortUsedPct !== null && nextPoint.shortUsedPct !== null
+        ? Math.abs(prev.shortUsedPct - nextPoint.shortUsedPct)
+        : prev.shortUsedPct === nextPoint.shortUsedPct
+          ? 0
+          : 100
+    const longDiff =
+      prev.longUsedPct !== null && nextPoint.longUsedPct !== null
+        ? Math.abs(prev.longUsedPct - nextPoint.longUsedPct)
+        : prev.longUsedPct === nextPoint.longUsedPct
+          ? 0
+          : 100
+    if (
+      gapMs < HISTORY_MIN_GAP_MS &&
+      shortDiff < 1 &&
+      longDiff < 1 &&
+      prev.longResetsAt === nextPoint.longResetsAt
+    ) {
+      return pruned.slice(-HISTORY_MAX_POINTS)
+    }
+    break
+  }
+
+  pruned.push(nextPoint)
+  return pruned.slice(-HISTORY_MAX_POINTS)
+}
+
+export async function loadQuotaPolicy(): Promise<QuotaPolicyConfig> {
+  try {
+    const raw = await fs.readFile(getQuotaPolicyPath(), 'utf8')
+    const parsed = quotaPolicySchema.safeParse(JSON.parse(raw))
+    if (parsed.success) {
+      // Phase 1: keep autoDispatch disabled (preview & manual dispatch only)
+      return { ...parsed.data, autoDispatch: false }
+    }
+  } catch {
+    // Missing or invalid: fall back to defaults
+  }
+  return { ...DEFAULT_QUOTA_POLICY }
+}
+
+export async function saveQuotaPolicy(
+  patch: Partial<QuotaPolicyConfig>,
+): Promise<QuotaPolicyConfig> {
+  const current = await loadQuotaPolicy()
+  const merged = quotaPolicySchema.parse({
+    ...current,
+    ...patch,
+    autoDispatch: false,
+  })
+  await atomicWriteJson(getQuotaPolicyPath(), merged)
+  return merged
+}
+
+/**
+ * Probes a single ACP runner for `quota/status` (`initialize` -> `quota/status` -> `dispose()`).
+ * Creates no session and never modifies remote state.
+ */
+export async function probeAcpRunnerQuota(
+  runner: StoredAcpRunner,
+): Promise<RunnerQuotaSnapshot> {
+  const checkedAt = new Date().toISOString()
+  const token = resolveAcpBearerToken(runner)
+  const transport =
+    runner.transport === 'websocket'
+      ? createWebSocketTransport(runner.url)
+      : createHttpSseTransport(runner.url, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        })
+
+  const client = new AcpClient(transport, {
+    clientInfo: { name: 'repodeck-quota', version: '0.1.0' },
+  })
+
+  try {
+    const init = await withTimeout(client.initialize(), PROBE_TIMEOUT_MS, 'ACP initialize')
+    const agentName = init.info?.name ?? null
+    const agentVersion = init.info?.version ?? null
+
+    if (!client.supportsQuota) {
+      return {
+        runnerId: runner.id,
+        runnerLabel: runner.label,
+        transport: runner.transport,
+        status: 'unsupported',
+        agentName,
+        agentVersion,
+        pools: [],
+        checkedAt,
+        error: null,
+      }
+    }
+
+    const res = await withTimeout(client.quotaStatus(), PROBE_TIMEOUT_MS, 'ACP quota/status')
+    return {
+      runnerId: runner.id,
+      runnerLabel: runner.label,
+      transport: runner.transport,
+      status: 'ok',
+      agentName,
+      agentVersion,
+      pools: Array.isArray(res.pools) ? normalizePools(res.pools) : [],
+      checkedAt,
+      error: null,
+    }
+  } catch (err) {
+    return {
+      runnerId: runner.id,
+      runnerLabel: runner.label,
+      transport: runner.transport,
+      status: 'error',
+      agentName: null,
+      agentVersion: null,
+      pools: [],
+      checkedAt,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  } finally {
+    try {
+      client.dispose()
+    } catch {
+      // Ignore transport close errors
+    }
+  }
+}
+
+/**
+ * Probes all enabled ACP runners in parallel and persists latest snapshots + rolling history.
+ */
+export async function pollAllRunnerQuotas(): Promise<RunnerQuotaSnapshot[]> {
+  const stored = await loadStoredRunners()
+  const acpRunners = stored.filter(
+    (r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled,
+  )
+  if (acpRunners.length === 0) return []
+
+  const results = await Promise.all(acpRunners.map((r) => probeAcpRunnerQuota(r)))
+
+  await withFileLock(getQuotaStatePath(), async () => {
+    const state = await readQuotaState()
+    let history = state.history
+    for (const snap of results) {
+      state.snapshots[snap.runnerId] = snap
+      history = appendHistoryPoint(history, snap)
+    }
+    state.history = history
+    await atomicWriteJson(getQuotaStatePath(), state)
+  })
+
+  return results
+}
+
+/**
+ * Records a live `quota/status_update` snapshot received by an active browser `RunDrawer`
+ * session so RepoDeck stays fresh without redundant polling.
+ */
+export async function recordLiveRunnerQuota(
+  runnerId: string,
+  pools: readonly (AcpQuotaPool | QuotaPool)[],
+  agentInfo?: { name?: string | null; version?: string | null },
+): Promise<RunnerQuotaSnapshot | null> {
+  const stored = await loadStoredRunners()
+  const runner = stored.find(
+    (r): r is StoredAcpRunner => r.kind === 'acp' && r.id === runnerId,
+  )
+  if (!runner) return null
+
+  const snap: RunnerQuotaSnapshot = {
+    runnerId: runner.id,
+    runnerLabel: runner.label,
+    transport: runner.transport,
+    status: 'ok',
+    agentName: agentInfo?.name ?? null,
+    agentVersion: agentInfo?.version ?? null,
+    pools: normalizePools(pools),
+    checkedAt: new Date().toISOString(),
+    error: null,
+  }
+
+  await withFileLock(getQuotaStatePath(), async () => {
+    const state = await readQuotaState()
+    const prev = state.snapshots[runner.id]
+    if (!snap.agentName && prev?.agentName) snap.agentName = prev.agentName
+    if (!snap.agentVersion && prev?.agentVersion) snap.agentVersion = prev.agentVersion
+    state.snapshots[runner.id] = snap
+    state.history = appendHistoryPoint(state.history, snap)
+    await atomicWriteJson(getQuotaStatePath(), state)
+  })
+
+  return snap
+}
+
+/**
+ * Returns the combined quota overview (snapshots, dry-run pacing verdicts, history, policy).
+ * When `refresh` is true, actively probes all enabled ACP runners first.
+ */
+export async function getQuotaOverview(opts?: {
+  refresh?: boolean
+}): Promise<QuotaOverviewResponse> {
+  if (opts?.refresh) {
+    await pollAllRunnerQuotas()
+  }
+
+  const [stored, state, policy] = await Promise.all([
+    loadStoredRunners(),
+    readQuotaState(),
+    loadQuotaPolicy(),
+  ])
+
+  const acpRunners = stored.filter(
+    (r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled,
+  )
+
+  const snapshots: RunnerQuotaSnapshot[] = acpRunners.map((r) => {
+    const saved = state.snapshots[r.id]
+    if (saved) {
+      return {
+        ...saved,
+        runnerLabel: r.label,
+        transport: r.transport,
+      }
+    }
+    return {
+      runnerId: r.id,
+      runnerLabel: r.label,
+      transport: r.transport,
+      status: 'never_checked',
+      pools: [],
+      checkedAt: null,
+      error: null,
+    }
+  })
+
+  const nowMs = Date.now()
+  const verdicts = snapshots.map((s) => evaluateQuotaPolicy(s, policy, nowMs))
+  const activeIds = new Set(acpRunners.map((r) => r.id))
+  const history = state.history.filter((pt) => activeIds.has(pt.runnerId))
+
+  return {
+    snapshots,
+    verdicts,
+    history,
+    policy,
+    checkedAt: new Date(nowMs).toISOString(),
+  }
+}

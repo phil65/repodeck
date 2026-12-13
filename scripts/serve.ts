@@ -84,3 +84,26 @@ if (process.env.REPODECK_MIRROR === '1' && process.env.REPODECK_MIRROR_SYNC !== 
   setTimeout(() => void runMirror(), 1500)
   setInterval(() => void runMirror(), intervalMin * 60 * 1000)
 }
+
+// Optional passive read-only quota poller (never spawns runs; collects history for pacing curves)
+if (process.env.REPODECK_QUOTA_POLL !== '0') {
+  const quotaIntervalMin = Math.max(5, Number(process.env.REPODECK_QUOTA_POLL_INTERVAL_MIN ?? 15))
+  const { pollAllRunnerQuotas } = await import('../src/server/quota')
+
+  const pollQuotas = async () => {
+    try {
+      const res = await pollAllRunnerQuotas()
+      if (res.length > 0) {
+        const okCount = res.filter((r) => r.status === 'ok').length
+        console.log(
+          `[repodeck:quota] polled ${res.length} ACP runner(s) (${okCount} reported quota)`,
+        )
+      }
+    } catch (err) {
+      console.error('[repodeck:quota] poll error:', err)
+    }
+  }
+
+  setTimeout(() => void pollQuotas(), 4000)
+  setInterval(() => void pollQuotas(), quotaIntervalMin * 60 * 1000)
+}

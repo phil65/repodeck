@@ -190,6 +190,7 @@ export interface DispatchDraft {
   localPath?: string | null
   watcherId?: string | null
   taskId?: string | null
+  queueItemId?: string | null
   title: string
   prompt: string
 }

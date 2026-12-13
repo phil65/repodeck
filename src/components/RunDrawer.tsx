@@ -33,6 +33,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { recordLiveQuotaFn } from '../functions/quota'
 import {
   deleteAgentRunFn,
   getAgentRunsFn,
@@ -741,6 +742,25 @@ function AcpRunSessionView({
     sessionParams: run.acpCwd ? { cwd: run.acpCwd } : undefined,
   })
 
+  // Passively capture live ACP v2 quota snapshots into RepoDeck's quota tracker
+  const lastRecordedQuotaRef = useRef<string>('')
+  useEffect(() => {
+    if (!runner || !acp.quota) return
+    const key = JSON.stringify(acp.quota.pools)
+    if (key === lastRecordedQuotaRef.current) return
+    lastRecordedQuotaRef.current = key
+    void recordLiveQuotaFn({
+      data: {
+        runnerId: runner.id,
+        pools: acp.quota.pools,
+        agentName: acp.agentInfo?.name ?? null,
+        agentVersion: acp.agentInfo?.version ?? null,
+      },
+    })
+      .then(() => queryClient.invalidateQueries({ queryKey: ['quota-overview'] }))
+      .catch(() => {})
+  }, [runner, acp.quota, acp.agentInfo, queryClient])
+
   // Auto-send initial prompt once for freshly created runs
   useEffect(() => {
     if (!runner) return
@@ -806,6 +826,21 @@ function AcpRunSessionView({
         onElicitationRequest: handleElicitationRequest,
       })
       client.onElicitationComplete((n) => handleElicitationComplete(n.elicitationId))
+      client.onQuotaStatus((snap) => {
+        const key = JSON.stringify(snap.pools)
+        if (key === lastRecordedQuotaRef.current) return
+        lastRecordedQuotaRef.current = key
+        void recordLiveQuotaFn({
+          data: {
+            runnerId: runner.id,
+            pools: snap.pools,
+            agentName: client.agentInfo?.name ?? null,
+            agentVersion: client.agentInfo?.version ?? null,
+          },
+        })
+          .then(() => queryClient.invalidateQueries({ queryKey: ['quota-overview'] }))
+          .catch(() => {})
+      })
       resumedClientRef.current = client
       let sawRunningState = false
       const persistResumedIdle = (msgs: AcpUiMessage[]) => {

@@ -9,6 +9,7 @@ import {
   Clock,
   Cloud,
   FolderGit2,
+  Gauge,
   GitBranch,
   GitPullRequest,
   Layers,
@@ -35,6 +36,7 @@ import { DispatchModal } from '../components/DispatchModal'
 import { FilterBar } from '../components/FilterBar'
 import { GitWorkbench } from '../components/GitWorkbench'
 import { KpiStrip } from '../components/KpiStrip'
+import { QuotaQueueView } from '../components/QuotaQueueView'
 import { RepoDrawer } from '../components/RepoDrawer'
 import { RepoTable } from '../components/RepoTable'
 import { RunDrawer } from '../components/RunDrawer'
@@ -43,9 +45,15 @@ import { WatchersView } from '../components/WatchersView'
 import { WorkspacesModal } from '../components/WorkspacesModal'
 import { getActivitySnapshot, getDashboardSnapshot } from '../functions/dashboard'
 import { getOutdatedDepsSnapshot } from '../functions/deps'
+import {
+  getQuotaOverviewFn,
+  getWorkQueueFn,
+  markQueueItemStatusFn,
+} from '../functions/quota'
 import { getAgentRunsFn, getRunners } from '../functions/runners'
 import { getWatchersSnapshot } from '../functions/watchers'
 import { getFocusedRepoKeys } from '../lib/graph'
+import { formatDurationCompact } from '../lib/quota-policy'
 import { dashboardSearchSchema } from '../lib/types'
 import { cn, formatRelativeTime, parseCsvParam, toCsvParam } from '../lib/utils'
 import type { DispatchDraft } from '../lib/runner-types'
@@ -117,6 +125,34 @@ function DashboardPage() {
     queryFn: () => getOutdatedDepsSnapshot({ data: { force: false } }),
     staleTime: 10 * 60_000,
   })
+
+  const quotaQuery = useQuery({
+    queryKey: ['quota-overview'],
+    queryFn: () => getQuotaOverviewFn({ data: { refresh: false } }),
+    staleTime: 60_000,
+  })
+
+  const workQueueQuery = useQuery({
+    queryKey: ['work-queue'],
+    queryFn: () => getWorkQueueFn(),
+    staleTime: 30_000,
+  })
+
+  const primaryQuotaVerdict = useMemo(() => {
+    const verdicts = quotaQuery.data?.verdicts ?? []
+    return (
+      verdicts.find((v) => v.state === 'surplus_ready') ??
+      verdicts.find((v) => v.state === 'exhausted') ??
+      verdicts.find((v) => v.state === 'blocked_short_window') ??
+      verdicts.find((v) => v.shortWindow || v.longWindow) ??
+      null
+    )
+  }, [quotaQuery.data?.verdicts])
+
+  const queuedWorkCount = useMemo(
+    () => (workQueueQuery.data?.items ?? []).filter((i) => i.status === 'queued').length,
+    [workQueueQuery.data?.items],
+  )
 
   const activeView: DashboardView = search.view ?? 'overview'
 
@@ -345,6 +381,16 @@ function DashboardPage() {
         ]
       : []),
     {
+      id: 'quota',
+      label: 'Quota',
+      icon: <Gauge className="h-3.5 w-3.5" />,
+      badge: queuedWorkCount > 0 ? queuedWorkCount : undefined,
+      badgeTone:
+        primaryQuotaVerdict?.state === 'surplus_ready'
+          ? 'bg-emerald-500/25 text-emerald-200'
+          : 'bg-sky-500/20 text-sky-300',
+    },
+    {
       id: 'graph',
       label: 'Dep Graph',
       icon: <Network className="h-3.5 w-3.5" />,
@@ -476,6 +522,50 @@ function DashboardPage() {
 
           {/* Status & Refresh */}
           <div className="flex items-center gap-2 text-[11px]">
+            {primaryQuotaVerdict && (
+              <button
+                type="button"
+                onClick={() => updateSearch({ view: 'quota' })}
+                title={`${primaryQuotaVerdict.runnerLabel}: ${primaryQuotaVerdict.summary}`}
+                className={cn(
+                  'hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition xl:inline-flex',
+                  primaryQuotaVerdict.state === 'surplus_ready'
+                    ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : primaryQuotaVerdict.state === 'exhausted'
+                      ? 'border-rose-500/35 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                      : primaryQuotaVerdict.state === 'blocked_short_window'
+                        ? 'border-amber-500/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                        : 'border-white/10 bg-[#111622] text-slate-200 hover:border-white/20',
+                )}
+              >
+                <span
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    primaryQuotaVerdict.state === 'surplus_ready'
+                      ? 'bg-emerald-400'
+                      : primaryQuotaVerdict.state === 'exhausted'
+                        ? 'bg-rose-400'
+                        : primaryQuotaVerdict.state === 'blocked_short_window'
+                          ? 'bg-amber-400'
+                          : 'bg-sky-400',
+                  )}
+                />
+                {primaryQuotaVerdict.shortWindow && (
+                  <span>5h {Math.round(primaryQuotaVerdict.shortWindow.usedPercent)}%</span>
+                )}
+                {primaryQuotaVerdict.shortWindow && primaryQuotaVerdict.longWindow && (
+                  <span className="text-slate-500">·</span>
+                )}
+                {primaryQuotaVerdict.longWindow && (
+                  <span>
+                    7d {Math.round(primaryQuotaVerdict.longWindow.usedPercent)}%
+                    {primaryQuotaVerdict.longWindow.hoursToReset != null
+                      ? ` (${formatDurationCompact(primaryQuotaVerdict.longWindow.hoursToReset)})`
+                      : ''}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setRunDrawerOpen(true)}
@@ -581,52 +671,71 @@ function DashboardPage() {
           </div>
         )}
 
-        <KpiStrip
-          repos={structurallyFilteredRepos}
-          activeAttention={activeAttention}
-          isServerMirror={isServerMirror}
-          onToggleAttention={toggleAttention}
-          onClearAttention={() => updateSearch({ attention: undefined })}
-        />
+        {activeView !== 'quota' && (
+          <>
+            <KpiStrip
+              repos={structurallyFilteredRepos}
+              activeAttention={activeAttention}
+              isServerMirror={isServerMirror}
+              onToggleAttention={toggleAttention}
+              onClearAttention={() => updateSearch({ attention: undefined })}
+            />
 
-        <FilterBar
-          accounts={snapshot?.accounts ?? []}
-          selectedAccount={search.account}
-          stacks={snapshot?.stacks ?? []}
-          allRepos={allRepos}
-          selectedStack={search.stack}
-          selectedTechs={selectedTechs}
-          focusRepo={search.focus}
-          focusDir={focusDir}
-          attention={activeAttention}
-          scope={scope}
-          showArchived={showArchived}
-          query={queryText}
-          isServerMirror={isServerMirror}
-          onChangeAccount={(account) => updateSearch({ account })}
-          onChangeStack={(stack) => updateSearch({ stack })}
-          onToggleTech={toggleTech}
-          onChangeFocus={(focus, dir) =>
-            updateSearch({
-              focus,
-              dir: focus ? (dir ?? focusDir) : undefined,
-            })
-          }
-          onToggleAttention={toggleAttention}
-          onChangeScope={(nextScope) =>
-            updateSearch({ scope: nextScope === defaultScope ? undefined : nextScope })
-          }
-          onToggleArchived={() => updateSearch({ archived: !showArchived || undefined })}
-          onChangeQuery={(q) => updateSearch({ q: q || undefined })}
-          onResetAll={() =>
-            navigate({
-              search: { view: search.view },
-              replace: true,
-            })
-          }
-        />
+            <FilterBar
+              accounts={snapshot?.accounts ?? []}
+              selectedAccount={search.account}
+              stacks={snapshot?.stacks ?? []}
+              allRepos={allRepos}
+              selectedStack={search.stack}
+              selectedTechs={selectedTechs}
+              focusRepo={search.focus}
+              focusDir={focusDir}
+              attention={activeAttention}
+              scope={scope}
+              showArchived={showArchived}
+              query={queryText}
+              isServerMirror={isServerMirror}
+              onChangeAccount={(account) => updateSearch({ account })}
+              onChangeStack={(stack) => updateSearch({ stack })}
+              onToggleTech={toggleTech}
+              onChangeFocus={(focus, dir) =>
+                updateSearch({
+                  focus,
+                  dir: focus ? (dir ?? focusDir) : undefined,
+                })
+              }
+              onToggleAttention={toggleAttention}
+              onChangeScope={(nextScope) =>
+                updateSearch({ scope: nextScope === defaultScope ? undefined : nextScope })
+              }
+              onToggleArchived={() => updateSearch({ archived: !showArchived || undefined })}
+              onChangeQuery={(q) => updateSearch({ q: q || undefined })}
+              onResetAll={() =>
+                navigate({
+                  search: { view: search.view },
+                  replace: true,
+                })
+              }
+            />
+          </>
+        )}
 
         {/* Active View */}
+        {activeView === 'quota' && (
+          <QuotaQueueView
+            quota={quotaQuery.data}
+            queue={workQueueQuery.data}
+            repos={allRepos}
+            isLoadingQuota={quotaQuery.isLoading}
+            isLoadingQueue={workQueueQuery.isLoading}
+            onDispatch={(draft) => setDispatchDraft(draft)}
+            onOpenRun={(runId) => {
+              setActiveRunId(runId)
+              setRunDrawerOpen(true)
+            }}
+            onOpenRunnersSettings={() => setRunnersOpen(true)}
+          />
+        )}
         {activeView === 'overview' && (
           <RepoTable
             repos={filteredRepos}
@@ -791,6 +900,14 @@ function DashboardPage() {
         onClose={() => setDispatchDraft(null)}
         onOpenRunnersSettings={() => setRunnersOpen(true)}
         onLaunched={(run) => {
+          const queueItemId = dispatchDraft?.queueItemId
+          if (queueItemId) {
+            void markQueueItemStatusFn({
+              data: { id: queueItemId, status: 'dispatched', lastRunId: run.id },
+            }).then(() => {
+              queryClient.invalidateQueries({ queryKey: ['work-queue'] })
+            })
+          }
           setDispatchDraft(null)
           setActiveRunId(run.id)
           setRunDrawerOpen(true)
