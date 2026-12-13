@@ -215,6 +215,7 @@ export interface RepoDetail {
 
 export const dashboardViewSchema = z.enum([
   'overview',
+  'activity',
   'graph',
   'deps',
   'watchers',
@@ -224,6 +225,51 @@ export const dashboardViewSchema = z.enum([
   'issues',
 ])
 export type DashboardView = z.infer<typeof dashboardViewSchema>
+
+export type ActivityEventKind =
+  | 'commit'
+  | 'release'
+  | 'pr'
+  | 'issue'
+  | 'comment'
+  | 'ci'
+  | 'branch'
+  | 'agent_run'
+  | 'social'
+
+export interface ActivityCommitItem {
+  sha: string
+  message: string
+  url: string
+}
+
+export interface ActivityItem {
+  id: string
+  kind: ActivityEventKind
+  timestamp: string
+  repoKey: string | null
+  repoFullName: string
+  accountId: string | null
+  actor: string
+  isBot: boolean
+  action: string
+  title: string
+  subtitle?: string | null
+  url: string | null
+  ref?: string | null
+  tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'violet'
+  commits?: ActivityCommitItem[]
+  runId?: string
+  source: 'github_events' | 'snapshot' | 'agent_runs'
+}
+
+export interface ActivitySnapshot {
+  generatedAt: string
+  fromCache: boolean
+  events: ActivityItem[]
+  githubEventsCount: number
+  githubError: string | null
+}
 
 export const focusDirectionSchema = z.enum(['both', 'upstream', 'downstream'])
 export type FocusDirection = z.infer<typeof focusDirectionSchema>

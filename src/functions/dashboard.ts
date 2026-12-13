@@ -6,6 +6,7 @@ import {
   removeAccount,
   toggleAccountEnabled,
 } from '../server/accounts'
+import { collectActivitySnapshot } from '../server/activity'
 import { collectDashboardSnapshot } from '../server/collector'
 import { fetchForgeRepoDetail, rerunForgeWorkflow } from '../server/forges'
 import {
@@ -25,6 +26,18 @@ export const getDashboardSnapshot = createServerFn({ method: 'GET' })
   )
   .handler(async ({ data }) => {
     return collectDashboardSnapshot({ force: data?.force ?? false })
+  })
+
+export const getActivitySnapshot = createServerFn({ method: 'GET' })
+  .validator(
+    z
+      .object({
+        force: z.boolean().optional(),
+      })
+      .optional(),
+  )
+  .handler(async ({ data }) => {
+    return collectActivitySnapshot({ force: data?.force ?? false })
   })
 
 export const getRepoDetail = createServerFn({ method: 'GET' })

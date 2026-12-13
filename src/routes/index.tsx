@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Bot,
   CircleDot,
+  Clock,
   Cloud,
   FolderGit2,
   GitPullRequest,
@@ -26,6 +27,7 @@ import {
   PrFeedView,
   ReleasesFeedView,
 } from '../components/ActivityFeeds'
+import { ActivityTimelineView } from '../components/ActivityTimelineView'
 import { DepGraphView } from '../components/DepGraphView'
 import { DepsView } from '../components/DepsView'
 import { DispatchModal } from '../components/DispatchModal'
@@ -37,7 +39,7 @@ import { RunDrawer } from '../components/RunDrawer'
 import { RunnersModal } from '../components/RunnersModal'
 import { WatchersView } from '../components/WatchersView'
 import { WorkspacesModal } from '../components/WorkspacesModal'
-import { getDashboardSnapshot } from '../functions/dashboard'
+import { getActivitySnapshot, getDashboardSnapshot } from '../functions/dashboard'
 import { getOutdatedDepsSnapshot } from '../functions/deps'
 import { getAgentRunsFn, getRunners } from '../functions/runners'
 import { getWatchersSnapshot } from '../functions/watchers'
@@ -114,9 +116,19 @@ function DashboardPage() {
     staleTime: 10 * 60_000,
   })
 
+  const activeView: DashboardView = search.view ?? 'overview'
+
+  const activityQuery = useQuery({
+    queryKey: ['activity-snapshot'],
+    queryFn: () => getActivitySnapshot({ data: { force: false } }),
+    enabled: activeView === 'activity',
+    staleTime: 2 * 60_000,
+  })
+
   const snapshot = snapshotQuery.data
   const watchersSnapshot = watchersQuery.data
   const depsSnapshot = depsQuery.data
+  const activitySnapshot = activityQuery.data
 
   const updateSearch = (patch: Partial<DashboardSearch>) => {
     navigate({
@@ -133,7 +145,6 @@ function DashboardPage() {
   const hasLocalRepos = useMemo(() => allRepos.some((r) => r.local), [allRepos])
   const defaultScope: 'workspace' | 'all' = isServerMirror && !hasLocalRepos ? 'all' : 'workspace'
 
-  const activeView: DashboardView = search.view ?? 'overview'
   const scope = search.scope ?? defaultScope
   const showArchived = search.archived ?? false
   const showBots = search.bots ?? false
@@ -234,6 +245,10 @@ function DashboardPage() {
     try {
       const fresh = await getDashboardSnapshot({ data: { force: true } })
       queryClient.setQueryData(['dashboard-snapshot'], fresh)
+      if (activeView === 'activity') {
+        const freshActivity = await getActivitySnapshot({ data: { force: true } })
+        queryClient.setQueryData(['activity-snapshot'], freshActivity)
+      }
     } finally {
       setIsForceRefreshing(false)
     }
@@ -304,6 +319,11 @@ function DashboardPage() {
       label: 'Overview',
       icon: <LayoutGrid className="h-3.5 w-3.5" />,
       badge: filteredRepos.length,
+    },
+    {
+      id: 'activity',
+      label: 'Activity',
+      icon: <Clock className="h-3.5 w-3.5" />,
     },
     {
       id: 'graph',
@@ -597,6 +617,22 @@ function DashboardPage() {
             onSelectStack={(stack) =>
               updateSearch({ stack: search.stack === stack ? undefined : stack })
             }
+          />
+        )}
+
+        {activeView === 'activity' && (
+          <ActivityTimelineView
+            repos={filteredRepos}
+            allRepos={allRepos}
+            snapshot={activitySnapshot}
+            isLoading={activityQuery.isLoading}
+            showBots={showBots}
+            onToggleBots={() => updateSearch({ bots: !showBots || undefined })}
+            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onOpenRun={(runId) => {
+              setActiveRunId(runId)
+              setRunDrawerOpen(true)
+            }}
           />
         )}
 
