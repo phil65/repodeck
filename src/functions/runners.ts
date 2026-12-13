@@ -32,6 +32,7 @@ import {
   launchT3Thread,
   pairT3Environment,
   pollT3Thread,
+  respondT3PendingRequest,
   revokeT3Token,
   sendT3ThreadMessage,
   type T3McpSession,
@@ -557,6 +558,37 @@ export const sendT3FollowUpFn = createServerFn({ method: 'POST' })
       t3RunId: res.runId ?? run.t3RunId,
       error: null,
     })
+  })
+
+export const respondT3QuestionFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      runId: z.string().min(1),
+      requestId: z.string().min(1),
+      answers: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const runs = await loadAgentRuns()
+    const run = runs.find((r) => r.id === data.runId)
+    if (!run || run.runnerKind !== 't3' || !run.t3ThreadId) {
+      throw new Error('T3 run not found')
+    }
+    const runner = await getStoredRunner(run.runnerId)
+    if (!runner || runner.kind !== 't3') {
+      throw new Error('T3 runner not found')
+    }
+    const isHub = !run.t3EnvironmentId || run.t3EnvironmentId === runner.environmentId
+    await withFreshT3Session(runner, (session) =>
+      respondT3PendingRequest(session, {
+        environmentId: run.t3EnvironmentId,
+        isHub,
+        threadId: run.t3ThreadId!,
+        requestId: data.requestId,
+        answers: data.answers,
+      }),
+    )
+    return updateAgentRun(run.id, { status: 'running', error: null })
   })
 
 export const interruptT3RunFn = createServerFn({ method: 'POST' })

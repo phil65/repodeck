@@ -895,15 +895,87 @@ export async function pollT3Thread(
     }
   })
 
-  const rawPending = ((pendingRaw as Record<string, unknown>).requests ??
-    (pendingRaw as Record<string, unknown>).items ??
-    (pendingRaw as Record<string, unknown>).questions ??
-    []) as Array<Record<string, unknown>>
-  const pendingQuestions: T3PendingQuestion[] = rawPending.map((q, idx) => ({
-    id: asString(q.id) ?? asString(q.requestId) ?? `q-${idx}`,
-    prompt: asString(q.prompt) ?? asString(q.question) ?? asString(q.title),
-    kind: asString(q.kind) ?? asString(q.type),
-  }))
+  const pendingObj = (pendingRaw ?? {}) as Record<string, unknown>
+  const requestIds: string[] = Array.isArray(pendingObj.requestIds)
+    ? pendingObj.requestIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
+    : []
+
+  const pendingQuestions: T3PendingQuestion[] = []
+  if (requestIds.length > 0) {
+    const readResults = await Promise.all(
+      requestIds.slice(0, 10).map(async (requestId) => {
+        try {
+          const detail = await session.callTool<Record<string, unknown>>(
+            't3_pending_request',
+            { ...baseArgs, action: 'read', requestId },
+            10_000,
+          )
+          const rawQs = Array.isArray(detail.questions)
+            ? (detail.questions as Array<Record<string, unknown>>)
+            : []
+          const questions = rawQs
+            .map((q) => {
+              const qId = asString(q.id)
+              const qText = asString(q.question) ?? asString(q.prompt) ?? ''
+              if (!qId) return null
+              const rawOpts = Array.isArray(q.options)
+                ? (q.options as Array<Record<string, unknown>>)
+                : []
+              const options = rawOpts
+                .map((o) => {
+                  const label = asString(o.label) ?? asString(o.title) ?? asString(o.value)
+                  if (!label) return null
+                  return {
+                    label,
+                    description: asString(o.description),
+                    value: asString(o.value),
+                  }
+                })
+                .filter((x): x is NonNullable<typeof x> => x !== null)
+              return {
+                id: qId,
+                header: asString(q.header),
+                question: qText,
+                options,
+                multiSelect: q.multiSelect === true,
+                allowCustomAnswer: q.allowCustomAnswer !== false,
+                initialAnswer: asString(q.initialAnswer),
+                required: q.required !== false,
+              }
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+          return {
+            id: requestId,
+            questions,
+            prompt: questions[0]?.question ?? requestId,
+            kind: 'user_input',
+          } satisfies T3PendingQuestion
+        } catch {
+          return {
+            id: requestId,
+            questions: [],
+            prompt: requestId,
+            kind: 'user_input',
+          } satisfies T3PendingQuestion
+        }
+      }),
+    )
+    pendingQuestions.push(...readResults)
+  } else {
+    const rawPending = (pendingObj.requests ??
+      pendingObj.items ??
+      pendingObj.questions ??
+      []) as Array<Record<string, unknown>>
+    for (let idx = 0; idx < rawPending.length; idx++) {
+      const q = rawPending[idx]
+      pendingQuestions.push({
+        id: asString(q.id) ?? asString(q.requestId) ?? `q-${idx}`,
+        questions: [],
+        prompt: asString(q.prompt) ?? asString(q.question) ?? asString(q.title),
+        kind: asString(q.kind) ?? asString(q.type),
+      })
+    }
+  }
 
   return {
     threadStatus,
@@ -933,6 +1005,28 @@ export async function sendT3ThreadMessage(
   }
   const raw = await session.callTool<Record<string, unknown>>('t3_thread_send', args, 30_000)
   return { runId: asString(raw.runId) }
+}
+
+export async function respondT3PendingRequest(
+  session: T3McpSession,
+  opts: {
+    environmentId?: string | null
+    isHub?: boolean
+    threadId: string
+    requestId: string
+    answers: Record<string, string | string[]>
+  },
+): Promise<void> {
+  const args: Record<string, unknown> = {
+    action: 'respond',
+    threadId: opts.threadId,
+    requestId: opts.requestId,
+    answers: opts.answers,
+  }
+  if (opts.environmentId && !opts.isHub) {
+    args.environmentId = opts.environmentId
+  }
+  await session.callTool('t3_pending_request', args, 20_000)
 }
 
 export async function interruptT3Thread(

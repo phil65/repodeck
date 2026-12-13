@@ -37,15 +37,23 @@ import {
   getRunners,
   interruptT3RunFn,
   pollT3RunFn,
+  respondT3QuestionFn,
   sendT3FollowUpFn,
   updateAgentRunFn,
 } from '../functions/runners'
+import {
+  isSafeHttpUrl,
+  wrapTransportWithElicitation,
+  type CreateElicitationRequest,
+  type CreateElicitationResponse,
+} from '../lib/acp-elicitation'
 import { cn, formatRelativeTime } from '../lib/utils'
 import type {
   AcpRunnerSummary,
   AgentRunRecord,
   AgentRunStatus,
   RunnerSummary,
+  T3PendingQuestion,
 } from '../lib/runner-types'
 
 interface RunDrawerProps {
@@ -59,6 +67,408 @@ interface PendingPermission {
   id: string
   request: RequestPermissionRequest
   resolve: (res: RequestPermissionResponse) => void
+}
+
+interface PendingElicitation {
+  id: string
+  request: CreateElicitationRequest
+  resolve: (res: CreateElicitationResponse) => void
+}
+
+function AcpElicitationCard({
+  item,
+  onResolve,
+}: {
+  item: PendingElicitation
+  onResolve: (id: string, res: CreateElicitationResponse) => void
+}) {
+  const req = item.request
+  const [values, setValues] = useState<Record<string, unknown>>(() => {
+    if (req.mode !== 'form') return {}
+    const init: Record<string, unknown> = {}
+    for (const [k, prop] of Object.entries(req.requestedSchema?.properties ?? {})) {
+      if (prop.default !== undefined) {
+        init[k] = prop.default
+      } else if (prop.type === 'boolean') {
+        init[k] = false
+      } else if (prop.type === 'array') {
+        init[k] = []
+      } else if (prop.oneOf && prop.oneOf.length > 0) {
+        init[k] = prop.oneOf[0].const
+      } else if (prop.enum && prop.enum.length > 0) {
+        init[k] = prop.enum[0]
+      } else {
+        init[k] = ''
+      }
+    }
+    return init
+  })
+
+  if (req.mode === 'url') {
+    const safe = isSafeHttpUrl(req.url)
+    return (
+      <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs">
+        <div className="flex items-center gap-2 font-semibold text-sky-200">
+          <ExternalLink className="h-4 w-4 text-sky-400" />
+          External Action Required
+        </div>
+        <p className="mt-1 text-slate-200">{req.message}</p>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          {safe ? (
+            <a
+              href={req.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md bg-sky-500/25 px-3 py-1.5 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/35"
+            >
+              <ExternalLink className="h-3 w-3" />
+              Open Link
+            </a>
+          ) : (
+            <span className="font-mono text-[11px] text-rose-300">
+              Blocked non-HTTP URL: {req.url}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => onResolve(item.id, { action: 'accept' })}
+            className="rounded-md bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/35"
+          >
+            Continue
+          </button>
+          <button
+            type="button"
+            onClick={() => onResolve(item.id, { action: 'decline' })}
+            className="rounded-md bg-rose-500/20 px-2.5 py-1.5 text-[11px] text-rose-200 hover:bg-rose-500/30"
+          >
+            Decline
+          </button>
+          <button
+            type="button"
+            onClick={() => onResolve(item.id, { action: 'cancel' })}
+            className="rounded-md bg-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-white/15"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const entries = Object.entries(req.requestedSchema?.properties ?? {})
+  const requiredSet = new Set(req.requestedSchema?.required ?? [])
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    const content: Record<string, unknown> = {}
+    for (const [k, prop] of entries) {
+      const raw = values[k]
+      if (prop.type === 'integer' || prop.type === 'number') {
+        if (raw !== '' && raw !== undefined && raw !== null) {
+          const n = Number(raw)
+          if (Number.isFinite(n)) content[k] = prop.type === 'integer' ? Math.trunc(n) : n
+        }
+      } else {
+        content[k] = raw
+      }
+    }
+    onResolve(item.id, { action: 'accept', content })
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-3 rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs"
+    >
+      <div>
+        <div className="flex items-center gap-2 font-semibold text-sky-200">
+          <Bot className="h-4 w-4 text-sky-400" />
+          {req.requestedSchema?.title ?? 'Agent Input Requested'}
+        </div>
+        <p className="mt-1 text-slate-200">{req.message}</p>
+      </div>
+
+      <div className="space-y-2.5">
+        {entries.map(([key, prop]) => {
+          const label = prop.title ?? key
+          const isReq = requiredSet.has(key)
+
+          if (prop.type === 'boolean') {
+            return (
+              <label key={key} className="flex cursor-pointer items-center gap-2 text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={Boolean(values[key])}
+                  onChange={(e) => setValues((p) => ({ ...p, [key]: e.target.checked }))}
+                  className="accent-sky-500"
+                />
+                <span className="font-medium">{label}</span>
+                {prop.description && (
+                  <span className="text-[11px] text-slate-400">— {prop.description}</span>
+                )}
+              </label>
+            )
+          }
+
+          if (prop.type === 'array' && prop.items) {
+            const multiOpts: Array<{ value: string; label: string }> = prop.items.anyOf
+              ? prop.items.anyOf.map((o) => ({ value: o.const, label: o.title }))
+              : (prop.items.enum ?? []).map((v) => ({ value: v, label: v }))
+            const selected = Array.isArray(values[key]) ? (values[key] as string[]) : []
+            return (
+              <div key={key} className="space-y-1">
+                <div className="text-[11px] font-medium text-slate-200">
+                  {label}
+                  {isReq && <span className="ml-0.5 text-rose-400">*</span>}
+                </div>
+                {prop.description && (
+                  <p className="text-[10px] text-slate-400">{prop.description}</p>
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {multiOpts.map((opt) => {
+                    const active = selected.includes(opt.value)
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          setValues((p) => ({
+                            ...p,
+                            [key]: active
+                              ? selected.filter((v) => v !== opt.value)
+                              : [...selected, opt.value],
+                          }))
+                        }
+                        className={cn(
+                          'rounded-md border px-2 py-1 text-[11px] transition',
+                          active
+                            ? 'border-sky-400/60 bg-sky-500/25 text-white'
+                            : 'border-white/10 bg-[#0b0e14] text-slate-300 hover:border-white/20',
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          }
+
+          if ((prop.oneOf && prop.oneOf.length > 0) || (prop.enum && prop.enum.length > 0)) {
+            const opts = prop.oneOf
+              ? prop.oneOf.map((o) => ({ value: o.const, label: o.title }))
+              : (prop.enum ?? []).map((v) => ({ value: v, label: v }))
+            return (
+              <div key={key} className="space-y-1">
+                <label className="block text-[11px] font-medium text-slate-200">
+                  {label}
+                  {isReq && <span className="ml-0.5 text-rose-400">*</span>}
+                </label>
+                {prop.description && (
+                  <p className="text-[10px] text-slate-400">{prop.description}</p>
+                )}
+                <select
+                  value={String(values[key] ?? '')}
+                  onChange={(e) => setValues((p) => ({ ...p, [key]: e.target.value }))}
+                  className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
+                >
+                  {opts.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )
+          }
+
+          const inputType =
+            prop.type === 'number' || prop.type === 'integer'
+              ? 'number'
+              : prop.format === 'email'
+                ? 'email'
+                : prop.format === 'uri'
+                  ? 'url'
+                  : prop.format === 'date'
+                    ? 'date'
+                    : 'text'
+
+          return (
+            <div key={key} className="space-y-1">
+              <label className="block text-[11px] font-medium text-slate-200">
+                {label}
+                {isReq && <span className="ml-0.5 text-rose-400">*</span>}
+              </label>
+              {prop.description && <p className="text-[10px] text-slate-400">{prop.description}</p>}
+              <input
+                type={inputType}
+                required={isReq}
+                min={prop.minimum ?? undefined}
+                max={prop.maximum ?? undefined}
+                step={prop.type === 'integer' ? 1 : undefined}
+                value={String(values[key] ?? '')}
+                onChange={(e) => setValues((p) => ({ ...p, [key]: e.target.value }))}
+                className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
+              />
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 pt-1">
+        <button
+          type="submit"
+          className="rounded-md bg-emerald-500/25 px-3 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/35"
+        >
+          Submit
+        </button>
+        <button
+          type="button"
+          onClick={() => onResolve(item.id, { action: 'decline' })}
+          className="rounded-md bg-rose-500/20 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-500/30"
+        >
+          Decline
+        </button>
+        <button
+          type="button"
+          onClick={() => onResolve(item.id, { action: 'cancel' })}
+          className="rounded-md bg-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/15"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function T3PendingQuestionCard({
+  pending,
+  isSubmitting,
+  onSubmit,
+}: {
+  pending: T3PendingQuestion
+  isSubmitting: boolean
+  onSubmit: (requestId: string, answers: Record<string, string | string[]>) => void
+}) {
+  const [answers, setAnswers] = useState<Record<string, string | string[]>>(() => {
+    const init: Record<string, string | string[]> = {}
+    for (const q of pending.questions) {
+      if (q.multiSelect) {
+        init[q.id] = []
+      } else if (q.initialAnswer != null) {
+        init[q.id] = q.initialAnswer
+      } else if (q.options.length > 0) {
+        init[q.id] = q.options[0].value ?? q.options[0].label
+      } else {
+        init[q.id] = ''
+      }
+    }
+    return init
+  })
+
+  if (pending.questions.length === 0) {
+    return (
+      <div className="mt-1.5 text-[11px] text-amber-100/80">
+        • {pending.prompt ?? pending.id}
+      </div>
+    )
+  }
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    onSubmit(pending.id, answers)
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="mt-2.5 space-y-2.5 rounded-lg border border-amber-400/25 bg-[#0b0e14]/80 p-3"
+    >
+      {pending.questions.map((q) => {
+        const cur = answers[q.id]
+        const selectedArr = Array.isArray(cur) ? cur : []
+        const selectedStr = typeof cur === 'string' ? cur : ''
+
+        return (
+          <div key={q.id} className="space-y-1.5">
+            {q.header && (
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                {q.header}
+              </div>
+            )}
+            <p className="text-xs font-medium text-slate-100">{q.question}</p>
+
+            {q.options.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {q.options.map((opt) => {
+                  const ansVal = opt.value ?? opt.label
+                  const active = q.multiSelect
+                    ? selectedArr.includes(ansVal)
+                    : selectedStr === ansVal
+                  return (
+                    <button
+                      key={ansVal}
+                      type="button"
+                      onClick={() => {
+                        setAnswers((prev) => ({
+                          ...prev,
+                          [q.id]: q.multiSelect
+                            ? active
+                              ? selectedArr.filter((v) => v !== ansVal)
+                              : [...selectedArr, ansVal]
+                            : ansVal,
+                        }))
+                      }}
+                      title={opt.description ?? undefined}
+                      className={cn(
+                        'rounded-md border px-2.5 py-1 text-left text-[11px] transition',
+                        active
+                          ? 'border-violet-400/60 bg-violet-500/25 text-white'
+                          : 'border-white/10 bg-[#111622] text-slate-300 hover:border-white/20',
+                      )}
+                    >
+                      <div className="font-medium">{opt.label}</div>
+                      {opt.description && (
+                        <div className="text-[10px] text-slate-400">{opt.description}</div>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {(q.allowCustomAnswer || q.options.length === 0) && !q.multiSelect && (
+              <input
+                type="text"
+                value={selectedStr}
+                onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                placeholder={
+                  q.options.length > 0 ? 'Or type a custom answer…' : 'Type your answer…'
+                }
+                className="w-full rounded-md border border-white/10 bg-[#111622] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-500/50"
+              />
+            )}
+          </div>
+        )
+      })}
+
+      <div className="flex justify-end">
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="inline-flex items-center gap-1.5 rounded-md bg-violet-500/25 px-3 py-1 text-[11px] font-semibold text-violet-100 ring-1 ring-violet-400/40 hover:bg-violet-500/35 disabled:opacity-50"
+        >
+          {isSubmitting ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Send className="h-3 w-3" />
+          )}
+          Send Answer to T3
+        </button>
+      </div>
+    </form>
+  )
 }
 
 export function RunStatusBadge({ status }: { status: AgentRunStatus }) {
@@ -198,6 +608,7 @@ function AcpRunSessionView({
   const queryClient = useQueryClient()
   const [followUp, setFollowUp] = useState('')
   const [pendingPerms, setPendingPerms] = useState<PendingPermission[]>([])
+  const [pendingElicits, setPendingElicits] = useState<PendingElicitation[]>([])
   const [openThoughts, setOpenThoughts] = useState<Record<string, boolean>>({})
   const [resumedState, setResumedState] = useState<{
     status: 'idle' | 'connecting' | 'ready' | 'streaming' | 'error'
@@ -233,15 +644,50 @@ function AcpRunSessionView({
     })
   }
 
+  const handleElicitationRequest = useCallback(
+    (request: CreateElicitationRequest): Promise<CreateElicitationResponse> => {
+      return new Promise<CreateElicitationResponse>((resolve) => {
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+        setPendingElicits((prev) => [...prev, { id, request, resolve }])
+      })
+    },
+    [],
+  )
+
+  const handleElicitationComplete = useCallback((elicitationId: string) => {
+    setPendingElicits((prev) =>
+      prev.filter((item) => {
+        if (item.request.mode === 'url' && item.request.elicitationId === elicitationId) {
+          item.resolve({ action: 'accept' })
+          return false
+        }
+        return true
+      }),
+    )
+  }, [])
+
+  const resolveElicitation = (elicitId: string, response: CreateElicitationResponse) => {
+    setPendingElicits((prev) => {
+      const target = prev.find((e) => e.id === elicitId)
+      if (target) target.resolve(response)
+      return prev.filter((e) => e.id !== elicitId)
+    })
+  }
+
   const createTransport = useCallback(() => {
     if (!runner) {
       throw new Error('Associated ACP runner was deleted')
     }
-    if (runner.transport === 'websocket') {
-      return createWebSocketTransport(runner.url)
-    }
-    return createHttpSseTransport(`/api/acp-proxy?runnerId=${encodeURIComponent(runner.id)}`)
-  }, [runner])
+    const raw =
+      runner.transport === 'websocket'
+        ? createWebSocketTransport(runner.url)
+        : createHttpSseTransport(`/api/acp-proxy?runnerId=${encodeURIComponent(runner.id)}`)
+    return wrapTransportWithElicitation(
+      raw,
+      handleElicitationRequest,
+      handleElicitationComplete,
+    )
+  }, [runner, handleElicitationRequest, handleElicitationComplete])
 
   const acp = useAcpSession({
     createTransport,
@@ -357,7 +803,7 @@ function AcpRunSessionView({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [acp.messages, resumedState.messages, pendingPerms.length])
+  }, [acp.messages, resumedState.messages, pendingPerms.length, pendingElicits.length])
 
   const modelOption = useMemo(
     () => acp.configOptions.find((o) => o.configId === 'model' || o.category === 'model'),
@@ -683,6 +1129,11 @@ function AcpRunSessionView({
           </div>
         ))}
 
+        {/* Interactive ACP v2 elicitation cards (form & URL) */}
+        {pendingElicits.map((item) => (
+          <AcpElicitationCard key={item.id} item={item} onResolve={resolveElicitation} />
+        ))}
+
         {/* Interactive ACP permission approval cards */}
         {pendingPerms.map((perm) => (
           <div
@@ -841,6 +1292,17 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
     },
   })
 
+  const respondQuestionMutation = useMutation({
+    mutationFn: (vars: { requestId: string; answers: Record<string, string | string[]> }) =>
+      respondT3QuestionFn({
+        data: { runId: run.id, requestId: vars.requestId, answers: vars.answers },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
+      queryClient.invalidateQueries({ queryKey: ['t3-run-poll', run.id] })
+    },
+  })
+
   const data = pollQuery.data
   const displayRun = data?.run ?? run
 
@@ -923,9 +1385,14 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
             )}
           </div>
           {data.pendingQuestions.map((q) => (
-            <div key={q.id} className="mt-1 text-[11px] text-amber-100/80">
-              • {q.prompt ?? q.id}
-            </div>
+            <T3PendingQuestionCard
+              key={q.id}
+              pending={q}
+              isSubmitting={respondQuestionMutation.isPending}
+              onSubmit={(requestId, answers) =>
+                respondQuestionMutation.mutate({ requestId, answers })
+              }
+            />
           ))}
         </div>
       )}

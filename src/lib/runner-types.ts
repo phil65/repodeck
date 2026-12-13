@@ -139,8 +139,26 @@ export interface T3ThreadItemSummary {
   createdAt?: string | null
 }
 
+export interface T3QuestionOption {
+  label: string
+  description?: string | null
+  value?: string | null
+}
+
+export interface T3QuestionItem {
+  id: string
+  header?: string | null
+  question: string
+  options: T3QuestionOption[]
+  multiSelect: boolean
+  allowCustomAnswer: boolean
+  initialAnswer?: string | null
+  required: boolean
+}
+
 export interface T3PendingQuestion {
   id: string
+  questions: T3QuestionItem[]
   prompt?: string | null
   kind?: string | null
 }
