@@ -1,6 +1,10 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import { collectOutdatedDepsSnapshot, runSolverDryRun } from '../server/deps'
+import {
+  collectOutdatedDepsSnapshot,
+  runDepUpdate,
+  runSolverDryRun,
+} from '../server/deps'
 
 export const getOutdatedDepsSnapshot = createServerFn({ method: 'GET' })
   .validator(
@@ -23,4 +27,23 @@ export const triggerSolverDryRun = createServerFn({ method: 'POST' })
   )
   .handler(async ({ data }) => {
     return runSolverDryRun(data)
+  })
+
+export const triggerDepUpdate = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({
+      repoKey: z.string().min(1),
+      ecosystem: z.enum(['pypi', 'crates', 'npm']),
+      mode: z.enum(['in-range', 'latest']).optional(),
+      packageName: z.string().min(1).optional(),
+      targetVersion: z.string().min(1).optional(),
+      group: z.enum(['runtime', 'dev', 'optional', 'peer', 'build']).optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const result = await runDepUpdate(data)
+    const snapshot = result.ok
+      ? await collectOutdatedDepsSnapshot({ refreshLockfiles: true })
+      : null
+    return { result, snapshot }
   })

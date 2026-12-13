@@ -531,9 +531,11 @@ async function runPool<T, R>(
 
 export async function collectOutdatedDepsSnapshot(options?: {
   force?: boolean
+  /** Re-read local manifests/lockfiles without re-fetching fresh registry entries. */
+  refreshLockfiles?: boolean
 }): Promise<OutdatedDepsSnapshot> {
   const cacheKey = 'outdated_deps_snapshot_v1'
-  if (!options?.force) {
+  if (!options?.force && !options?.refreshLockfiles) {
     const cached = await readCache<OutdatedDepsSnapshot>(cacheKey, DEPS_SNAPSHOT_TTL_MS)
     if (cached?.isFresh) {
       return { ...cached.data, fromCache: true }
@@ -750,6 +752,125 @@ export async function runSolverDryRun(params: {
     exitCode,
     durationMs: Date.now() - t0,
     output: output.slice(-12_000),
+    ranAt: new Date().toISOString(),
+  }
+}
+
+export type DepUpdateMode = 'in-range' | 'latest'
+
+export interface DepUpdateResult {
+  repoKey: string
+  ecosystem: DepEcosystem
+  packageName: string | null
+  mode: DepUpdateMode
+  cmd: string
+  ok: boolean
+  exitCode: number
+  durationMs: number
+  output: string
+  changedFiles: string[]
+  ranAt: string
+}
+
+const SAFE_PKG_NAME_RE = /^[@a-zA-Z0-9][@a-zA-Z0-9._/-]*$/
+const SAFE_VERSION_RE = /^[0-9][0-9A-Za-z.+-]*$/
+
+export async function runDepUpdate(params: {
+  repoKey: string
+  ecosystem: DepEcosystem
+  mode?: DepUpdateMode
+  packageName?: string
+  targetVersion?: string
+  group?: DepGroup
+}): Promise<DepUpdateResult> {
+  const workspaceRoot = getWorkspaceRoot()
+  const repoPath = path.join(workspaceRoot, path.basename(params.repoKey))
+  const mode: DepUpdateMode = params.mode ?? 'in-range'
+  const pkg = params.packageName?.trim() || null
+  const ver = params.targetVersion?.trim() || null
+
+  if (pkg && !SAFE_PKG_NAME_RE.test(pkg)) {
+    throw new Error(`Invalid package name: ${pkg}`)
+  }
+  if (ver && !SAFE_VERSION_RE.test(ver)) {
+    throw new Error(`Invalid target version: ${ver}`)
+  }
+
+  let bin: string
+  let args: string[]
+
+  if (params.ecosystem === 'pypi') {
+    bin = 'uv'
+    if (pkg && mode === 'latest' && ver && params.group !== 'optional') {
+      args = ['add']
+      if (params.group === 'dev') args.push('--dev')
+      args.push(`${pkg}>=${ver}`)
+    } else if (pkg) {
+      args = ['lock', '--refresh-package', pkg, '--upgrade-package', pkg]
+    } else {
+      args = ['lock', '--upgrade']
+    }
+  } else if (params.ecosystem === 'crates') {
+    bin = 'cargo'
+    if (pkg && mode === 'latest' && ver) {
+      args = ['add']
+      if (params.group === 'dev') args.push('--dev')
+      else if (params.group === 'build') args.push('--build')
+      args.push(`${pkg}@${ver}`)
+    } else if (pkg) {
+      args = ['update', '-p', pkg]
+    } else {
+      args = ['update']
+    }
+  } else {
+    bin = 'bun'
+    args = ['update']
+    if (mode === 'latest') args.push('--latest')
+    if (pkg) args.push(pkg)
+  }
+
+  const cmd = [bin, ...args].join(' ')
+  const t0 = Date.now()
+  let exitCode = 0
+  let output = ''
+
+  try {
+    const { stdout, stderr } = await execFileAsync(bin, args, {
+      cwd: repoPath,
+      timeout: 120_000,
+      maxBuffer: 8 * 1024 * 1024,
+    })
+    output = [stdout, stderr].filter(Boolean).join('\n').trim()
+  } catch (err: any) {
+    exitCode = typeof err?.code === 'number' ? err.code : 1
+    output = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join('\n').trim()
+  }
+
+  let changedFiles: string[] = []
+  try {
+    const { stdout } = await execFileAsync('git', ['status', '--porcelain'], {
+      cwd: repoPath,
+      timeout: 5_000,
+    })
+    changedFiles = stdout
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+  } catch {
+    // ignore
+  }
+
+  return {
+    repoKey: params.repoKey,
+    ecosystem: params.ecosystem,
+    packageName: pkg,
+    mode,
+    cmd,
+    ok: exitCode === 0,
+    exitCode,
+    durationMs: Date.now() - t0,
+    output: output.slice(-12_000),
+    changedFiles,
     ranAt: new Date().toISOString(),
   }
 }
