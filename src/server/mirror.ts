@@ -1,7 +1,7 @@
 /**
  * Lightweight shallow workspace mirror for server deployments (`REPODECK_MIRROR=1`).
  *
- * Keeps `--depth=1` clones of enabled non-archived forge repos under `REPODECK_ROOT`
+ * Keeps `--depth=1` clones of enabled forge repos (not archived, not hidden) under `REPODECK_ROOT`
  * so `.repodeck.toml` watchers, Copier drift, dependency graphs, and outdated direct
  * deps all work 24/7 on `phil65.cloud` without manual checkouts.
  */
@@ -12,6 +12,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { loadAccounts } from './accounts'
 import { getWorkspaceRoot } from './config'
+import { getHiddenRepoKeys } from './hidden-repos'
 import { syncForgeAccount } from './forges'
 
 const execFileAsync = promisify(execFile)
@@ -133,11 +134,12 @@ export async function syncWorkspaceMirror(): Promise<MirrorSyncSummary> {
       defaultBranch: string
     }> = []
     const seenNames = new Set<string>()
+    const hidden = await getHiddenRepoKeys()
 
     for (const acc of accounts) {
       const synced = await syncForgeAccount(acc)
       for (const r of synced.repos) {
-        if (r.isArchived) continue
+        if (r.isArchived || hidden.has(r.fullName.toLowerCase())) continue
         const key = r.name.toLowerCase()
         if (seenNames.has(key)) continue
         seenNames.add(key)

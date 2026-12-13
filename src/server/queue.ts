@@ -13,6 +13,7 @@ import type {
 import { buildWatcherDispatchDraft } from '../lib/runner-types'
 import { getCacheDir } from './config'
 import type { OutdatedDepsSnapshot } from './deps'
+import { getHiddenRepoKeys } from './hidden-repos'
 import { readValidatedListStore, updateValidatedListStore } from './json-store'
 import { readCachedOutdatedDepsSnapshot } from './deps'
 import { readCachedWatchersSnapshot } from './watchers'
@@ -285,7 +286,8 @@ export async function buildSuggestedCandidates(
     }
   }
 
-  return candidates
+  const hidden = await getHiddenRepoKeys()
+  return candidates.filter((c) => !hidden.has(c.repoKey))
 }
 
 export async function getWorkQueueOverview(): Promise<WorkQueueResponse> {

@@ -149,6 +149,8 @@ export interface RepoRecord {
   description: string | null
   isPrivate: boolean
   isArchived: boolean
+  /** Hidden by hand in RepoDeck (`hidden-repos.json`); set when a snapshot is read */
+  isHidden: boolean
   pushedAt: string | null
   primaryLanguage: { name: string; color: string | null } | null
   languages: Array<{ name: string; color: string | null }>

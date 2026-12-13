@@ -4,6 +4,7 @@ import { scanAgentSetup } from './agent-setup'
 import { readCache, writeCache } from './cache'
 import { getWorkspaceRoot, SNAPSHOT_TTL_MS } from './config'
 import { syncForgeAccount } from './forges'
+import { markHiddenRepos } from './hidden-repos'
 import { readRepoManifest } from './watchers'
 import { countLocalCommitsBetween, scanWorkspace } from './workspace'
 import {
@@ -174,12 +175,12 @@ export async function readCachedDashboardSnapshot(): Promise<DashboardSnapshot |
   if (!cached.isFresh) {
     void refreshDashboardSnapshot({ force: false }).catch(() => {})
   }
-  return {
+  return markHiddenRepos({
     ...cached.data,
     isServerMirror,
     workspaceFolders: cached.data.workspaceFolders ?? (await listWorkspaceFolderStatuses()),
     fromCache: true,
-  }
+  })
 }
 
 export async function collectDashboardSnapshot(options?: {
@@ -192,16 +193,16 @@ export async function collectDashboardSnapshot(options?: {
       if (!cached.isFresh) {
         void refreshDashboardSnapshot({ force: false }).catch(() => {})
       }
-      return {
+      return markHiddenRepos({
         ...cached.data,
         isServerMirror,
         workspaceFolders: cached.data.workspaceFolders ?? (await listWorkspaceFolderStatuses()),
         fromCache: true,
-      }
+      })
     }
   }
 
-  return refreshDashboardSnapshot(options)
+  return markHiddenRepos(await refreshDashboardSnapshot(options))
 }
 
 function refreshDashboardSnapshot(options?: {
@@ -335,6 +336,7 @@ async function computeDashboardSnapshot(options?: {
         description: remote?.description ?? null,
         isPrivate: remote?.isPrivate ?? false,
         isArchived: remote?.isArchived ?? local.git.isRetired,
+        isHidden: false,
         pushedAt: remote?.pushedAt ?? null,
         primaryLanguage: remote?.primaryLanguage ?? null,
         languages: remote?.languages ?? [],
@@ -387,6 +389,7 @@ async function computeDashboardSnapshot(options?: {
         description: remote.description,
         isPrivate: remote.isPrivate,
         isArchived: remote.isArchived,
+        isHidden: false,
         pushedAt: remote.pushedAt,
         primaryLanguage: remote.primaryLanguage,
         languages: remote.languages,

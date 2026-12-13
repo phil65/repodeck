@@ -1,6 +1,7 @@
 import {
   Archive,
   Bot,
+  EyeOff,
   GitBranch,
   Network,
   RotateCcw,
@@ -41,6 +42,8 @@ interface FilterBarProps {
   onToggleAttention: (a: AttentionFilter) => void
   onChangeScope: (scope: 'workspace' | 'all') => void
   onToggleArchived: () => void
+  hiddenCount: number
+  onOpenHidden: () => void
   onChangeQuery: (q: string) => void
   onResetAll: () => void
 }
@@ -66,6 +69,8 @@ export function FilterBar({
   onToggleAttention,
   onChangeScope,
   onToggleArchived,
+  hiddenCount,
+  onOpenHidden,
   onChangeQuery,
   onResetAll,
 }: FilterBarProps) {
@@ -210,6 +215,16 @@ export function FilterBar({
         >
           <Archive className="h-3 w-3" />
           Archived
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenHidden}
+          title="Choose repos to leave out of RepoDeck"
+          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b0e14] px-2 py-1 text-[11px] font-medium text-slate-400 transition hover:text-slate-200"
+        >
+          <EyeOff className="h-3 w-3" />
+          Hidden{hiddenCount > 0 && ` (${hiddenCount})`}
         </button>
 
         {hasFilters && (

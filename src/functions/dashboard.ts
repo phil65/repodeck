@@ -12,6 +12,7 @@ import {
   readCachedDashboardSnapshot,
 } from '../server/collector'
 import { fetchForgeRepoDetail, rerunForgeWorkflow } from '../server/forges'
+import { setReposHidden } from '../server/hidden-repos'
 import {
   addWorkspaceFolder,
   listWorkspaceFolderStatuses,
@@ -94,6 +95,10 @@ export const triggerWorkflowRerun = createServerFn({ method: 'POST' })
       account,
     })
   })
+
+export const setReposHiddenFn = createServerFn({ method: 'POST' })
+  .validator(z.object({ repoKeys: z.array(z.string().min(1)), hidden: z.boolean() }))
+  .handler(async ({ data }) => setReposHidden(data.repoKeys, data.hidden))
 
 export const addForgeAccount = createServerFn({ method: 'POST' })
   .validator(

@@ -35,6 +35,7 @@ import { DepsView } from '../components/DepsView'
 import { DispatchModal } from '../components/DispatchModal'
 import { FilterBar } from '../components/FilterBar'
 import { GitWorkbench } from '../components/GitWorkbench'
+import { HiddenReposModal } from '../components/HiddenReposModal'
 import { KpiStrip } from '../components/KpiStrip'
 import { QuotaQueueView } from '../components/QuotaQueueView'
 import { RepoDrawer } from '../components/RepoDrawer'
@@ -89,6 +90,7 @@ function DashboardPage() {
   const [isForceRefreshing, setIsForceRefreshing] = useState(false)
   const [accountsOpen, setAccountsOpen] = useState(false)
   const [workspacesOpen, setWorkspacesOpen] = useState(false)
+  const [hiddenReposOpen, setHiddenReposOpen] = useState(false)
   const [runnersOpen, setRunnersOpen] = useState(false)
   const [dispatchDraft, setDispatchDraft] = useState<DispatchDraft | null>(null)
   const [runDrawerOpen, setRunDrawerOpen] = useState(false)
@@ -185,7 +187,9 @@ function DashboardPage() {
   }
 
   const isServerMirror = snapshot?.isServerMirror ?? false
-  const allRepos = snapshot?.repos ?? []
+  // Every view works on `allRepos`; hidden repos are only in the dialog that manages them.
+  const reposWithHidden = snapshot?.repos ?? []
+  const allRepos = useMemo(() => reposWithHidden.filter((r) => !r.isHidden), [reposWithHidden])
   const hasLocalRepos = useMemo(() => allRepos.some((r) => r.local), [allRepos])
   const defaultScope: 'workspace' | 'all' = isServerMirror && !hasLocalRepos ? 'all' : 'workspace'
 
@@ -282,8 +286,8 @@ function DashboardPage() {
   }, [structurallyFilteredRepos, activeAttention, depsSnapshot])
 
   const selectedRepo = useMemo(
-    () => (search.repo ? allRepos.find((r) => r.key === search.repo) ?? null : null),
-    [allRepos, search.repo],
+    () => (search.repo ? reposWithHidden.find((r) => r.key === search.repo) ?? null : null),
+    [reposWithHidden, search.repo],
   )
 
   const handleForceRefresh = async () => {
@@ -717,6 +721,8 @@ function DashboardPage() {
                 updateSearch({ scope: nextScope === defaultScope ? undefined : nextScope })
               }
               onToggleArchived={() => updateSearch({ archived: !showArchived || undefined })}
+              hiddenCount={reposWithHidden.length - allRepos.length}
+              onOpenHidden={() => setHiddenReposOpen(true)}
               onChangeQuery={(q) => updateSearch({ q: q || undefined })}
               onResetAll={() =>
                 navigate({
@@ -898,6 +904,11 @@ function DashboardPage() {
         open={workspacesOpen}
         folders={snapshot?.workspaceFolders ?? []}
         onClose={() => setWorkspacesOpen(false)}
+      />
+      <HiddenReposModal
+        open={hiddenReposOpen}
+        repos={reposWithHidden}
+        onClose={() => setHiddenReposOpen(false)}
       />
       <AccountsModal
         open={accountsOpen}

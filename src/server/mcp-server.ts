@@ -21,6 +21,7 @@ import {
   type UncheckedDepEntry,
 } from './deps'
 import { fetchForgeRepoDetail } from './forges'
+import { getHiddenRepoKeys } from './hidden-repos'
 import { getQuotaOverview } from './quota'
 import { enqueueWorkItem, getWorkQueueOverview } from './queue'
 import {
@@ -91,6 +92,7 @@ function filterRepos(
   return repos.filter((r) => {
     if (opts.workspaceOnly !== false && !r.local) return false
     if (r.isArchived) return false
+    if (r.isHidden && !opts.repo) return false
     if (opts.repo) {
       const q = opts.repo.toLowerCase()
       const matches =
@@ -259,8 +261,11 @@ const TOOLS: McpToolDefinition[] = [
       const includeTasks = args.includeTasks !== false
       const snap = await collectWatchersSnapshot({ force: boolArg(args, 'force') })
 
+      const hidden = await getHiddenRepoKeys()
+      const inScope = (key: string) => (repo ? key.toLowerCase() === repo : !hidden.has(key))
+
       const watchers = snap.watchers.filter((w) => {
-        if (repo && w.repoKey.toLowerCase() !== repo) return false
+        if (!inScope(w.repoKey)) return false
         if (source !== 'all' && w.source !== source) return false
         if (status === 'actionable') {
           return w.status === 'drifted' || w.status === 'overdue' || w.status === 'error'
@@ -270,7 +275,7 @@ const TOOLS: McpToolDefinition[] = [
       })
 
       const tasks = includeTasks
-        ? snap.tasks.filter((t) => !repo || t.repoKey.toLowerCase() === repo)
+        ? snap.tasks.filter((t) => inScope(t.repoKey))
         : undefined
 
       return {
@@ -322,8 +327,10 @@ const TOOLS: McpToolDefinition[] = [
       const includeDev = boolArg(args, 'includeDev')
 
       const snap = await collectOutdatedDepsSnapshot({ force: boolArg(args, 'force') })
+      const hidden = await getHiddenRepoKeys()
       const inScope = (e: OutdatedDepEntry | UncheckedDepEntry) => {
-        if (repo && e.repoKey.toLowerCase() !== repo) return false
+        // A hidden repo still answers when asked for by name.
+        if (repo ? e.repoKey.toLowerCase() !== repo : hidden.has(e.repoKey)) return false
         if (eco && e.ecosystem !== eco) return false
         return includeDev || (e.group !== 'dev' && e.group !== 'build')
       }
@@ -374,7 +381,7 @@ const TOOLS: McpToolDefinition[] = [
     annotations: { readOnlyHint: true, idempotentHint: true },
     handler: async (args) => {
       const dashboard = await collectDashboardSnapshot({ force: false })
-      const repos = dashboard.repos.filter((r) => r.local && !r.isArchived)
+      const repos = dashboard.repos.filter((r) => r.local && !r.isArchived && !r.isHidden)
       const repoKey = strArg(args, 'repo')
 
       if (!repoKey) {

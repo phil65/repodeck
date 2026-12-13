@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   CircleDot,
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
@@ -31,6 +33,7 @@ import {
 } from '../lib/runner-types'
 import { formatRelativeTime, formatShortDate } from '../lib/utils'
 import { AgentSetupSection } from './AgentSetupSection'
+import { useSetReposHidden } from './HiddenReposModal'
 import { SeverityBadge } from './DepsView'
 import { RunStatusBadge } from './RunDrawer'
 import {
@@ -79,6 +82,7 @@ export function RepoDrawer({
   onOpenInGit,
 }: RepoDrawerProps) {
   const queryClient = useQueryClient()
+  const setHidden = useSetReposHidden()
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null)
   const [depUpdateResult, setDepUpdateResult] = useState<DepUpdateResult | null>(null)
 
@@ -248,6 +252,20 @@ export function RepoDrawer({
           >
             <Bot className="h-3.5 w-3.5" />
             Dispatch Task
+          </button>
+          <button
+            type="button"
+            disabled={setHidden.isPending}
+            onClick={() => setHidden.mutate({ repoKeys: [repo.key], hidden: !repo.isHidden })}
+            title={
+              repo.isHidden
+                ? 'Show this repo in RepoDeck again'
+                : 'Leave this repo out of every view (nothing changes on the forge)'
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 font-medium text-slate-200 hover:border-white/20 hover:bg-white/10 disabled:opacity-50"
+          >
+            {repo.isHidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            {repo.isHidden ? 'Unhide' : 'Hide'}
           </button>
           <button
             type="button"
