@@ -8,8 +8,14 @@ import tailwindcss from '@tailwindcss/vite'
 
 const config = defineConfig({
   resolve: { tsconfigPaths: true },
+  optimizeDeps: {
+    exclude: ['githarbor-rs'],
+  },
   ssr: {
     external: ['githarbor-rs'],
+    optimizeDeps: {
+      exclude: ['githarbor-rs'],
+    },
   },
   plugins: [devtools(), tailwindcss(), tanstackStart(), viteReact()],
 })
