@@ -12,7 +12,8 @@ bun run dev              # http://localhost:3000
 bunx tsc --noEmit        # leaves out tests/
 bun test
 bun run build            # also regenerates src/routeTree.gen.ts
-bun run gen:schema       # after changing src/lib/manifest-schema.ts
+bun run gen:schema       # after changing src/lib/manifest-schema.ts or eval-schema.ts
+bun run eval ...         # MCP server evals, docs/evals.md; `run` costs model quota, `--dry-run` doesn't
 ```
 
 There is no CI: run the type check, the tests and the build before pushing. To try the app without
@@ -24,6 +25,8 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
   `agent-setup.ts`, `published-mcp.ts`, `activity.ts` and `quota.ts` are one sensor each;
   `forges.ts` talks to forges through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent
   runners.
+- `src/server/evals/`: runs MCP server evals (`scripts/eval.ts`): `plan.ts` reads the files, `agent.ts`
+  holds the conversation, `check.ts` grades, `run.ts` decides what is still to do.
 - `src/server/mcp-server.ts`: the MCP tools, served by `scripts/mcp-stdio.ts` and `/api/mcp`.
 - `src/functions/`: thin TanStack server functions (zod validation, then a call into `src/server/`).
 - `src/lib/`: types and pure logic shared with the browser. `src/components/`, `src/routes/`: the UI.

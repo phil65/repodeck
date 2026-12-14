@@ -1,0 +1,250 @@
+{
+  "$id": "https://raw.githubusercontent.com/phil65/repodeck/main/schema/eval-run.schema.json",
+  "title": "MCP server eval: run (run.json)",
+  "description": "What happened in one run.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "number",
+      "const": 1
+    },
+    "experiment_id": {
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "server_id": {
+      "type": "string"
+    },
+    "variant_id": {
+      "type": "string"
+    },
+    "repeat": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "run_hash": {
+      "type": "string",
+      "description": "Of what the agent got: prompts, start folder, limits, server, agent"
+    },
+    "check_hash": {
+      "type": "string",
+      "description": "Of the criteria and the files in the task folder"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "passed",
+        "failed",
+        "error",
+        "ungraded"
+      ],
+      "description": "error: the runner, agent or check broke. It says nothing about the server"
+    },
+    "stopped": {
+      "type": "string",
+      "description": "done, turn_timeout, max_tool_calls, error, or the agent's own stop reason"
+    },
+    "error": {
+      "type": "string"
+    },
+    "started_at": {
+      "type": "string"
+    },
+    "duration_ms": {
+      "type": "number",
+      "description": "The agent's time, without setup and checks"
+    },
+    "server": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tools_hash": {
+          "type": "string",
+          "description": "Of the tool names, descriptions and schemas"
+        }
+      },
+      "required": [
+        "tools",
+        "tools_hash"
+      ],
+      "additionalProperties": false
+    },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "model": {
+          "description": "As the agent reports it, else as asked for",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "turns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "stopped": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt",
+          "answer",
+          "stopped"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "tool_calls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string"
+          },
+          "input": {},
+          "output": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "turn",
+          "name",
+          "input",
+          "output",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "usage": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "input_tokens": {
+              "type": "number"
+            },
+            "output_tokens": {
+              "type": "number"
+            },
+            "cached_read_tokens": {
+              "type": "number"
+            },
+            "cached_write_tokens": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input_tokens",
+            "output_tokens",
+            "cached_read_tokens",
+            "cached_write_tokens"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null: the agent reported none"
+    },
+    "cost_usd": {
+      "description": "As the agent reports it (with a subscription an estimate); null: unknown, not free",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "pass": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "pass"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "format",
+    "experiment_id",
+    "task_id",
+    "server_id",
+    "variant_id",
+    "repeat",
+    "run_hash",
+    "check_hash",
+    "status",
+    "stopped",
+    "started_at",
+    "duration_ms",
+    "server",
+    "agent",
+    "turns",
+    "tool_calls",
+    "usage",
+    "cost_usd",
+    "checks"
+  ],
+  "additionalProperties": false
+}

@@ -12,6 +12,7 @@
     "generate-routes": "vite build",
     "gen:schema": "bun scripts/gen-schema.ts",
     "mcp": "bun scripts/mcp-stdio.ts",
+    "eval": "bun scripts/eval.ts",
     "build": "vite build",
     "preview": "vite preview"
   },

@@ -1,0 +1,187 @@
+import { z } from 'zod'
+
+/**
+ * The three formats of MCP server evals (v1): a task (what to ask and how to check it), an
+ * experiment (which servers, agents and how often) and a run (what happened). The formats are the
+ * contract between RepoDeck, the repos with the tasks and other runners. Names follow UiPath's
+ * coder_eval where it has the same thing; see `docs/evals.md`.
+ */
+
+const id = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'Letters, digits, dots, dashes and underscores (it names a folder)')
+
+export const evalCriterionSchema = z.strictObject({
+  type: z.literal('run_command'),
+  command: z
+    .string()
+    .min(1)
+    .describe(
+      'Shell command, run in the task folder. EVAL_RUN is the path of the run file (prompts, answers, tool calls), EVAL_WORKDIR the folder the agent worked in',
+    ),
+  description: z.string().min(1).describe('What it checks; names the check in results'),
+  json: z
+    .boolean()
+    .default(false)
+    .describe(
+      'The command prints {"checks": [{"name", "pass", "detail"?}]} as its last line. Without it, exit code 0 passes and 1 fails; anything else is an error of the check',
+    ),
+  timeout: z.number().positive().default(120).describe('Seconds'),
+})
+
+export const evalTaskSchema = z.strictObject({
+  task_id: id,
+  description: z.string().min(1),
+  tags: z.array(z.string().min(1)).default([]),
+  initial_prompt: z
+    .string()
+    .min(1)
+    .describe('What the user asks for. Never names a tool: finding it is part of the task'),
+  turns: z
+    .array(z.string().min(1))
+    .default([])
+    .describe('Follow-up requests, sent one by one in the same conversation'),
+  start: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Folder in the task folder whose contents each run starts with'),
+  run_limits: z
+    .strictObject({
+      turn_timeout: z.number().positive().default(900).describe('Seconds per request'),
+      max_tool_calls: z.number().int().positive().default(60).describe('Tool calls per request'),
+    })
+    .prefault({}),
+  success_criteria: z.array(evalCriterionSchema).min(1),
+})
+
+export const evalServerSchema = z.strictObject({
+  id: id.describe('The version or build under test, e.g. "0.34.0"'),
+  command: z.string().min(1),
+  args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).default({}),
+})
+
+const agentOptions = {
+  model: z.string().min(1).optional().describe("A value of the agent's model option, e.g. haiku"),
+  system_prompt: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Replaces the agent's own system prompt, if the agent allows that"),
+}
+
+export const evalAgentSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('claude-code'),
+    ...agentOptions,
+    tools: z
+      .array(z.string().min(1))
+      .default([])
+      .describe("Claude Code's built-in tools it may use (default: none, only the MCP server)"),
+  }),
+  z.strictObject({
+    type: z.literal('acp'),
+    ...agentOptions,
+    command: z.string().min(1).describe('Starts an ACP agent on stdio'),
+    args: z.array(z.string()).default([]),
+    env: z.record(z.string(), z.string()).default({}),
+  }),
+])
+
+export const evalExperimentSchema = z
+  .strictObject({
+    experiment_id: id,
+    description: z.string().optional(),
+    server_name: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .describe('The MCP server under test, as the agent sees it'),
+    tasks: z.array(z.string().min(1)).min(1).describe('Task folders, relative to this file'),
+    repeats: z.number().int().positive().default(1),
+    servers: z.array(evalServerSchema).min(1),
+    variants: z
+      .array(z.strictObject({ variant_id: id, agent: evalAgentSchema }))
+      .min(1)
+      .describe('The agents to compare'),
+  })
+  .superRefine((exp, ctx) => {
+    for (const [key, ids] of [
+      ['servers', exp.servers.map((s) => s.id)],
+      ['variants', exp.variants.map((v) => v.variant_id)],
+    ] as const) {
+      const twice = ids.find((value, i) => ids.indexOf(value) !== i)
+      if (twice) ctx.addIssue({ code: 'custom', path: [key], message: `"${twice}" is there twice` })
+    }
+  })
+
+export const evalCheckSchema = z.object({
+  name: z.string(),
+  pass: z.boolean(),
+  detail: z.string().optional(),
+})
+
+const usageSchema = z.object({
+  input_tokens: z.number(),
+  output_tokens: z.number(),
+  cached_read_tokens: z.number(),
+  cached_write_tokens: z.number(),
+})
+
+export const evalRunSchema = z.object({
+  format: z.literal(1),
+  experiment_id: z.string(),
+  task_id: z.string(),
+  server_id: z.string(),
+  variant_id: z.string(),
+  repeat: z.number().int().positive(),
+  run_hash: z.string().describe('Of what the agent got: prompts, start folder, limits, server, agent'),
+  check_hash: z.string().describe('Of the criteria and the files in the task folder'),
+  status: z
+    .enum(['passed', 'failed', 'error', 'ungraded'])
+    .describe('error: the runner, agent or check broke. It says nothing about the server'),
+  stopped: z
+    .string()
+    .describe("done, turn_timeout, max_tool_calls, error, or the agent's own stop reason"),
+  error: z.string().optional(),
+  started_at: z.string(),
+  duration_ms: z.number().describe("The agent's time, without setup and checks"),
+  server: z.object({
+    name: z.string().optional(),
+    version: z.string().optional(),
+    tools: z.array(z.string()),
+    tools_hash: z.string().describe('Of the tool names, descriptions and schemas'),
+  }),
+  agent: z.object({
+    type: z.string(),
+    name: z.string().optional(),
+    version: z.string().optional(),
+    model: z.string().optional().describe('As the agent reports it, else as asked for'),
+  }),
+  turns: z.array(z.object({ prompt: z.string(), answer: z.string(), stopped: z.string() })),
+  tool_calls: z.array(
+    z.object({
+      turn: z.number().int(),
+      name: z.string(),
+      input: z.unknown(),
+      output: z.string(),
+      status: z.string(),
+      duration_ms: z.number().optional(),
+    }),
+  ),
+  usage: usageSchema.nullable().describe('null: the agent reported none'),
+  cost_usd: z
+    .number()
+    .nullable()
+    .describe('As the agent reports it (with a subscription an estimate); null: unknown, not free'),
+  checks: z.array(evalCheckSchema),
+})
+
+export type EvalCriterion = z.infer<typeof evalCriterionSchema>
+export type EvalTask = z.infer<typeof evalTaskSchema>
+export type EvalServer = z.infer<typeof evalServerSchema>
+export type EvalAgent = z.infer<typeof evalAgentSchema>
+export type EvalExperiment = z.infer<typeof evalExperimentSchema>
+export type EvalCheck = z.infer<typeof evalCheckSchema>
+export type EvalRun = z.infer<typeof evalRunSchema>
+export type EvalUsage = z.infer<typeof usageSchema>

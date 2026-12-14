@@ -1,0 +1,111 @@
+{
+  "$id": "https://raw.githubusercontent.com/phil65/repodeck/main/schema/eval-task.schema.json",
+  "title": "MCP server eval: task (task.yaml)",
+  "description": "What an agent is asked to do with an MCP server, and how the result is checked.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tags": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "initial_prompt": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the user asks for. Never names a tool: finding it is part of the task"
+    },
+    "turns": {
+      "default": [],
+      "description": "Follow-up requests, sent one by one in the same conversation",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "start": {
+      "description": "Folder in the task folder whose contents each run starts with",
+      "type": "string",
+      "minLength": 1
+    },
+    "run_limits": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "turn_timeout": {
+          "default": 900,
+          "description": "Seconds per request",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_tool_calls": {
+          "default": 60,
+          "description": "Tool calls per request",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "success_criteria": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "run_command"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Shell command, run in the task folder. EVAL_RUN is the path of the run file (prompts, answers, tool calls), EVAL_WORKDIR the folder the agent worked in"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What it checks; names the check in results"
+          },
+          "json": {
+            "default": false,
+            "description": "The command prints {\"checks\": [{\"name\", \"pass\", \"detail\"?}]} as its last line. Without it, exit code 0 passes and 1 fails; anything else is an error of the check",
+            "type": "boolean"
+          },
+          "timeout": {
+            "default": 120,
+            "description": "Seconds",
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "type",
+          "command",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "task_id",
+    "description",
+    "initial_prompt",
+    "success_criteria"
+  ],
+  "additionalProperties": false
+}

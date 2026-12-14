@@ -1,0 +1,171 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { parse as parseYaml } from 'yaml'
+import type { z } from 'zod'
+import {
+  type EvalAgent,
+  type EvalExperiment,
+  type EvalServer,
+  type EvalTask,
+  evalExperimentSchema,
+  evalTaskSchema,
+} from '../../lib/eval-schema'
+
+export interface LoadedTask {
+  dir: string
+  task: EvalTask
+  /** Of what the agent gets from the task. */
+  promptHash: string
+  /** Of the criteria and every file outside the start folder. */
+  checkHash: string
+}
+
+export interface PlannedRun {
+  task: LoadedTask
+  server: EvalServer
+  variantId: string
+  agent: EvalAgent
+  repeat: number
+  runHash: string
+  /** `<results>/<task>/<server>/<variant>/<repeat>` */
+  dir: string
+}
+
+export interface EvalPlan {
+  experiment: EvalExperiment
+  resultsDir: string
+  runs: PlannedRun[]
+}
+
+async function readYaml<T extends z.ZodType>(file: string, schema: T): Promise<z.output<T>> {
+  let raw: unknown
+  try {
+    raw = parseYaml(await fs.readFile(file, 'utf8'))
+  } catch (err) {
+    throw new Error(`${file}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const parsed = schema.safeParse(raw)
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  ${i.path.join('.') || '(top)'}: ${i.message}`)
+    throw new Error(`${file}:\n${issues.join('\n')}`)
+  }
+  return parsed.data
+}
+
+/** JSON with sorted keys, so reordering a file doesn't change its hash. */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  )
+}
+
+export function hashOf(...parts: unknown[]): string {
+  return crypto.createHash('sha256').update(stable(parts)).digest('hex').slice(0, 16)
+}
+
+/** `[relative path, content hash]` of every file under `dir`, sorted; `skip` names top-level entries. */
+async function hashFiles(dir: string, skip: readonly string[] = []): Promise<[string, string][]> {
+  const entries = await fs.readdir(dir, { recursive: true, withFileTypes: true })
+  const files = entries
+    .filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)))
+    .filter((f) => !skip.includes(f.split(path.sep)[0]) && !f.split(path.sep).includes('node_modules'))
+    .sort()
+  return Promise.all(
+    files.map(async (f): Promise<[string, string]> => {
+      const data = await fs.readFile(path.join(dir, f))
+      return [f, crypto.createHash('sha256').update(data).digest('hex')]
+    }),
+  )
+}
+
+export async function loadTask(dir: string): Promise<LoadedTask> {
+  const task = await readYaml(path.join(dir, 'task.yaml'), evalTaskSchema)
+  let startFiles: [string, string][] = []
+  if (task.start) {
+    const start = path.resolve(dir, task.start)
+    if (path.dirname(start) !== path.resolve(dir)) {
+      throw new Error(`${dir}/task.yaml: start must be a folder directly in the task folder`)
+    }
+    startFiles = await hashFiles(start).catch(() => {
+      throw new Error(`${dir}/task.yaml: no start folder "${task.start}"`)
+    })
+  }
+  const { initial_prompt, turns, run_limits, success_criteria } = task
+  const checkFiles = await hashFiles(dir, ['task.yaml', ...(task.start ? [task.start] : [])])
+  return {
+    dir,
+    task,
+    promptHash: hashOf(initial_prompt, turns, run_limits, startFiles),
+    checkHash: hashOf(success_criteria, checkFiles),
+  }
+}
+
+/**
+ * Agents and servers start in the run's folder, but `./` and `../` in their command mean files next
+ * to the experiment (a local build, an agentpool manifest).
+ */
+function resolveCommand<T extends { command: string; args: string[] }>(spec: T, baseDir: string): T {
+  const full = (s: string) => (/^\.\.?\//.test(s) ? path.resolve(baseDir, s) : s)
+  return { ...spec, command: full(spec.command), args: spec.args.map(full) }
+}
+
+/**
+ * Content hashes of the files in a command and its arguments: a changed manifest must not pass for a changed
+ * server, nor a new local build for the old one (as far as one file shows it).
+ */
+async function fileHashes(
+  { command, args }: { command: string; args: readonly string[] },
+  baseDir: string,
+): Promise<string[]> {
+  const contents = await Promise.all(
+    [command, ...args].map((arg) => fs.readFile(path.resolve(baseDir, arg)).catch(() => null)),
+  )
+  return contents.flatMap((c) => (c ? [crypto.createHash('sha256').update(c).digest('hex')] : []))
+}
+
+/** Reads an experiment and its tasks, and lists its runs: repeats last, so a first answer comes early. */
+export async function planExperiment(file: string): Promise<EvalPlan> {
+  const baseDir = path.dirname(path.resolve(file))
+  const experiment = await readYaml(file, evalExperimentSchema)
+  const tasks = await Promise.all(experiment.tasks.map((t) => loadTask(path.resolve(baseDir, t))))
+  const twice = tasks.find((t, i) => tasks.findIndex((o) => o.task.task_id === t.task.task_id) !== i)
+  if (twice) throw new Error(`${file}: task "${twice.task.task_id}" is there twice`)
+
+  const resultsDir = path.join(baseDir, 'results', experiment.experiment_id)
+  const variants = await Promise.all(
+    experiment.variants.map(async ({ variant_id: variantId, agent }) => ({
+      variantId,
+      agent: agent.type === 'acp' ? resolveCommand(agent, baseDir) : agent,
+      hash: hashOf(agent, ...(agent.type === 'acp' ? await fileHashes(agent, baseDir) : [])),
+    })),
+  )
+  const servers = await Promise.all(
+    experiment.servers.map(async (server) => ({
+      server: resolveCommand(server, baseDir),
+      hashed: [server, ...(await fileHashes(server, baseDir))],
+    })),
+  )
+  const runs: PlannedRun[] = []
+  for (let repeat = 1; repeat <= experiment.repeats; repeat++) {
+    for (const task of tasks) {
+      for (const { variantId, agent, hash } of variants) {
+        for (const { server, hashed } of servers) {
+          runs.push({
+            task,
+            server,
+            variantId,
+            agent,
+            repeat,
+            runHash: hashOf(task.promptHash, experiment.server_name, ...hashed, hash),
+            dir: path.join(resultsDir, task.task.task_id, server.id, variantId, String(repeat)),
+          })
+        }
+      }
+    }
+  }
+  return { experiment, resultsDir, runs }
+}

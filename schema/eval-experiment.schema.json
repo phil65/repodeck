@@ -1,0 +1,185 @@
+{
+  "$id": "https://raw.githubusercontent.com/phil65/repodeck/main/schema/eval-experiment.schema.json",
+  "title": "MCP server eval: experiment",
+  "description": "Which server versions and agents do which tasks, and how often.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "experiment_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "server_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "The MCP server under test, as the agent sees it"
+    },
+    "tasks": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Task folders, relative to this file"
+    },
+    "repeats": {
+      "default": 1,
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "servers": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "description": "The version or build under test, e.g. \"0.34.0\""
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "args": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "command"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "variants": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "variant_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "claude-code"
+                  },
+                  "model": {
+                    "description": "A value of the agent's model option, e.g. haiku",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "system_prompt": {
+                    "description": "Replaces the agent's own system prompt, if the agent allows that",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tools": {
+                    "default": [],
+                    "description": "Claude Code's built-in tools it may use (default: none, only the MCP server)",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "acp"
+                  },
+                  "model": {
+                    "description": "A value of the agent's model option, e.g. haiku",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "system_prompt": {
+                    "description": "Replaces the agent's own system prompt, if the agent allows that",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "command": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Starts an ACP agent on stdio"
+                  },
+                  "args": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "env": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "command"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "variant_id",
+          "agent"
+        ],
+        "additionalProperties": false
+      },
+      "description": "The agents to compare"
+    }
+  },
+  "required": [
+    "experiment_id",
+    "server_name",
+    "tasks",
+    "servers",
+    "variants"
+  ],
+  "additionalProperties": false
+}

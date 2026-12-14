@@ -1,0 +1,212 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { stringify } from 'yaml'
+import type { EvalRun } from '../src/lib/eval-schema'
+import { planExperiment } from '../src/server/evals/plan'
+import { readRun, runExperiment, runState } from '../src/server/evals/run'
+
+const FIXTURES = path.join(import.meta.dir, 'fixtures')
+const SERVER = { command: process.execPath, args: [path.join(FIXTURES, 'fake-mcp-server.mjs'), '9.9'] }
+const CHECK = { type: 'run_command', command: 'test -s "$EVAL_WORKDIR/answer.txt"', description: 'wrote it' }
+
+let dir: string
+let file: string
+let key: string | undefined
+
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'evals-test-'))
+  file = path.join(dir, 'exp.yaml')
+  key = process.env.ANTHROPIC_API_KEY
+  process.env.ANTHROPIC_API_KEY = 'secret'
+})
+afterEach(async () => {
+  if (key === undefined) delete process.env.ANTHROPIC_API_KEY
+  else process.env.ANTHROPIC_API_KEY = key
+  await fs.rm(dir, { recursive: true, force: true })
+})
+
+async function write(task: Record<string, unknown>, experiment: Record<string, unknown> = {}) {
+  await fs.mkdir(path.join(dir, 't'), { recursive: true })
+  await fs.writeFile(
+    path.join(dir, 't', 'task.yaml'),
+    stringify({ task_id: 't', description: 'd', initial_prompt: 'one', success_criteria: [CHECK], ...task }),
+  )
+  await fs.writeFile(
+    file,
+    stringify({
+      experiment_id: 'e',
+      server_name: 'fake',
+      tasks: ['t'],
+      servers: [{ id: 'v1', ...SERVER }],
+      variants: [
+        {
+          variant_id: 'a',
+          agent: { type: 'acp', command: process.execPath, args: [path.join(FIXTURES, 'fake-acp-agent.mjs')] },
+        },
+      ],
+      ...experiment,
+    }),
+  )
+}
+
+/** Runs the experiment; the runs it did (not the ones it kept), in order. */
+async function run(options: { regrade?: boolean } = {}): Promise<EvalRun[]> {
+  const done: EvalRun[] = []
+  await runExperiment(await planExperiment(file), { ...options, onDone: (_p, r) => done.push(r) })
+  return done
+}
+
+describe('a run', () => {
+  test('records the conversation, the server and the checks', async () => {
+    await fs.mkdir(path.join(dir, 't', 'start'), { recursive: true })
+    await fs.writeFile(path.join(dir, 't', 'start', 'given.txt'), 'x')
+    await write({ turns: ['two'], start: 'start' })
+    const [r] = await run()
+    expect(r).toMatchObject({
+      status: 'passed',
+      stopped: 'done',
+      server: { name: 'fake', version: '9.9', tools: ['add', 'sub'] },
+      agent: { type: 'acp', name: 'fake', version: '1.2.3' },
+      turns: [
+        { prompt: 'one', answer: 'did one' },
+        { prompt: 'two', answer: 'did two' },
+      ],
+      usage: { input_tokens: 20, output_tokens: 14 },
+      cost_usd: null,
+      checks: [{ name: 'wrote it', pass: true }],
+    })
+    expect(r!.tool_calls.map((c) => [c.turn, c.name, c.input, c.output, c.status])).toEqual([
+      [0, 'mcp__fake__add', { a: 1, b: 2 }, '3', 'completed'],
+      [1, 'mcp__fake__add', { a: 1, b: 2 }, '3', 'completed'],
+    ])
+    const work = path.join(dir, 'results/e/t/v1/a/1/work')
+    expect((await fs.readdir(work)).sort()).toEqual(['answer.txt', 'given.txt', 'session.json'])
+    const { params, key: seenKey } = JSON.parse(await fs.readFile(path.join(work, 'session.json'), 'utf8'))
+    expect(seenKey).toBeNull()
+    expect(params.mcpServers).toMatchObject([{ name: 'fake', command: SERVER.command, args: SERVER.args }])
+    expect(params.cwd.startsWith(dir)).toBe(false)
+  })
+
+  test('stops at the limits, which is no error', async () => {
+    await write({ initial_prompt: 'hang', turns: ['never'], run_limits: { turn_timeout: 0.3 } })
+    expect((await run())[0]).toMatchObject({ status: 'failed', stopped: 'turn_timeout', turns: [{ prompt: 'hang' }] })
+    await fs.rm(path.join(dir, 'results'), { recursive: true })
+    await write({ initial_prompt: 'loop', run_limits: { max_tool_calls: 3 } })
+    expect((await run())[0]).toMatchObject({ status: 'failed', stopped: 'max_tool_calls' })
+  })
+})
+
+describe('what broke is an error, not a failed task', () => {
+  test('the agent exits', async () => {
+    await write({ initial_prompt: 'crash' })
+    const [r] = await run()
+    expect(r).toMatchObject({ status: 'error', stopped: 'error', checks: [] })
+    expect(r!.error).toContain('out of cheese')
+  })
+
+  test('the model was not used (quota, login)', async () => {
+    await write({ initial_prompt: 'quota' })
+    const [r] = await run()
+    expect(r!.status).toBe('error')
+    expect(r!.error).toContain('did quota')
+  })
+
+  test('the agent is not installed, or lacks the model', async () => {
+    await write({}, { variants: [{ variant_id: 'a', agent: { type: 'acp', command: 'no-such-agent' } }] })
+    expect((await run())[0]!.status).toBe('error')
+    const agent = { type: 'acp', command: process.execPath, args: [path.join(FIXTURES, 'fake-acp-agent.mjs')], model: 'x' }
+    await write({}, { variants: [{ variant_id: 'a', agent }] })
+    expect((await run())[0]!.error).toContain('has no model "x"')
+  })
+
+  test('the MCP server does not start: no agent is started', async () => {
+    await write({}, { servers: [{ id: 'v1', command: process.execPath, args: ['-e', 'console.error("boom"); process.exit(1)'] }] })
+    const [r] = await run()
+    expect(r!.status).toBe('error')
+    expect(r!.error).toContain('boom')
+    expect(await fs.readdir(path.join(dir, 'results/e/t/v1/a/1'))).toEqual(['run.json'])
+  })
+
+  test('the check crashes or prints no JSON', async () => {
+    for (const criterion of [
+      { ...CHECK, command: 'echo oops >&2; exit 2' },
+      { ...CHECK, command: 'echo oops', json: true },
+      { ...CHECK, command: 'sleep 5', timeout: 0.2 },
+    ]) {
+      await write({ success_criteria: [criterion] })
+      expect((await run())[0]).toMatchObject({ status: 'error', stopped: 'done' })
+    }
+  })
+})
+
+describe('starting an experiment again', () => {
+  test('does only what is missing or broken', async () => {
+    await write({})
+    expect(await run()).toHaveLength(1)
+    expect(await run()).toHaveLength(0)
+    await write({}, { repeats: 2 })
+    expect((await run()).map((r) => r.repeat)).toEqual([2])
+    const broken = path.join(dir, 'results/e/t/v1/a/1')
+    await fs.writeFile(path.join(broken, 'run.json'), JSON.stringify({ ...(await readRun(broken)), stopped: 'error' }))
+    expect((await run()).map((r) => r.repeat)).toEqual([1])
+  })
+
+  test('grades again when a check changed, with the old conversation', async () => {
+    await write({})
+    const [first] = await run()
+    const check = `echo '{"checks":[{"name":"a","pass":true},{"name":"b","pass":false,"detail":"why"}]}'`
+    await write({ success_criteria: [{ ...CHECK, command: check, json: true }] })
+    const [second] = await run()
+    expect(second).toMatchObject({
+      status: 'failed',
+      started_at: first!.started_at,
+      checks: [{ name: 'a', pass: true }, { name: 'b', pass: false, detail: 'why' }],
+    })
+    expect(await run()).toHaveLength(0)
+    expect(await run({ regrade: true })).toHaveLength(1)
+  })
+
+  test('a local build: ./ is next to the experiment', async () => {
+    await fs.copyFile(path.join(FIXTURES, 'fake-mcp-server.mjs'), path.join(dir, 'server.mjs'))
+    await write({}, { servers: [{ id: 'v1', command: process.execPath, args: ['./server.mjs', '1.0'] }] })
+    expect((await run())[0]).toMatchObject({ status: 'passed', server: { version: '1.0' } })
+    await fs.appendFile(path.join(dir, 'server.mjs'), '// changed')
+    await expect(run()).rejects.toThrow('another prompt')
+  })
+
+  test('an interrupt costs nothing more and is picked up later', async () => {
+    await write({ initial_prompt: 'hang' }, { repeats: 2 })
+    const interrupt = new AbortController()
+    const done: EvalRun[] = []
+    setTimeout(() => interrupt.abort(), 500)
+    await runExperiment(await planExperiment(file), { signal: interrupt.signal, onDone: (_p, r) => done.push(r) })
+    expect(done).toMatchObject([{ status: 'error', error: expect.stringContaining('interrupted') }])
+    const aborted = AbortSignal.abort()
+    await runExperiment(await planExperiment(file), { signal: aborted, onDone: (_p, r) => done.push(r) })
+    expect(done).toHaveLength(1)
+  })
+
+  test('refuses to mix runs of another prompt or agent', async () => {
+    const manifest = path.join(dir, 'agents.yaml')
+    await fs.writeFile(manifest, 'a')
+    const args = [path.join(FIXTURES, 'fake-acp-agent.mjs'), manifest]
+    const variants = [{ variant_id: 'a', agent: { type: 'acp', command: process.execPath, args } }]
+    await write({}, { variants })
+    await run()
+    await fs.writeFile(manifest, 'b')
+    await expect(run()).rejects.toThrow('another prompt, limit, server or agent')
+    await fs.writeFile(manifest, 'a')
+    await write({ initial_prompt: 'other' }, { variants })
+    const plan = await planExperiment(file)
+    expect(runState(plan.runs[0]!, await readRun(plan.runs[0]!.dir))).toBe('changed')
+  })
+})
+
+test('a typo in a file is named', async () => {
+  await write({ run_limits: { max_tool_call: 3 } })
+  await expect(planExperiment(file)).rejects.toThrow(/run_limits.*max_tool_call/s)
+  await write({}, { servers: [{ id: 'v1', ...SERVER }, { id: 'v1', ...SERVER }] })
+  await expect(planExperiment(file)).rejects.toThrow('"v1" is there twice')
+})

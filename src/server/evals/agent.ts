@@ -1,0 +1,287 @@
+import path from 'node:path'
+import {
+  AcpClient,
+  approveAllPermissions,
+  rejectAllPermissions,
+  type CollectedToolCall,
+  type NewSessionResponse,
+  type SessionUpdate,
+} from 'acp-web'
+import { createStdioTransport } from 'acp-web/stdio'
+import type { EvalAgent, EvalRun, EvalServer, EvalUsage } from '../../lib/eval-schema'
+
+/** What one conversation with the agent gave: the agent's part of an `EvalRun`. */
+export type AgentOutcome = Pick<
+  EvalRun,
+  'stopped' | 'error' | 'duration_ms' | 'agent' | 'turns' | 'tool_calls' | 'usage' | 'cost_usd'
+>
+
+export interface AgentJob {
+  agent: EvalAgent
+  workDir: string
+  server: EvalServer
+  serverName: string
+  prompts: readonly string[]
+  limits: { turn_timeout: number; max_tool_calls: number }
+  log: (entry: Record<string, unknown>) => void
+  signal?: AbortSignal
+}
+
+/** For the agent to start, take the MCP server and the model. */
+const START_TIMEOUT_MS = 120_000
+
+/** What a run keeps of one tool's output; the log has the same cut. */
+const MAX_OUTPUT_CHARS = 20_000
+
+/**
+ * Never handed to an agent: the API key would replace the Claude login and be billed, and the
+ * others tell Claude Code it runs inside another session (evals may be started from one).
+ */
+const UNSET_ENV = ['ANTHROPIC_API_KEY', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID']
+
+function commandOf(agent: EvalAgent) {
+  if (agent.type === 'claude-code') {
+    // Auto memory is no setting source: without this, runs with file tools could share a memory
+    return { command: 'claude-agent-acp', args: [], env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }
+  }
+  return { command: agent.command, args: agent.args, env: agent.env }
+}
+
+/** Claude Code without the user's settings, skills, memory, hooks and MCP servers. */
+function sessionMeta(agent: EvalAgent) {
+  if (agent.type !== 'claude-code') return undefined
+  return {
+    claudeCode: {
+      options: {
+        tools: agent.tools,
+        settingSources: [],
+        strictMcpConfig: true,
+        persistSession: false,
+      },
+    },
+  }
+}
+
+function cut(text: string): string {
+  return text.length > MAX_OUTPUT_CHARS
+    ? `${text.slice(0, MAX_OUTPUT_CHARS)}\n[cut, ${text.length} characters]`
+    : text
+}
+
+/** For the log: long strings (images) shortened. */
+function loggable(update: SessionUpdate): unknown {
+  return JSON.parse(
+    JSON.stringify(update, (_k, v) => (typeof v === 'string' ? cut(v) : v)),
+  ) as unknown
+}
+
+function outputText(call: CollectedToolCall): string {
+  const blocks = call.content.map((b) => (b.type === 'text' ? b.text : `[${b.type}]`))
+  if (blocks.length > 0) return cut(blocks.join('\n'))
+  if (call.rawOutput == null) return ''
+  return cut(typeof call.rawOutput === 'string' ? call.rawOutput : JSON.stringify(call.rawOutput))
+}
+
+async function selectModel(client: AcpClient, session: NewSessionResponse, model: string) {
+  const values: string[] = []
+  for (const option of session.configOptions ?? []) {
+    if (option.type !== 'select' || (option.category !== 'model' && option.configId !== 'model')) continue
+    const choices = option.options.flatMap((o) => ('options' in o ? o.options : [o]))
+    values.push(...choices.map((c) => c.value))
+    if (!choices.some((c) => c.value === model)) continue
+    if (option.currentValue !== model) {
+      await client.setConfigOption(session.sessionId, option.configId, model)
+    }
+    return
+  }
+  throw new Error(
+    `the agent has no model "${model}"${values.length ? ` (it has: ${values.join(', ')})` : ''}`,
+  )
+}
+
+function inside(dir: string, file: string): boolean {
+  const rel = path.relative(dir, path.resolve(dir, file))
+  return !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+
+/**
+ * Holds one conversation with a freshly started ACP agent that has the MCP server under test.
+ * Never throws: what broke is in `error`, with `stopped: "error"`.
+ */
+export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
+  const { agent, workDir, limits, log } = job
+  const out: AgentOutcome = {
+    stopped: 'error',
+    duration_ms: 0,
+    agent: { type: agent.type, model: agent.model },
+    turns: [],
+    tool_calls: [],
+    usage: null,
+    cost_usd: null,
+  }
+  const { command, args, env } = commandOf(agent)
+  let stderr = ''
+  const transport = createStdioTransport({
+    command,
+    args,
+    cwd: workDir,
+    env,
+    unsetEnv: UNSET_ENV,
+    onWarning: () => {},
+    onStderr: (chunk) => {
+      stderr = (stderr + chunk).slice(-4000)
+    },
+  })
+  const client = new AcpClient(transport, {
+    // Nobody is there to ask. File tools stay in the run's folder; a command can't be held there.
+    onPermissionRequest: (params) => {
+      const call = params.subject?.type === 'tool_call' ? params.subject.toolCall : undefined
+      const outside = call?.locations?.find((l) => !inside(workDir, l.path))
+      if (outside) log({ type: 'permission_rejected', title: params.title, path: outside.path })
+      return outside ? rejectAllPermissions(params) : approveAllPermissions(params)
+    },
+  })
+  let closed: ((err: Error) => void) | undefined
+  const gone = new Promise<never>((_resolve, reject) => {
+    closed = reject
+  })
+  gone.catch(() => {}) // only matters while something races against it
+  void transport.exited.then((code) => closed?.(new Error(`the agent exited (${code ?? 'signal'})`)))
+  const onAbort = () => closed?.(new Error('interrupted'))
+  job.signal?.addEventListener('abort', onAbort)
+  if (job.signal?.aborted) onAbort()
+  const alive = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, gone])
+
+  let startedAt: number | undefined
+  let timer = setTimeout(
+    () => closed?.(new Error(`the agent was not ready within ${START_TIMEOUT_MS / 1000} s`)),
+    START_TIMEOUT_MS,
+  )
+  try {
+    const info = await alive(client.initialize())
+    out.agent.name = info.info?.name
+    out.agent.version = info.info?.version
+    if (agent.system_prompt && !client.agentCapabilities?.session?.systemPrompt) {
+      throw new Error('the agent takes no system_prompt')
+    }
+    const session = await alive(
+      client.newSession({
+        cwd: workDir,
+        mcpServers: [
+          {
+            type: 'stdio',
+            name: job.serverName,
+            command: job.server.command,
+            args: job.server.args,
+            env: Object.entries(job.server.env).map(([name, value]) => ({ name, value })),
+          },
+        ],
+        ...(agent.system_prompt
+          ? { systemPrompt: { mode: 'override', content: [{ type: 'text', text: agent.system_prompt }] } }
+          : {}),
+        _meta: sessionMeta(agent),
+      }),
+    )
+    if (agent.type === 'claude-code') {
+      // "auto" mode has a classifier decide about tool calls, and sometimes it gives no verdict
+      const mode = session.configOptions?.find((o) => o.configId === 'mode')
+      if (mode && mode.currentValue !== 'default') {
+        await alive(client.setConfigOption(session.sessionId, mode.configId, 'default'))
+      }
+    }
+    if (agent.model) await alive(selectModel(client, session, agent.model))
+    log({ type: 'session', agent: info.info, commands: session.availableCommands?.map((c) => c.name) })
+
+    clearTimeout(timer)
+    startedAt = performance.now()
+    for (const [turn, prompt] of job.prompts.entries()) {
+      let limit: string | undefined
+      const stop = (reason: string) => {
+        if (limit) return
+        limit = reason
+        void client.cancel(session.sessionId).catch(() => {})
+        // An agent that ignores the cancel doesn't hold up the rest
+        clearTimeout(timer)
+        timer = setTimeout(() => closed?.(new Error(`still running 30 s after ${reason}`)), 30_000)
+      }
+      timer = setTimeout(() => stop('turn_timeout'), limits.turn_timeout * 1000)
+      const started = new Map<string, number>()
+      const took = new Map<string, number>()
+      log({ type: 'prompt', turn, text: prompt })
+      const summary = await alive(
+        client.prompt(session.sessionId, prompt, {
+          onUpdate: (update) => {
+            if (update.sessionUpdate === 'usage_update') {
+              if (update.cost?.currency === 'USD') out.cost_usd = update.cost.amount
+            } else if (update.sessionUpdate === 'tool_call_update') {
+              const id = update.toolCallId
+              const now = performance.now()
+              if (!started.has(id)) started.set(id, now)
+              if (update.status === 'completed' || update.status === 'failed') {
+                took.set(id, Math.round(now - (started.get(id) ?? now)))
+              }
+              if (started.size > limits.max_tool_calls) stop('max_tool_calls')
+            }
+            // The answer is logged whole below, the commands with the session
+            if (!/_chunk$|^available_commands/.test(update.sessionUpdate)) log({ type: 'update', turn, update: loggable(update) })
+          },
+        }),
+      )
+      clearTimeout(timer)
+      const stopped = limit ?? (summary.stopReason === 'end_turn' ? 'done' : summary.stopReason)
+      log({ type: 'answer', turn, text: summary.text, thoughts: summary.thoughts, stopped, usage: summary.usage })
+      out.turns.push({ prompt, answer: summary.text, stopped })
+      for (const call of summary.toolCalls) {
+        out.tool_calls.push({
+          turn,
+          name: call.name ?? call.title,
+          input: call.rawInput ?? null,
+          output: outputText(call),
+          status: call.status,
+          duration_ms: took.get(call.toolCallId),
+        })
+      }
+      if (summary.usage) {
+        const u = summary.usage
+        const sum: EvalUsage = out.usage ?? {
+          input_tokens: 0,
+          output_tokens: 0,
+          cached_read_tokens: 0,
+          cached_write_tokens: 0,
+        }
+        out.usage = {
+          input_tokens: sum.input_tokens + u.inputTokens,
+          output_tokens: sum.output_tokens + u.outputTokens,
+          cached_read_tokens: sum.cached_read_tokens + (u.cachedReadTokens ?? 0),
+          cached_write_tokens: sum.cached_write_tokens + (u.cachedWriteTokens ?? 0),
+        }
+      }
+      out.stopped = stopped
+      if (stopped === 'error') throw new Error(summary.text || 'the agent reports an error')
+      // A used up quota or a missing login often comes as a normal answer from an agent that did nothing
+      if (stopped === 'done' && summary.toolCalls.length === 0 && summary.usage?.outputTokens === 0) {
+        throw new Error(`the model was not used: ${summary.text.slice(0, 500) || '(no answer)'}`)
+      }
+      if (stopped !== 'done') break
+    }
+  } catch (err) {
+    out.stopped = 'error'
+    const message = err instanceof Error ? err.message : String(err)
+    out.error = stderr.trim() ? `${message}\n${stderr.trim().slice(-1500)}` : message
+    log({ type: 'error', error: out.error })
+  } finally {
+    clearTimeout(timer)
+    job.signal?.removeEventListener('abort', onAbort)
+    if (startedAt !== undefined) out.duration_ms = Math.round(performance.now() - startedAt)
+    closed = undefined
+    client.dispose()
+    await Promise.race([
+      transport.exited,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 5000)
+      }),
+    ])
+    clearTimeout(timer)
+  }
+  return out
+}

@@ -2,23 +2,52 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { evalExperimentSchema, evalRunSchema, evalTaskSchema } from '../src/lib/eval-schema'
 import { repodeckManifestSchema } from '../src/lib/manifest-schema'
 
-const jsonSchema = z.toJSONSchema(repodeckManifestSchema, {
-  target: 'draft-2020-12',
-})
-
-const enriched = {
-  $id: 'https://raw.githubusercontent.com/phil65/repodeck/main/schema/repodeck.schema.json',
-  title: 'RepoDeck Manifest (.repodeck.toml)',
-  description:
-    'Formal manifest for declaring upstream spec/dependency watchers and recurring maintenance tasks in a repository.',
-  ...jsonSchema,
-}
+const SCHEMAS = [
+  {
+    file: 'repodeck.schema.json',
+    title: 'RepoDeck Manifest (.repodeck.toml)',
+    description:
+      'Formal manifest for declaring upstream spec/dependency watchers and recurring maintenance tasks in a repository.',
+    schema: repodeckManifestSchema,
+    io: 'output',
+  },
+  {
+    file: 'eval-task.schema.json',
+    title: 'MCP server eval: task (task.yaml)',
+    description: 'What an agent is asked to do with an MCP server, and how the result is checked.',
+    schema: evalTaskSchema,
+    io: 'input',
+  },
+  {
+    file: 'eval-experiment.schema.json',
+    title: 'MCP server eval: experiment',
+    description: 'Which server versions and agents do which tasks, and how often.',
+    schema: evalExperimentSchema,
+    io: 'input',
+  },
+  {
+    file: 'eval-run.schema.json',
+    title: 'MCP server eval: run (run.json)',
+    description: 'What happened in one run.',
+    schema: evalRunSchema,
+    io: 'output',
+  },
+] as const
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const outDir = path.resolve(scriptDir, '..', 'schema')
 await fs.mkdir(outDir, { recursive: true })
-const outFile = path.join(outDir, 'repodeck.schema.json')
-await fs.writeFile(outFile, `${JSON.stringify(enriched, null, 2)}\n`, 'utf8')
-console.log(`Wrote ${outFile}`)
+for (const { file, title, description, schema, io } of SCHEMAS) {
+  const enriched = {
+    $id: `https://raw.githubusercontent.com/phil65/repodeck/main/schema/${file}`,
+    title,
+    description,
+    ...z.toJSONSchema(schema, { target: 'draft-2020-12', io }),
+  }
+  const outFile = path.join(outDir, file)
+  await fs.writeFile(outFile, `${JSON.stringify(enriched, null, 2)}\n`, 'utf8')
+  console.log(`Wrote ${outFile}`)
+}
