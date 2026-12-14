@@ -1,4 +1,6 @@
-@import "tailwindcss";
+/* Scan only src/: in the Docker build (no .gitignore) Tailwind would also read dist/client, and the
+   server build would link a stylesheet name that does not exist (a flash of the unstyled page). */
+@import "tailwindcss" source("../src");
 @import "@xyflow/react/dist/style.css";
 
 @layer base {
