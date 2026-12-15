@@ -30,7 +30,8 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
   runners.
 - `src/server/evals/`: runs MCP server evals (`scripts/eval.ts`): `plan.ts` reads the files, `agent.ts`
   holds the conversation, `check.ts` grades, `run.ts` decides what is still to do, `digest.ts` writes the digests runs are read
-  from and compacts runs, `overrides.ts` and
+  from and compacts runs, `post-run.ts` runs a task's `post_run` commands (artifacts, served by
+  `routes/api.eval-artifact.ts` by name from the digest's list), `overrides.ts` and
   `scripts/mcp-overrides.ts` change a server's tool texts. `eval-results.ts` and `eval-editor.ts`
   serve the Evals tab (`components/EvalsView.tsx`, `EvalEditors.tsx`).
 - `src/server/mcp-server.ts`: the MCP tools, served by `scripts/mcp-stdio.ts` and `/api/mcp`.

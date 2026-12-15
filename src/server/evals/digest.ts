@@ -1,8 +1,11 @@
+import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parse as parseShell, type Step as ShellStep, type Target } from 'shlens'
+import { artifactType, isArtifactName } from '../../lib/eval-artifacts'
 import { toolName } from '../../lib/eval-metrics'
 import {
+  type EvalArtifact,
   type EvalDigest,
   type EvalDigestFileOp,
   type EvalDigestStep,
@@ -21,7 +24,9 @@ import {
 
 export const RUN_FILE = 'run.json'
 export const DIGEST_FILE = 'digest.json'
-/** What compaction deletes; anything else in a run's folder (a future `artifacts/`) stays. */
+/** What a task's `post_run` commands write: survives compaction. */
+export const ARTIFACTS_DIR = 'artifacts'
+/** What compaction deletes; anything else in a run's folder (`artifacts/`) stays. */
 const BULKY = [RUN_FILE, 'log.jsonl', 'work'] as const
 
 const MAX_LINE = 160
@@ -294,10 +299,60 @@ async function writeJson(file: string, value: unknown): Promise<void> {
   await fs.rename(tmp, file)
 }
 
+/**
+ * The files in a run's `artifacts/` (null: no such folder, its post_run never ran): plain files
+ * with plain names only, no folders or links, by name.
+ */
+export async function listArtifacts(dir: string): Promise<EvalArtifact[] | null> {
+  const folder = path.join(dir, ARTIFACTS_DIR)
+  let entries: Dirent[]
+  try {
+    entries = await fs.readdir(folder, { withFileTypes: true })
+  } catch {
+    return null
+  }
+  const files = entries.filter((e) => e.isFile() && isArtifactName(e.name)).map((e) => e.name).sort()
+  const out: EvalArtifact[] = []
+  for (const name of files) {
+    const stat = await fs.lstat(path.join(folder, name)).catch(() => null)
+    if (stat?.isFile()) out.push({ name, bytes: stat.size, type: artifactType(name) })
+  }
+  return out
+}
+
+/** The artifact fields of a digest: the folder as it is, and the last post_run error, if any. */
+async function artifactFields(dir: string, error: string | undefined): Promise<Pick<EvalDigest, 'artifacts' | 'artifacts_error'>> {
+  const artifacts = await listArtifacts(dir)
+  return { ...(artifacts ? { artifacts } : {}), ...(error ? { artifacts_error: error.slice(0, 1500) } : {}) }
+}
+
+/** The post_run error a digest on disk has: a run file written again (grading) keeps it. */
+async function previousArtifactsError(dir: string): Promise<string | undefined> {
+  try {
+    const raw = JSON.parse(await fs.readFile(path.join(dir, DIGEST_FILE), 'utf8')) as { artifacts_error?: unknown }
+    return typeof raw.artifacts_error === 'string' ? raw.artifacts_error : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function writeDigest(dir: string, run: EvalRun): Promise<EvalDigest> {
-  const digest = makeDigest(run)
+  const digest = { ...makeDigest(run), ...(await artifactFields(dir, await previousArtifactsError(dir))) }
   await writeJson(path.join(dir, DIGEST_FILE), digest)
   return digest
+}
+
+/**
+ * After a run's post_run commands: its digest lists the artifacts now in its folder and the error
+ * (none: the commands went through). Works on compacted runs too. Null: the run has no digest.
+ */
+export async function recordArtifacts(dir: string, error: string | null): Promise<EvalDigest | null> {
+  const digest = await readDigest(dir)
+  if (!digest) return null
+  const { artifacts: _a, artifacts_error: _e, ...rest } = digest
+  const next: EvalDigest = { ...rest, ...(await artifactFields(dir, error ?? undefined)) }
+  await writeJson(path.join(dir, DIGEST_FILE), next)
+  return next
 }
 
 async function mtime(file: string): Promise<number | null> {

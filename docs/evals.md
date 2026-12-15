@@ -7,6 +7,7 @@ with only that server, checks the result with a script and compares versions, ag
 bun run eval run <experiment.yaml> --dry-run   # what would run
 bun run eval run <experiment.yaml>             # does what is missing
 bun run eval report <experiment.yaml>          # passed runs, medians and verdicts per agent and server
+bun run eval artifacts <experiment.yaml>       # post_run for finished runs without artifacts (no model runs)
 ```
 
 Runs use real models on your logins and cost quota. They go one at a time.
@@ -101,8 +102,8 @@ The **Evals** tab (local RepoDeck only) lists the experiments of all local repos
 - **Results**: per task a table of agents (rows) and servers (columns): passed runs of the graded
   ones, a dot per repeat (green passed, red failed, yellow broken, blue to grade again, grey of an
   older definition, empty not run), cost and time. A column header says when a server's tools differ
-  from the column before. A dot opens the run: failed checks first, then each request with every tool
-  call (input and output) and the answer.
+  from the column before. A dot opens the run: failed checks first, the artifacts, then each request
+  with every tool call (input and output) and the answer.
 - **Edit / New experiment**: a form for the experiment file. Servers come from the repo's
   `server.json` (`npx` / `uvx` with a version) or a local build; agents are Claude Code with a model,
   an agentpool agent (manifest and name), a RepoDeck ACP runner (saved with its command and
@@ -142,6 +143,40 @@ the folder the agent worked in. With `json: true` its last line is
 fails. Anything else is an error of the check. When a server keeps its result to itself, a check can
 repeat the recorded tool calls (formcad's `evals/replay.ts`). Try a check on a right and a wrong
 solution before paying for runs.
+
+**Artifacts** (`post_run`): a task can make pictures of a run, kept for good: an image of the
+result, an animation of how it was built, a video. After a run is graded, each `post_run` command
+runs in the task folder with `EVAL_RUN` and `EVAL_WORKDIR` as for checks, and `EVAL_ARTIFACTS`, the
+run's `artifacts/` folder (made before), where it writes its files:
+
+```yaml
+post_run:
+  - { command: bun ../render.ts, description: construction, timeout: 300 }   # timeout: seconds, 300 by default
+```
+
+```ts
+// evals/render.ts: replays the recorded calls and renders them
+const run = JSON.parse(await Bun.file(process.env.EVAL_RUN!).text())
+await Bun.write(`${process.env.EVAL_ARTIFACTS}/construction.webp`, await renderSteps(run.tool_calls))
+```
+
+- It never changes the run's status or checks. An exit code other than 0 or a timeout keeps what
+  the command wrote so far and records the error in the digest (`artifacts_error`); the next
+  commands still run.
+- It runs after every new run, and after grading again only when the run has no artifacts yet.
+  `bun run eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run]` makes them for
+  runs recorded earlier, without the agent: graded runs that still have their run file and no
+  artifacts (`--force`: all of them again). Compacted runs are skipped (no run file).
+- `post_run` is not part of the check or run hash: changing it marks no run changed. Files in the
+  task folder are (a check could read them), so keep a hook's script outside it (`../render.ts`)
+  if changing it shouldn't grade runs again.
+- The runner prints each artifact's size and warns over 2 MB for one run (nothing is refused).
+- The digest lists them (`artifacts: [{name, bytes, type}]`), and compaction keeps `artifacts/`,
+  so the run panel shows them for good: images (`png`, `jpg`, `gif`, `webp`, also animated, `svg`)
+  and videos (`webm`, `mp4`) above the exploration view, anything else as a download. Only plain
+  files directly in `artifacts/` count (no folders, no links, no names starting with a dot).
+- RepoDeck serves an artifact (`/api/eval-artifact`) by the run's key and a name its digest lists,
+  never by a path from the browser; the content type comes from the extension.
 
 **Experiment** ([schema](../schema/eval-experiment.schema.json)):
 
@@ -197,8 +232,8 @@ another experiment (`run` refuses to mix them); a new comment in the file is not
 with `bun scripts/mcp-overrides.ts texts.yaml -- <command> <args>` as the MCP server of any client.
 
 **Run** (`run.json`, [schema](../schema/eval-run.schema.json)): versions, answers, tool calls, tokens,
-cost and checks. Beside it are `log.jsonl` with every update, `work/`, the agent's folder, and
-`digest.json` (below).
+cost and checks. Beside it are `log.jsonl` with every update, `work/`, the agent's folder,
+`digest.json` (below) and `artifacts/` (made by `post_run`).
 
 ## Digests and compaction
 
@@ -220,7 +255,7 @@ The runner writes it with the run file. Runs recorded before get one when first 
 table, the metrics, the verdicts and `eval report` read only digests.
 
 **Compaction** deletes `run.json`, `log.jsonl` and `work/` and keeps `digest.json` (anything else
-in the folder stays). `report`, and `run` once it is done (after any grading, `--regrade`
+in the folder stays, `artifacts/` too). `report`, and `run` once it is done (after any grading, `--regrade`
 included), compact runs started more than 14 days ago (`REPODECK_EVAL_KEEP_DAYS`, `0`: never);
 `bun run eval compact <experiment.yaml>` compacts every such run now (`--older-than <days>`,
 `--dry-run` lists them and the space freed). Only settled runs go: passed or failed, of the

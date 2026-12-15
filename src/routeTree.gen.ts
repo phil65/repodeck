@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiAcpProxyRouteImport } from './routes/api.acp-proxy'
+import { Route as ApiEvalArtifactRouteImport } from './routes/api.eval-artifact'
 import { Route as ApiHealthRouteImport } from './routes/api.health'
 import { Route as ApiMcpRouteImport } from './routes/api.mcp'
 
@@ -22,6 +23,11 @@ const IndexRoute = IndexRouteImport.update({
 const ApiAcpProxyRoute = ApiAcpProxyRouteImport.update({
   id: '/api/acp-proxy',
   path: '/api/acp-proxy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEvalArtifactRoute = ApiEvalArtifactRouteImport.update({
+  id: '/api/eval-artifact',
+  path: '/api/eval-artifact',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiHealthRoute = ApiHealthRouteImport.update({
@@ -38,12 +44,14 @@ const ApiMcpRoute = ApiMcpRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/api/acp-proxy': typeof ApiAcpProxyRoute
+  '/api/eval-artifact': typeof ApiEvalArtifactRoute
   '/api/health': typeof ApiHealthRoute
   '/api/mcp': typeof ApiMcpRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/api/acp-proxy': typeof ApiAcpProxyRoute
+  '/api/eval-artifact': typeof ApiEvalArtifactRoute
   '/api/health': typeof ApiHealthRoute
   '/api/mcp': typeof ApiMcpRoute
 }
@@ -51,20 +59,29 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/api/acp-proxy': typeof ApiAcpProxyRoute
+  '/api/eval-artifact': typeof ApiEvalArtifactRoute
   '/api/health': typeof ApiHealthRoute
   '/api/mcp': typeof ApiMcpRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/acp-proxy' | '/api/health' | '/api/mcp'
+  fullPaths:
+    '/' | '/api/acp-proxy' | '/api/eval-artifact' | '/api/health' | '/api/mcp'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/acp-proxy' | '/api/health' | '/api/mcp'
-  id: '__root__' | '/' | '/api/acp-proxy' | '/api/health' | '/api/mcp'
+  to: '/' | '/api/acp-proxy' | '/api/eval-artifact' | '/api/health' | '/api/mcp'
+  id:
+    | '__root__'
+    | '/'
+    | '/api/acp-proxy'
+    | '/api/eval-artifact'
+    | '/api/health'
+    | '/api/mcp'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ApiAcpProxyRoute: typeof ApiAcpProxyRoute
+  ApiEvalArtifactRoute: typeof ApiEvalArtifactRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiMcpRoute: typeof ApiMcpRoute
 }
@@ -83,6 +100,13 @@ declare module '@tanstack/react-router' {
       path: '/api/acp-proxy'
       fullPath: '/api/acp-proxy'
       preLoaderRoute: typeof ApiAcpProxyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/eval-artifact': {
+      id: '/api/eval-artifact'
+      path: '/api/eval-artifact'
+      fullPath: '/api/eval-artifact'
+      preLoaderRoute: typeof ApiEvalArtifactRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/health': {
@@ -105,6 +129,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ApiAcpProxyRoute: ApiAcpProxyRoute,
+  ApiEvalArtifactRoute: ApiEvalArtifactRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiMcpRoute: ApiMcpRoute,
 }

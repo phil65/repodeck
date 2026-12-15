@@ -11,40 +11,72 @@ interface CheckContext {
   workDir: string
 }
 
-function runCommand(criterion: EvalCriterion, ctx: CheckContext) {
-  return new Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>(
-    (resolve, reject) => {
-      const child = spawn(criterion.command, {
-        cwd: ctx.taskDir,
-        shell: true,
-        detached: true, // its own process group, so a time limit also ends what the shell started
-        env: { ...process.env, EVAL_RUN: ctx.runFile, EVAL_WORKDIR: ctx.workDir },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      let stdout = ''
-      let stderr = ''
-      let timedOut = false
-      child.stdout.on('data', (c: Buffer) => {
-        stdout += c.toString()
-      })
-      child.stderr.on('data', (c: Buffer) => {
-        stderr = (stderr + c.toString()).slice(-4000)
-      })
-      const timer = setTimeout(() => {
-        timedOut = true
-        killGroup(child, 'SIGKILL')
-      }, criterion.timeout * 1000)
-      child.on('error', (err) => {
-        clearTimeout(timer)
-        reject(err)
-      })
-      child.on('close', (code) => {
-        clearTimeout(timer)
-        resolve({ code, stdout, stderr, timedOut })
-      })
-    },
-  )
+export interface ShellResult {
+  code: number | null
+  stdout: string
+  stderr: string
+  timedOut: boolean
+  /** Ended by the signal */
+  aborted: boolean
 }
+
+/**
+ * A shell command in `cwd` with extra environment, in its own process group, so a time limit (or
+ * the signal) also ends what the shell started.
+ */
+export function runShell(
+  command: string,
+  options: { cwd: string; env: Record<string, string>; timeoutS: number; signal?: AbortSignal },
+): Promise<ShellResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, {
+      cwd: options.cwd,
+      shell: true,
+      detached: true,
+      env: { ...process.env, ...options.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    let aborted = false
+    child.stdout.on('data', (c: Buffer) => {
+      stdout += c.toString()
+    })
+    child.stderr.on('data', (c: Buffer) => {
+      stderr = (stderr + c.toString()).slice(-4000)
+    })
+    const timer = setTimeout(() => {
+      timedOut = true
+      killGroup(child, 'SIGKILL')
+    }, options.timeoutS * 1000)
+    const onAbort = () => {
+      aborted = true
+      killGroup(child, 'SIGKILL')
+    }
+    if (options.signal?.aborted) onAbort()
+    else options.signal?.addEventListener('abort', onAbort, { once: true })
+    const done = () => {
+      clearTimeout(timer)
+      options.signal?.removeEventListener('abort', onAbort)
+    }
+    child.on('error', (err) => {
+      done()
+      reject(err)
+    })
+    child.on('close', (code) => {
+      done()
+      resolve({ code, stdout, stderr, timedOut, aborted })
+    })
+  })
+}
+
+const runCommand = (criterion: EvalCriterion, ctx: CheckContext) =>
+  runShell(criterion.command, {
+    cwd: ctx.taskDir,
+    env: { EVAL_RUN: ctx.runFile, EVAL_WORKDIR: ctx.workDir },
+    timeoutS: criterion.timeout,
+  })
 
 /** Runs one criterion. Throws if the check itself broke: that is no verdict about the agent. */
 export async function runCriterion(criterion: EvalCriterion, ctx: CheckContext): Promise<EvalCheck[]> {

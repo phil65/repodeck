@@ -5,10 +5,12 @@
  *   bun run eval run <experiment.yaml> [--dry-run] [--regrade]
  *   bun run eval report <experiment.yaml>
  *   bun run eval compact <experiment.yaml> [--dry-run] [--older-than <days>]
+ *   bun run eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run]
  *
  * `run` does what is missing: finished runs stay, broken ones are done again, and runs whose check
  * changed are graded again without the agent. `run` and `report` compact runs older than
- * `REPODECK_EVAL_KEEP_DAYS` (14, 0: never): only their digest stays.
+ * `REPODECK_EVAL_KEEP_DAYS` (14, 0: never): only their digest stays (and `artifacts/`).
+ * `artifacts` runs the tasks' post_run commands for graded runs that have none yet (`--force`: again).
  */
 import { parseArgs } from 'node:util'
 import { digestMetrics, EVAL_METRICS, type EvalMetricKey, formatChange, formatMetric, median, metricCell } from '../src/lib/eval-metrics'
@@ -25,9 +27,11 @@ import {
 } from '../src/lib/eval-stats'
 import { keepDays } from '../src/server/evals/digest'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from '../src/server/evals/plan'
+import { describeArtifacts, makeArtifacts } from '../src/server/evals/post-run'
 import {
   adaptiveConfig,
   adaptiveSummary,
+  artifactSelection,
   compactCandidates,
   compactRuns,
   experimentItems,
@@ -38,7 +42,7 @@ import {
 } from '../src/server/evals/run'
 
 const USAGE =
-  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>]'
+  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run]'
 
 const label = (r: PlannedRun) => `${r.task.task.task_id}  ${r.server.id}  ${r.variantId}  #${r.repeat}`
 const cost = (usd: number | null) => (usd === null ? 'cost unknown' : `$${usd.toFixed(3)}`)
@@ -202,13 +206,54 @@ async function autoCompact(plan: EvalPlan) {
   for (const f of failed) console.log(`  not compacted: ${f}`)
 }
 
+/** `artifacts`: post_run for graded runs that still have their run file and no artifacts (`force`: all). */
+async function artifacts(plan: EvalPlan, options: { taskId?: string; force: boolean; dryRun: boolean }) {
+  const sel = await artifactSelection(plan, options)
+  for (const id of sel.withoutHooks) console.log(`task ${id} has no post_run`)
+  if (sel.compacted) console.log(`${sel.compacted} compacted runs skipped: their run file is gone, post_run needs it`)
+  if (sel.done) console.log(`${sel.done} runs have artifacts already${options.force ? '' : ' (--force makes them again)'}`)
+  if (sel.todo.length === 0) {
+    console.log('no run to make artifacts for')
+    return
+  }
+  const interrupt = new AbortController()
+  process.once('SIGINT', () => {
+    console.log('\nstopping ...')
+    interrupt.abort()
+  })
+  for (const planned of sel.todo) {
+    if (interrupt.signal.aborted) break
+    if (options.dryRun) {
+      console.log(`would make  ${label(planned)}`)
+      continue
+    }
+    console.log(label(planned))
+    const outcome = await makeArtifacts(planned, interrupt.signal)
+    if (outcome) for (const line of describeArtifacts(outcome)) console.log(line)
+  }
+  if (options.dryRun) console.log(`\n${sel.todo.length} runs would get artifacts`)
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { 'dry-run': { type: 'boolean' }, regrade: { type: 'boolean' }, 'older-than': { type: 'string' } },
+    options: {
+      'dry-run': { type: 'boolean' },
+      regrade: { type: 'boolean' },
+      'older-than': { type: 'string' },
+      task: { type: 'string' },
+      force: { type: 'boolean' },
+    },
   })
   const [command, file] = positionals
-  if (!file || (command !== 'run' && command !== 'report' && command !== 'compact')) throw new Error(USAGE)
+  if (!file || !['run', 'report', 'compact', 'artifacts'].includes(command)) throw new Error(USAGE)
+  if (command === 'artifacts') {
+    return artifacts(await planExperiment(file), {
+      taskId: values.task,
+      force: Boolean(values.force),
+      dryRun: Boolean(values['dry-run']),
+    })
+  }
   if (command === 'compact') {
     const olderThan = Number(values['older-than'] ?? 0)
     if (!Number.isFinite(olderThan) || olderThan < 0) throw new Error('--older-than takes a number of days')
@@ -259,6 +304,9 @@ async function main() {
     onStart: (planned, state) => console.log(`${label(planned)}${state === 'grade' ? '  (grading)' : ''}`),
     onDone: (_planned, run) => printRun(run),
     onNote: (note) => console.log(note),
+    onArtifacts: (_planned, outcome) => {
+      for (const line of describeArtifacts(outcome)) console.log(line)
+    },
     onRound: (decisions) => {
       const adding = decisions.filter((d) => d.add).length
       console.log(

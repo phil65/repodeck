@@ -273,6 +273,38 @@
     "compacted_at": {
       "description": "When run.json, log.jsonl and work/ were deleted: the run cannot be graded again",
       "type": "string"
+    },
+    "artifacts": {
+      "description": "What the task's post_run commands made (artifacts/ survives compaction)",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "File name in the run folder's `artifacts/`"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "type": {
+            "type": "string",
+            "description": "MIME type by the file extension (application/octet-stream: unknown)"
+          }
+        },
+        "required": [
+          "name",
+          "bytes",
+          "type"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "artifacts_error": {
+      "description": "Why a post_run command failed (its artifacts so far stay)",
+      "type": "string"
     }
   },
   "required": [

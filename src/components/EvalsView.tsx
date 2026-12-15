@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Download,
   FlaskConical,
   Loader2,
   Pencil,
@@ -42,7 +43,8 @@ import {
   medianToolMix,
   metricCell,
 } from '../lib/eval-metrics'
-import type { EvalDigest } from '../lib/eval-schema'
+import { artifactCaption, artifactKind, formatBytes } from '../lib/eval-artifacts'
+import type { EvalArtifact, EvalDigest } from '../lib/eval-schema'
 import { Exploration, FlowStatsLine } from './EvalExploration'
 import {
   CLEAR_P,
@@ -491,7 +493,84 @@ function DigestFlow({ digest, prompts }: { digest: EvalDigest; prompts: string[]
   )
 }
 
-function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serverName: string; onClose: () => void }) {
+/** Where the browser gets an artifact of a run: by the run's key and a name its digest lists. */
+function artifactUrl(repoKey: string, file: string, d: EvalDigest, name: string): string {
+  const params = new URLSearchParams({
+    repoKey,
+    file,
+    taskId: d.task_id,
+    serverId: d.server_id,
+    variantId: d.variant_id,
+    repeat: String(d.repeat),
+    name,
+  })
+  return `/api/eval-artifact?${params}`
+}
+
+/** What a task's post_run made of the run: images and videos shown, other files as downloads. */
+function Artifacts({ digest, url }: { digest: EvalDigest; url: (name: string) => string }) {
+  const list = digest.artifacts ?? []
+  if (list.length === 0 && !digest.artifacts_error) return null
+  const shown = list.filter((a) => artifactKind(a.type) !== 'file')
+  const files = list.filter((a) => artifactKind(a.type) === 'file')
+  const caption = (a: EvalArtifact) => (
+    <figcaption className="flex justify-between gap-2 px-1 pt-1 text-[11px] text-slate-400">
+      <span>{artifactCaption(a.name)}</span>
+      <span className="font-mono text-[10px] text-slate-600">{formatBytes(a.bytes)}</span>
+    </figcaption>
+  )
+  return (
+    <section className="space-y-2">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Artifacts</h3>
+      {digest.artifacts_error && (
+        <Folding label="post_run failed" tone="text-amber-300">
+          <Pre text={digest.artifacts_error} />
+        </Folding>
+      )}
+      <div className={cn('grid gap-2', shown.length > 1 && 'sm:grid-cols-2')}>
+        {shown.map((a) => (
+          <figure key={a.name} className="flex flex-col justify-between rounded-lg border border-white/8 bg-[#111622] p-2">
+            {artifactKind(a.type) === 'image' ? (
+              <a href={url(a.name)} target="_blank" rel="noopener noreferrer" title={`${a.name}: open on its own`}>
+                <img src={url(a.name)} alt={artifactCaption(a.name)} loading="lazy" className="mx-auto max-h-[28rem] rounded bg-black/30 object-contain" />
+              </a>
+            ) : (
+              <video src={url(a.name)} controls preload="metadata" className="mx-auto max-h-[28rem] w-full rounded bg-black/30" />
+            )}
+            {caption(a)}
+          </figure>
+        ))}
+      </div>
+      {files.length > 0 && (
+        <ul className="flex flex-wrap gap-2">
+          {files.map((a) => (
+            <li key={a.name}>
+              <a
+                href={url(a.name)}
+                download={a.name}
+                className="inline-flex items-center gap-1.5 rounded border border-white/10 px-2 py-1 font-mono text-[11px] text-slate-300 hover:bg-white/5"
+              >
+                <Download className="h-3 w-3" /> {a.name} <span className="text-slate-600">{formatBytes(a.bytes)}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function RunPanel({
+  detail,
+  serverName,
+  artifactUrl: url,
+  onClose,
+}: {
+  detail: EvalRunDetail
+  serverName: string
+  artifactUrl: (name: string) => string
+  onClose: () => void
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
@@ -592,6 +671,7 @@ function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serv
             )}
           </section>
         )}
+        <Artifacts digest={d} url={url} />
         {d.steps.length > 0 && <Exploration steps={d.steps} />}
         {!run && <DigestFlow digest={d} prompts={prompts} />}
         {run &&
@@ -1005,7 +1085,13 @@ export function EvalsView({
       )}
       {texts && <TextsEditor {...texts} onClose={() => setTexts(null)} />}
       {selection.run && runQuery.data && results && (
-        <RunPanel key={selection.run} detail={runQuery.data} serverName={results.serverName} onClose={() => onChange({ experiment: currentKey })} />
+        <RunPanel
+          key={selection.run}
+          detail={runQuery.data}
+          serverName={results.serverName}
+          artifactUrl={(name) => artifactUrl(current!.repoKey, current!.file, runQuery.data.digest, name)}
+          onClose={() => onChange({ experiment: currentKey })}
+        />
       )}
       {selection.run && runQuery.error && (
         <div className="fixed bottom-4 right-4 z-40 rounded-lg border border-rose-500/30 bg-rose-950 px-3 py-2 text-xs text-rose-200">

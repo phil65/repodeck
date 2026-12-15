@@ -30,6 +30,17 @@ export const evalCriterionSchema = z.strictObject({
   timeout: z.number().positive().default(120).describe('Seconds'),
 })
 
+export const evalPostRunSchema = z.strictObject({
+  command: z
+    .string()
+    .min(1)
+    .describe(
+      'Shell command, run in the task folder after a run is graded. EVAL_RUN is the path of the run file, EVAL_WORKDIR the folder the agent worked in, EVAL_ARTIFACTS the folder to write images, animations or videos to. It never changes the verdict',
+    ),
+  description: z.string().min(1).describe('What it makes'),
+  timeout: z.number().positive().default(300).describe('Seconds'),
+})
+
 export const evalTaskSchema = z.strictObject({
   task_id: id,
   description: z.string().min(1),
@@ -54,6 +65,12 @@ export const evalTaskSchema = z.strictObject({
     })
     .prefault({}),
   success_criteria: z.array(evalCriterionSchema).min(1),
+  post_run: z
+    .array(evalPostRunSchema)
+    .default([])
+    .describe(
+      'Commands that make artifacts of a graded run (images, animations, video), kept after compaction. Not part of the check hash',
+    ),
 })
 
 export const evalServerSchema = z.strictObject({
@@ -289,9 +306,21 @@ export const evalDigestSchema = z.object({
     .string()
     .optional()
     .describe('When run.json, log.jsonl and work/ were deleted: the run cannot be graded again'),
+  artifacts: z
+    .array(
+      z.object({
+        name: z.string().describe("File name in the run folder's `artifacts/`"),
+        bytes: z.number().int(),
+        type: z.string().describe('MIME type by the file extension (application/octet-stream: unknown)'),
+      }),
+    )
+    .optional()
+    .describe("What the task's post_run commands made (artifacts/ survives compaction)"),
+  artifacts_error: z.string().optional().describe('Why a post_run command failed (its artifacts so far stay)'),
 })
 
 export type EvalCriterion = z.infer<typeof evalCriterionSchema>
+export type EvalPostRun = z.infer<typeof evalPostRunSchema>
 export type EvalTask = z.infer<typeof evalTaskSchema>
 export type EvalServer = z.infer<typeof evalServerSchema>
 export type EvalOverrides = z.infer<typeof evalOverridesSchema>
@@ -302,4 +331,5 @@ export type EvalRun = z.infer<typeof evalRunSchema>
 export type EvalUsage = z.infer<typeof usageSchema>
 export type EvalDigest = z.infer<typeof evalDigestSchema>
 export type EvalDigestStep = z.infer<typeof digestStepSchema>
+export type EvalArtifact = NonNullable<EvalDigest['artifacts']>[number]
 export type EvalDigestFileOp = (typeof DIGEST_FILE_OPS)[number]

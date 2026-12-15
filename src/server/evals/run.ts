@@ -25,6 +25,7 @@ import {
 } from './digest'
 import { type ProbedServer, probeMcpServer } from './mcp-probe'
 import { type EvalPlan, maxRepeats, type PlannedRun } from './plan'
+import { hasArtifacts, makeArtifacts, type PostRunOutcome } from './post-run'
 
 /** What has to happen for a planned run, given what is on disk. */
 export type RunState = 'run' | 'grade' | 'done' | 'changed'
@@ -249,6 +250,8 @@ export interface RunOptions {
   onNote?: (note: string) => void
   /** Adaptive repeats: what a round decided, before it starts its runs */
   onRound?: (decisions: RepeatDecision[]) => void
+  /** A run's post_run commands are done */
+  onArtifacts?: (planned: PlannedRun, outcome: PostRunOutcome) => void
 }
 
 /**
@@ -306,6 +309,12 @@ export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): P
     item.run = makeDigest(result)
     item.state = runState(planned, item.run)
     options.onDone?.(planned, result)
+    // Artifacts of a graded run: a new run always, a graded-again one only if it has none
+    if ((result.status === 'passed' || result.status === 'failed') && !options.signal?.aborted) {
+      if (state === 'grade' && (await hasArtifacts(planned.dir))) return
+      const outcome = await makeArtifacts(planned, options.signal)
+      if (outcome) options.onArtifacts?.(planned, outcome)
+    }
   }
 
   const adaptive = maxRepeats(plan.experiment) > plan.experiment.repeats && plan.experiment.servers.length > 1
@@ -372,4 +381,43 @@ export async function compactRuns(candidates: readonly CompactCandidate[]): Prom
     }
   }
   return { freed, failed }
+}
+
+export interface ArtifactSelection {
+  /** Graded runs with their run file whose task has post_run, and no artifacts yet (or `force`) */
+  todo: PlannedRun[]
+  /** Already have artifacts (left alone without `force`) */
+  done: number
+  /** Compacted: no run file to make artifacts from */
+  compacted: number
+  /** Selected tasks without post_run */
+  withoutHooks: string[]
+}
+
+/**
+ * The runs `eval artifacts` makes artifacts for: finished, graded runs (passed or failed, of the
+ * experiment as it is, also ones waiting to be graded again) that still have their run file.
+ */
+export async function artifactSelection(
+  plan: EvalPlan,
+  options: { taskId?: string; force?: boolean } = {},
+): Promise<ArtifactSelection> {
+  const taskIds = [...new Set(plan.runs.map((r) => r.task.task.task_id))]
+  if (options.taskId !== undefined && !taskIds.includes(options.taskId)) {
+    throw new Error(`no task "${options.taskId}" in this experiment (${taskIds.join(', ')})`)
+  }
+  const selected = options.taskId === undefined ? taskIds : [options.taskId]
+  const out: ArtifactSelection = { todo: [], done: 0, compacted: 0, withoutHooks: [] }
+  for (const id of selected) {
+    const task = plan.runs.find((r) => r.task.task.task_id === id)?.task
+    if (task && task.task.post_run.length === 0) out.withoutHooks.push(id)
+  }
+  for (const { planned, run, state } of await readItems(plan)) {
+    if (!selected.includes(planned.task.task.task_id) || planned.task.task.post_run.length === 0) continue
+    if (!run || (run.status !== 'passed' && run.status !== 'failed') || (state !== 'done' && state !== 'grade')) continue
+    if (run.compacted_at) out.compacted++
+    else if (!options.force && (await hasArtifacts(planned.dir))) out.done++
+    else out.todo.push(planned)
+  }
+  return out
 }

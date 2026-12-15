@@ -99,6 +99,37 @@
         ],
         "additionalProperties": false
       }
+    },
+    "post_run": {
+      "default": [],
+      "description": "Commands that make artifacts of a graded run (images, animations, video), kept after compaction. Not part of the check hash",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Shell command, run in the task folder after a run is graded. EVAL_RUN is the path of the run file, EVAL_WORKDIR the folder the agent worked in, EVAL_ARTIFACTS the folder to write images, animations or videos to. It never changes the verdict"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What it makes"
+          },
+          "timeout": {
+            "default": 300,
+            "description": "Seconds",
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "command",
+          "description"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

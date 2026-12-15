@@ -10,10 +10,11 @@ import type {
   EvalRunSummary,
   EvalServerInfo,
 } from '../lib/eval-results-types'
+import { artifactType, isArtifactName } from '../lib/eval-artifacts'
 import { digestMetrics } from '../lib/eval-metrics'
 import type { EvalAgent, EvalDigest } from '../lib/eval-schema'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
-import { readDigest, readFullRun } from './evals/digest'
+import { ARTIFACTS_DIR, readDigest, readFullRun } from './evals/digest'
 import { adaptiveSummary, experimentItems, readItems, type RunItem, runState } from './evals/run'
 import { getHiddenRepoKeys } from './hidden-repos'
 import { listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
@@ -164,7 +165,7 @@ export interface EvalRunKey {
   repeat: number
 }
 
-export async function getEvalRunDetail(repoKey: string, file: string, key: EvalRunKey): Promise<EvalRunDetail> {
+async function findPlannedRun(repoKey: string, file: string, key: EvalRunKey): Promise<PlannedRun> {
   const plan = await planExperiment(await resolveExperiment(repoKey, file))
   const planned = plan.runs.find(
     (r) =>
@@ -174,6 +175,11 @@ export async function getEvalRunDetail(repoKey: string, file: string, key: EvalR
       r.repeat === key.repeat,
   )
   if (!planned) throw new Error('No such run in this experiment')
+  return planned
+}
+
+export async function getEvalRunDetail(repoKey: string, file: string, key: EvalRunKey): Promise<EvalRunDetail> {
+  const planned = await findPlannedRun(repoKey, file, key)
   const digest = await readDigest(planned.dir)
   if (!digest) throw new Error('This run has not been done yet')
   // Compacted: the digest alone
@@ -184,4 +190,30 @@ export async function getEvalRunDetail(repoKey: string, file: string, key: EvalR
     run: run && tool_calls ? { ...run, tool_calls } : null,
     prompts: [planned.task.task.initial_prompt, ...planned.task.task.turns],
   }
+}
+
+/** An artifact the server may send: where it is and its type. */
+export interface EvalArtifactFile {
+  path: string
+  type: string
+  bytes: number
+}
+
+/**
+ * An artifact of a run, for `/api/eval-artifact`. The run is named by its key (a run of an
+ * experiment in a local repo's `evals/`), the file by a plain name that its digest lists; the
+ * client never gives a path. The type comes from the extension allowlist. Null: no such artifact.
+ */
+export async function getEvalArtifact(repoKey: string, file: string, key: EvalRunKey, name: string): Promise<EvalArtifactFile | null> {
+  if (!isArtifactName(name)) return null
+  const planned = await findPlannedRun(repoKey, file, key)
+  const digest = await readDigest(planned.dir)
+  if (!digest?.artifacts?.some((a) => a.name === name)) return null
+  const folder = path.join(planned.dir, ARTIFACTS_DIR)
+  const target = path.join(folder, name)
+  if (path.dirname(target) !== folder) return null
+  // A plain file, not a link that could lead elsewhere
+  const stat = await fs.lstat(target).catch(() => null)
+  if (!stat?.isFile()) return null
+  return { path: target, type: artifactType(name), bytes: stat.size }
 }
