@@ -83,7 +83,9 @@ export async function judgeSetup(plan: EvalPlan, overrides: { batch?: number; ro
  * stale. Without a scale the hash is what it was before scales existed.
  */
 export function rubricHash(judge: EvalTaskJudge): string {
-  return judge.scale ? hashOf(judge.rubric, judge.inputs, judge.include_summary, judge.scale) : hashOf(judge.rubric, judge.inputs, judge.include_summary)
+  // Fields added later join the hash only when set, so judgments made before them stay current
+  const extra = judge.optional_inputs.length ? [judge.scale ?? null, { optional_inputs: judge.optional_inputs }] : judge.scale ? [judge.scale] : []
+  return hashOf(judge.rubric, judge.inputs, judge.include_summary, ...extra)
 }
 
 export function judgmentsFile(plan: EvalPlan, taskId: string): string {
@@ -271,6 +273,7 @@ function middleLevel(c: EvalScaleCriterion): number {
 export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: readonly string[], workDir: string): string {
   const { initial_prompt, turns } = task.task
   const files = [...config.inputs, ...(config.include_summary ? ['summary.md'] : [])]
+  const optional = config.optional_inputs.length ? ` Some also have ${config.optional_inputs.join(', ')} (not every run makes ${config.optional_inputs.length > 1 ? 'them' : 'it'}; its absence alone says nothing).` : ''
   const asked = turns.length
     ? [initial_prompt.trim(), ...turns.map((t, i) => `Follow-up request ${i + 2}:\n${t.trim()}`)].join('\n\n')
     : initial_prompt.trim()
@@ -305,7 +308,7 @@ export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: re
     '',
     '## The runs',
     '',
-    `In ${workDir}: ${letters.map((l) => `run-${l}/`).join(', ')}. Each folder has ${files.join(', ')}.${config.include_summary ? ' summary.md lists the tool calls of the run and how many automatic checks passed.' : ''}`,
+    `In ${workDir}: ${letters.map((l) => `run-${l}/`).join(', ')}. Each folder has ${files.join(', ')}.${optional}${config.include_summary ? ' summary.md lists the tool calls of the run and how many automatic checks passed.' : ''}`,
     'Look at every file of every run before you decide: open the images with your file reading tool, unless they are attached to this message (each after its file name). The letters and their order are random: they say nothing about the runs.',
     'Automatic checks have graded the runs already; judge what they cannot: the quality the rubric asks for.',
     '',
@@ -372,8 +375,13 @@ export async function judgeBatch(job: BatchJob): Promise<JudgeBatch> {
         const run = taskPlan.runs.get(key)!
         const folder = path.join(workDir, `run-${letters[i]}`)
         await fs.mkdir(folder)
-        for (const name of config.inputs) {
-          const data = await fs.readFile(path.join(run.dir, ARTIFACTS_DIR, name))
+        for (const name of [...config.inputs, ...config.optional_inputs]) {
+          const required = config.inputs.includes(name)
+          const data = await fs.readFile(path.join(run.dir, ARTIFACTS_DIR, name)).catch((err: NodeJS.ErrnoException) => {
+            if (!required && err.code === 'ENOENT') return null
+            throw err
+          })
+          if (!data) continue
           await fs.writeFile(path.join(folder, name), data)
           const type = ATTACH_TYPES[path.extname(name).toLowerCase()]
           if (type && data.length <= ATTACH_MAX_BYTES && attachedBytes + data.length <= ATTACH_TOTAL_BYTES) {

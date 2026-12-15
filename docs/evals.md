@@ -111,6 +111,7 @@ judge:
     A better run is a gearbox an engineer would rather build: clean involute teeth, the stages
     meshing, nothing overlapping, a compact layout.
   inputs: [final.png, construction.webp]   # artifacts of each run (post_run makes them)
+  optional_inputs: [inside.png]            # given when a run has them (a run without one is still judged)
   include_summary: true                    # default: the run's tool calls and checks, from its digest
   scale:                                   # optional: points on a fixed scale besides the ranking
     - id: mechanism
@@ -189,7 +190,7 @@ bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--f
   and stays as it is (its batches cost quota): fix it or move it away. A task named `judgments`
   can't be judged (its results folder is that folder).
 - **Later**: new runs get their `rounds` batches with already judged ones; nothing else is judged
-  again. A changed rubric, inputs, `include_summary` or `scale`, another judge agent, or a run done again
+  again. A changed rubric, inputs, `optional_inputs`, `include_summary` or `scale`, another judge agent, or a run done again
   make the batches with it stale: kept, not counted, and judged anew. `--force` judges all runs
   again (the old batches are kept, marked superseded). `--batch` and `--rounds` override the
   experiment for one call.

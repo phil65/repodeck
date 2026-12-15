@@ -149,6 +149,15 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
           }
         },
+        "optional_inputs": {
+          "default": [],
+          "description": "Artifacts the judge gets of the runs that have them, e.g. inside.png made only when a housing hides the model; say in the rubric what they show",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          }
+        },
         "include_summary": {
           "default": true,
           "description": "Give the judge each run's summary.md from its digest: the flow of tool calls and the checks passed",

@@ -65,6 +65,10 @@ export const evalTaskJudgeSchema = z.strictObject({
     .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'A file name in the run\'s artifacts/'))
     .default([])
     .describe("Artifacts the judge gets of each run (names in the run's artifacts/, e.g. final.png). A run without one of them is not judged"),
+  optional_inputs: z
+    .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'A file name in the run\'s artifacts/'))
+    .default([])
+    .describe("Artifacts the judge gets of the runs that have them, e.g. inside.png made only when a housing hides the model; say in the rubric what they show"),
   include_summary: z
     .boolean()
     .default(true)
@@ -79,7 +83,10 @@ export const evalTaskJudgeSchema = z.strictObject({
 }).refine((j) => new Set((j.scale ?? []).map((c) => c.id)).size === (j.scale ?? []).length, {
   message: 'Two scale criteria have the same id',
   path: ['scale'],
-}).refine((j) => !(j.include_summary && j.inputs.includes('summary.md')), {
+}).refine((j) => !j.optional_inputs.some((name) => j.inputs.includes(name)), {
+  message: 'A file is in both inputs and optional_inputs',
+  path: ['optional_inputs'],
+}).refine((j) => !(j.include_summary && [...j.inputs, ...j.optional_inputs].includes('summary.md')), {
   message: 'An input named summary.md would be replaced by the run summary: rename the artifact, or set include_summary: false',
   path: ['inputs'],
 })

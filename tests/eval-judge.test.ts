@@ -139,6 +139,20 @@ describe('points scale', () => {
     expect(rubricHash({ ...judge, scale: [SCALE[0]!, { ...SCALE[1]!, levels: { ...SCALE[1]!.levels, '2': 'stunning' } }] })).not.toBe(scaled)
   })
 
+  test('optional inputs: validated, in the hash only when set, named in the prompt', () => {
+    const parse = (judge: Record<string, unknown>) => evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', ...judge } })
+    expect(parse({ inputs: ['a.png'], optional_inputs: ['a.png'] }).success).toBe(false)
+    expect(parse({ optional_inputs: ['summary.md'] }).success).toBe(false)
+    const judge = evalTaskSchema.parse({ ...base, judge: { rubric: 'r', inputs: ['a.png'] } }).judge!
+    expect(judge.optional_inputs).toEqual([])
+    const withInside = { ...judge, optional_inputs: ['inside.png'] }
+    expect(rubricHash(withInside)).not.toBe(rubricHash(judge))
+    expect(rubricHash({ ...withInside, scale: SCALE })).not.toBe(rubricHash({ ...judge, scale: SCALE }))
+    const task = evalTaskSchema.parse({ ...base, judge: { rubric: 'r', inputs: ['a.png'], optional_inputs: ['inside.png'] } })
+    const prompt = judgePrompt({ task, dir: '/x', promptHash: '', checkHash: '' } as LoadedTask, task.judge!, ['A', 'B'], '/w')
+    expect(prompt).toContain('Some also have inside.png')
+  })
+
   test('the prompt shows the scale and asks for points', () => {
     const task = evalTaskSchema.parse({ ...base, judge: { rubric: 'Better gears.', scale: SCALE } })
     const prompt = judgePrompt({ task, dir: '/x', promptHash: '', checkHash: '' } as LoadedTask, task.judge!, ['A', 'B'], '/w')
@@ -388,6 +402,18 @@ describe('judge', () => {
     const [changed] = await judgePlan(plan, setup)
     expect([...changed!.states.values()]).toEqual(['stale', 'stale', 'stale', 'stale'])
     expect(changed!.todo.length).toBe(6)
+  })
+
+  test('a missing optional input does not keep a run from being judged', async () => {
+    await write({ repeats: 1, judge: { rounds: 1 } })
+    const taskFile = path.join(dir, 't', 'task.yaml')
+    await fs.writeFile(taskFile, (await fs.readFile(taskFile, 'utf8')).replace('inputs:', 'optional_inputs:\n    - inside.png\n  inputs:'))
+    await runExperiment(await planExperiment(file))
+    const plan = await planExperiment(file)
+    await runJudging(plan)
+    const j = await readJudgments(plan, 't')
+    expect(j.batches.map((b) => b.status)).toEqual(['ok'])
+    expect(Object.keys(j.scores).sort()).toEqual(['new/a/1', 'old/a/1'])
   })
 
   test('survives compaction: digests and artifacts are all it needs', async () => {
