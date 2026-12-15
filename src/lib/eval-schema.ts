@@ -42,6 +42,20 @@ export const evalPostRunSchema = z.strictObject({
   timeout: z.number().positive().default(300).describe('Seconds'),
 })
 
+/** A level of a scale criterion: an integer key (YAML `3:` and `"3":` both give "3"). */
+const levelKey = z.string().regex(/^(0|[1-9][0-9]*)$/, 'A level is a whole number (0, 1, 2, ...)')
+
+export const evalScaleCriterionSchema = z.strictObject({
+  id: id.describe('Names the criterion in the answer and the judgments, e.g. mechanism'),
+  label: z.string().min(1).describe('What it is about, for people and the judge, e.g. "Mechanism"'),
+  levels: z
+    .record(levelKey, z.string().min(1))
+    .refine((l) => Object.keys(l).length >= 2, { message: 'A criterion needs at least 2 levels' })
+    .describe(
+      'Points by what a run shows, e.g. {1: "nothing moves", 3: "it moves but isn\'t plausibly connected", 5: "a convincing drive chain with bearings"}. The judge gives one of these levels; the lowest and highest key are the ends of the scale',
+    ),
+})
+
 export const evalTaskJudgeSchema = z.strictObject({
   rubric: z
     .string()
@@ -55,6 +69,16 @@ export const evalTaskJudgeSchema = z.strictObject({
     .boolean()
     .default(true)
     .describe("Give the judge each run's summary.md from its digest: the flow of tool calls and the checks passed"),
+  scale: z
+    .array(evalScaleCriterionSchema)
+    .min(1)
+    .optional()
+    .describe(
+      'Besides the ranking, the judge gives each run points per criterion on this fixed scale (a level with a description each), so runs compare across experiments',
+    ),
+}).refine((j) => new Set((j.scale ?? []).map((c) => c.id)).size === (j.scale ?? []).length, {
+  message: 'Two scale criteria have the same id',
+  path: ['scale'],
 }).refine((j) => !(j.include_summary && j.inputs.includes('summary.md')), {
   message: 'An input named summary.md would be replaced by the run summary: rename the artifact, or set include_summary: false',
   path: ['inputs'],
@@ -371,17 +395,29 @@ export const judgeBatchSchema = z.object({
   status: z.enum(['ok', 'failed']),
   ranking: z.array(z.string()).describe('Letters, best first (empty when failed)'),
   reasons: z.record(z.string(), z.string()).describe('By letter'),
+  points: z
+    .record(z.string(), z.record(z.string(), z.number().int()))
+    .optional()
+    .describe("By letter: the level per scale criterion (when the task's judge has a scale)"),
   error: z.string().optional(),
   attempts: z.number().int().describe('2: the first answer was not valid'),
   images_attached: z.number().int().optional().describe('Inputs sent as images with the prompt (the judge takes images)'),
   tool_calls: z.number().int().optional().describe("The judge's tool calls (reading files, writing the ranking)"),
   judge: z.object({ hash: z.string(), label: z.string(), name: z.string().optional(), version: z.string().optional(), model: z.string().optional() }),
-  rubric_hash: z.string().describe('Of the rubric, the inputs and include_summary'),
+  rubric_hash: z.string().describe('Of the rubric, the inputs, include_summary and the scale'),
   superseded: z.boolean().optional().describe('Replaced by `judge --force`: kept, not counted'),
   started_at: z.string(),
   duration_ms: z.number(),
   usage: usageSchema.nullable(),
   cost_usd: z.number().nullable(),
+})
+
+/** A run's points on the task's fixed scale: the mean level per criterion over its batches. */
+export const judgePointsSchema = z.object({
+  criteria: z
+    .record(z.string(), z.object({ mean: z.number(), n: z.number().int().describe('Batches that gave it points') }))
+    .describe('By criterion id'),
+  total: z.number().describe("Mean of the criteria, each as (mean - lowest level) / (highest - lowest) * 100: 0 to 100"),
 })
 
 /** A run's place in the judge's rankings of its task, fitted over all current batches. */
@@ -391,6 +427,7 @@ export const judgeScoreSchema = z.object({
   wins: z.number().int().describe('Runs it was ranked above, over its batches'),
   comparisons: z.number().int().describe('Runs it was ranked with, over its batches'),
   batches: z.number().int(),
+  points: judgePointsSchema.optional().describe("On the task's fixed scale, over its current batches (when it has one)"),
 })
 
 /** `results/<experiment>/judgments/<task>.json` */
@@ -416,6 +453,8 @@ export type EvalDigest = z.infer<typeof evalDigestSchema>
 export type EvalDigestStep = z.infer<typeof digestStepSchema>
 export type EvalArtifact = NonNullable<EvalDigest['artifacts']>[number]
 export type EvalTaskJudge = z.infer<typeof evalTaskJudgeSchema>
+export type EvalScaleCriterion = z.infer<typeof evalScaleCriterionSchema>
+export type JudgePoints = z.infer<typeof judgePointsSchema>
 export type EvalJudge = z.infer<typeof evalJudgeSchema>
 export type JudgeBatch = z.infer<typeof judgeBatchSchema>
 export type JudgeScore = z.infer<typeof judgeScoreSchema>

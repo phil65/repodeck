@@ -112,6 +112,16 @@ judge:
     meshing, nothing overlapping, a compact layout.
   inputs: [final.png, construction.webp]   # artifacts of each run (post_run makes them)
   include_summary: true                    # default: the run's tool calls and checks, from its digest
+  scale:                                   # optional: points on a fixed scale besides the ranking
+    - id: mechanism
+      label: Mechanism
+      levels:
+        1: nothing moves
+        3: it moves, but the parts aren't plausibly connected
+        5: a convincing drive chain with bearings
+    - id: teeth
+      label: Gear teeth
+      levels: { 1: no teeth or overlapping ones, 2: teeth but not meshing, 3: clean meshing involute teeth }
 ```
 
 The experiment names the judge, an ACP agent like a variant's:
@@ -159,14 +169,27 @@ bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--f
   of its task (50: typical), plus its rank and wins (runs ranked below it, of the runs it was
   ranked with). A cell shows the mean of its runs. Scores only compare runs of one task, judged
   under the same rubric and judge.
+- **Points** (with `scale`): the ranking says which run is better, not how good they are; a score
+  of 70 in one experiment and 70 in another mean nothing alike. For that the judge also gives each
+  run points on a fixed scale. LLM judges asked for "a score from 1 to 10" give everything 6 to 8,
+  so the scale is per criterion with a description per level (behaviourally anchored): the judge
+  picks the level whose description fits, one of the levels listed (whole numbers, at least 2 per
+  criterion; gaps like 1, 3, 5 are fine, but then 2 and 4 can't be given). The prompt shows the
+  scale and says it is absolute: compare each run with the descriptions, not with the others of
+  its batch. `ranking.json` gets `"points": {"A": {"mechanism": 3, "teeth": 2}, ...}`: every run,
+  every criterion, a listed level, or the answer is not valid (asked once more, then the batch
+  fails, as with a bad ranking). Per run the judgments file has, over its current batches, the
+  mean level per criterion and how many batches gave it (`n`), and a total: the mean over the
+  criteria of `(mean - lowest level) / (highest - lowest) * 100`, so 0 to 100, read next to the
+  score. Unlike the score the points compare across experiments, as long as the scale is the same.
 - **Stored**: `results/<experiment>/judgments/<task>.json` ([schema](../schema/eval-judgments.schema.json)):
-  every batch (letters and runs, ranking, reasons, the judge's name, version and model, the hash of
-  the rubric, time, tokens and cost) and the fitted scores. It needs only digests and `artifacts/`,
+  every batch (letters and runs, ranking, reasons, points, the judge's name, version and model, the
+  hash of the rubric, time, tokens and cost) and the fitted scores with the points per run. It needs only digests and `artifacts/`,
   so compaction doesn't touch it. A file that can't be read or parsed stops `judge` with an error
   and stays as it is (its batches cost quota): fix it or move it away. A task named `judgments`
   can't be judged (its results folder is that folder).
 - **Later**: new runs get their `rounds` batches with already judged ones; nothing else is judged
-  again. A changed rubric, inputs or `include_summary`, another judge agent, or a run done again
+  again. A changed rubric, inputs, `include_summary` or `scale`, another judge agent, or a run done again
   make the batches with it stale: kept, not counted, and judged anew. `--force` judges all runs
   again (the old batches are kept, marked superseded). `--batch` and `--rounds` override the
   experiment for one call.
@@ -195,9 +218,11 @@ The **Evals** tab (local RepoDeck only) lists the experiments of all local repos
 - **Run N missing** does what `bun run eval run` does, after asking; **Stop** is Ctrl-C (the run in
   progress counts as broken and is done again). The runner's output is under "log".
 - **Judge** (when the experiment has a judge) does what `bun run eval judge` does, after asking
-  with the number of judge calls. A cell shows the mean judge score of its runs, a dot's tooltip
-  its score and rank, and the run panel each batch the run was in: its place, the other runs
-  (click to open them) and the judge's reason. The form edits the judge: its agent like a
+  with the number of judge calls. A cell shows the mean judge score of its runs (and their mean
+  points total, `pts`, with a scale), a dot's tooltip its score, rank and points, and the run panel
+  its points per criterion (the level texts as tooltip) and each batch the run was in: its place,
+  the other runs (click to open them), its points there and the judge's reason. `eval report` and
+  `eval judge` print the points per criterion and the total next to the score. The form edits the judge: its agent like a
   variant's, batch size and rounds.
 - **+ texts** in the form adds a column with the same server whose tool texts you change; its
   "texts" button on the results page starts the server, shows its instructions, tool and parameter

@@ -17,7 +17,8 @@
  */
 import { parseArgs } from 'node:util'
 import { digestMetrics, EVAL_METRICS, type EvalMetricKey, formatChange, formatMetric, median, metricCell } from '../src/lib/eval-metrics'
-import { formatJudgeScore, JUDGE_BATCH_MAX, JUDGE_BATCH_MIN } from '../src/lib/eval-judge'
+import { formatJudgeScore, formatLevel, formatPointsTotal, JUDGE_BATCH_MAX, JUDGE_BATCH_MIN } from '../src/lib/eval-judge'
+import type { JudgePoints, JudgeScore } from '../src/lib/eval-schema'
 import type { EvalRun } from '../src/lib/eval-schema'
 import {
   cellVerdict,
@@ -153,22 +154,44 @@ async function printJudgeScores(plan: EvalPlan) {
   if (!setup) return
   const tasks = (await judgePlan(plan, setup)).filter((t) => t.config)
   if (tasks.length === 0) return
-  console.log(`\nJudge (${setup.label}; score: how often a run beats a typical run of its task, in %)`)
+  const scaled = tasks.some((t) => t.config?.scale)
+  console.log(
+    `\nJudge (${setup.label}; score: how often a run beats a typical run of its task, in %${scaled ? "; points: on the task's fixed scale, 0-100, comparable across experiments" : ''})`,
+  )
   for (const t of tasks) {
     const current = t.judgments.batches.filter((b) => t.states.get(b.id) === 'current')
     const stale = t.judgments.batches.filter((b) => t.states.get(b.id) === 'stale').length
-    const scores = fitScores(current)
+    const scores = fitScores(current, t.config?.scale)
     const todo = t.todo.length ? `, ${t.todo.length} judge calls missing` : ''
     console.log(`  ${t.taskId}: ${current.length} batches${stale ? `, ${stale} stale` : ''}${todo}`)
     for (const { variant_id } of plan.experiment.variants) {
       for (const { id } of plan.experiment.servers) {
-        const mine = Object.entries(scores).filter(([key]) => key.startsWith(`${id}/${variant_id}/`)).map(([, s]) => s.score)
+        const mine = Object.entries(scores).filter(([key]) => key.startsWith(`${id}/${variant_id}/`)).map(([, s]) => s)
         if (mine.length === 0) continue
-        const mean = mine.reduce((a, b) => a + b, 0) / mine.length
-        console.log(`    ${variant_id.padEnd(16)} ${id.padEnd(12)} ${formatJudgeScore(mean).padStart(3)}  (${mine.length} runs)`)
+        const mean = mine.reduce((a, s) => a + s.score, 0) / mine.length
+        console.log(`    ${variant_id.padEnd(16)} ${id.padEnd(12)} ${formatJudgeScore(mean).padStart(3)}${meanPoints(mine)}  (${mine.length} runs)`)
       }
     }
   }
+}
+
+/** `  points 72 (mechanism 3.5, looks 4)`: the mean over runs with points; empty without. */
+function meanPoints(scores: readonly JudgeScore[]): string {
+  const withPoints = scores.flatMap((s) => (s.points ? [s.points] : []))
+  if (withPoints.length === 0) return ''
+  const total = withPoints.reduce((a, p) => a + p.total, 0) / withPoints.length
+  const ids = [...new Set(withPoints.flatMap((p) => Object.keys(p.criteria)))]
+  const criteria = ids.map((id) => {
+    const means = withPoints.flatMap((p) => (p.criteria[id] ? [p.criteria[id].mean] : []))
+    return `${id} ${formatLevel(means.reduce((a, b) => a + b, 0) / means.length)}`
+  })
+  return `  points ${formatPointsTotal(total).padStart(3)} (${criteria.join(', ')})`
+}
+
+/** `  points 72 (mechanism 3.5, looks 4)` of one run */
+function runPoints(points: JudgePoints | undefined): string {
+  if (!points) return ''
+  return `  points ${formatPointsTotal(points.total).padStart(3)} (${Object.entries(points.criteria).map(([id, c]) => `${id} ${formatLevel(c.mean)}`).join(', ')})`
 }
 
 /** `judge --dry-run`: per task the runs, what is judged already, and the batches to come. */
@@ -189,12 +212,12 @@ function printJudgePlan(tasks: JudgeTaskPlan[]) {
 /** The scores of a judged task, best first. */
 function printTaskScores(t: JudgeTaskPlan) {
   const current = t.judgments.batches.filter((b) => t.states.get(b.id) === 'current')
-  const scores = Object.entries(fitScores(current)).sort(([, a], [, b]) => a.rank - b.rank)
+  const scores = Object.entries(fitScores(current, t.config?.scale)).sort(([, a], [, b]) => a.rank - b.rank)
   if (scores.length === 0) return
   console.log(`\n${t.taskId}: ${current.length} batches`)
   for (const [key, s] of scores) {
     const status = t.runs.get(key)?.digest.status ?? ''
-    console.log(`  #${String(s.rank).padEnd(3)} ${key.padEnd(28)} ${formatJudgeScore(s.score).padStart(3)}  ${s.wins}/${s.comparisons} wins  ${status}`)
+    console.log(`  #${String(s.rank).padEnd(3)} ${key.padEnd(28)} ${formatJudgeScore(s.score).padStart(3)}  ${s.wins}/${s.comparisons} wins  ${status}${runPoints(s.points)}`)
   }
 }
 
@@ -236,7 +259,10 @@ async function judge(file: string, options: { taskId?: string; batch?: number; r
       const took = `${Math.round(b.duration_ms / 1000)} s, ${b.cost_usd === null ? 'cost unknown' : `$${b.cost_usd.toFixed(3)}`}${b.attempts > 1 ? ', retried' : ''}`
       if (b.status === 'ok') {
         console.log(`  ${b.ranking.join(' > ')}  (${took})`)
-        for (const l of b.ranking) console.log(`    ${l}: ${(b.reasons[l] ?? '').replace(/\s+/g, ' ')}`)
+        for (const l of b.ranking) {
+          const points = b.points?.[l] ? ` [${Object.entries(b.points[l]).map(([id, level]) => `${id} ${level}`).join(', ')}]` : ''
+          console.log(`    ${l}${points}: ${(b.reasons[l] ?? '').replace(/\s+/g, ' ')}`)
+        }
       } else {
         console.log(`  failed (${took}): ${b.error ?? ''}`)
       }

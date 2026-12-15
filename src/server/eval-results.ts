@@ -155,7 +155,7 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
 /** Scores from a task's current batches, by run key. */
 function taskScores(t: JudgeTaskPlan): Map<string, EvalRunJudgeScore> {
   const current = t.judgments.batches.filter((b) => t.states.get(b.id) === 'current')
-  const scores = Object.entries(fitScores(current))
+  const scores = Object.entries(fitScores(current, t.config?.scale))
   return new Map(scores.map(([key, s]) => [key, { ...s, of: scores.length }]))
 }
 
@@ -182,6 +182,7 @@ async function judgeState(plan: EvalPlan, items: RunItem[]) {
     tasks: tasks.map((t) => ({
       taskId: t.taskId,
       judged: t.config !== null,
+      scale: t.config?.scale ?? null,
       runs: t.runs.size,
       skipped: t.skipped.length,
       batches: count(t, 'current'),
@@ -196,15 +197,15 @@ async function judgeState(plan: EvalPlan, items: RunItem[]) {
 /** The batches a run was in, from its side, newest first; and its score. */
 async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest) {
   const setup = await judgeSetup(plan)
-  if (!setup) return { judgments: [], judgeScore: null, judgeProblem: null }
+  if (!setup) return { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: null }
   let t: JudgeTaskPlan | undefined
   try {
     ;[t] = await judgePlan(plan, setup, { taskId })
   } catch (err) {
     // A broken judgments file: the run panel still shows the run, and says why there's no judge
-    return { judgments: [], judgeScore: null, judgeProblem: err instanceof Error ? err.message : String(err) }
+    return { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: err instanceof Error ? err.message : String(err) }
   }
-  if (!t) return { judgments: [], judgeScore: null, judgeProblem: null }
+  if (!t) return { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: null }
   const key = runKeyOf(digest)
   const judgments: EvalRunJudgment[] = []
   for (const b of t.judgments.batches) {
@@ -217,6 +218,7 @@ async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest) 
       letter,
       place: b.status === 'ok' ? b.ranking.indexOf(letter) + 1 : null,
       reason: b.reasons[letter] ?? null,
+      points: b.status === 'ok' ? (b.points?.[letter] ?? null) : null,
       ranking: order.map((l, i) => ({ letter: l, key: b.runs[l]!.key, place: b.status === 'ok' ? i + 1 : null })),
       judge: b.judge.model ? `${b.judge.label} (${b.judge.model})` : b.judge.label,
       at: b.started_at,
@@ -225,7 +227,7 @@ async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest) 
       error: b.error ?? null,
     })
   }
-  return { judgments: judgments.reverse(), judgeScore: taskScores(t).get(key) ?? null, judgeProblem: null }
+  return { judgments: judgments.reverse(), judgeScore: taskScores(t).get(key) ?? null, judgeScale: t.config?.scale ?? null, judgeProblem: null }
 }
 
 function adaptiveState(plan: EvalPlan, items: RunItem[]): EvalAdaptiveState | null {

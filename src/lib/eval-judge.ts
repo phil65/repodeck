@@ -1,3 +1,4 @@
+import type { EvalScaleCriterion, JudgePoints } from './eval-schema'
 import { seededRandom } from './eval-stats'
 
 /**
@@ -152,6 +153,8 @@ export function planBatches(
 export interface JudgeAnswer {
   ranking: string[]
   reasons: Record<string, string>
+  /** By letter: the level per scale criterion; only when the task has a scale */
+  points?: Record<string, Record<string, number>>
 }
 
 const MAX_REASON = 1500
@@ -163,8 +166,57 @@ function letterOf(value: unknown): string | null {
   return m ? m[1]!.toUpperCase() : null
 }
 
-/** Checks what the judge wrote against the batch's letters; a reason for the judge if it is not valid. */
-export function checkAnswer(raw: unknown, letters: readonly string[]): JudgeAnswer | { error: string } {
+/** The levels of a criterion, lowest first. */
+export function levelsOf(criterion: EvalScaleCriterion): number[] {
+  return Object.keys(criterion.levels)
+    .map(Number)
+    .sort((a, b) => a - b)
+}
+
+/** A level the judge wrote: `3` or `"3"`; null: not a whole number. */
+function levelOf(value: unknown): number | null {
+  const n = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value
+  return typeof n === 'number' && Number.isInteger(n) ? n : null
+}
+
+/** The points of every letter on every criterion, each a defined level; a reason for the judge if not. */
+function checkPoints(raw: unknown, letters: readonly string[], scale: readonly EvalScaleCriterion[]): { points: Record<string, Record<string, number>> } | { error: string } {
+  const inner = `{${scale.map((c) => `"${c.id}": level`).join(', ')}}`
+  const format = `{letter: ${inner}}`
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: `"points" is missing or not an object ${format}` }
+  const byLetter = new Map<string, unknown>()
+  for (const [key, value] of Object.entries(raw)) {
+    const l = letterOf(key)
+    if (l && letters.includes(l)) byLetter.set(l, value)
+  }
+  const missing = letters.filter((l) => !byLetter.has(l))
+  if (missing.length) return { error: `"points" misses ${missing.join(', ')}: give every run points, ${format}` }
+  const out: Record<string, Record<string, number>> = {}
+  const problems: string[] = []
+  for (const l of letters) {
+    const given = byLetter.get(l)
+    if (!given || typeof given !== 'object' || Array.isArray(given)) {
+      problems.push(`${l} is not an object ${inner}`)
+      continue
+    }
+    out[l] = {}
+    for (const c of scale) {
+      const levels = levelsOf(c)
+      const level = levelOf((given as Record<string, unknown>)[c.id])
+      if (!(c.id in given)) problems.push(`${l} has no "${c.id}"`)
+      else if (level === null || !levels.includes(level)) problems.push(`${l} "${c.id}" is ${JSON.stringify((given as Record<string, unknown>)[c.id])}, not one of ${levels.join(', ')}`)
+      else out[l]![c.id] = level
+    }
+  }
+  if (problems.length) return { error: `"points": ${problems.join('; ')}` }
+  return { points: out }
+}
+
+/**
+ * Checks what the judge wrote against the batch's letters (and the task's scale, if it has one:
+ * every run needs a defined level on every criterion); a reason for the judge if it is not valid.
+ */
+export function checkAnswer(raw: unknown, letters: readonly string[], scale?: readonly EvalScaleCriterion[]): JudgeAnswer | { error: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'not a JSON object with "ranking" and "reasons"' }
   const obj = raw as Record<string, unknown>
   if (!Array.isArray(obj.ranking)) return { error: '"ranking" is not a list of letters' }
@@ -182,7 +234,42 @@ export function checkAnswer(raw: unknown, letters: readonly string[]): JudgeAnsw
       if (l && letters.includes(l) && typeof value === 'string' && value.trim()) reasons[l] = value.trim().slice(0, MAX_REASON)
     }
   }
-  return { ranking: ranking as string[], reasons }
+  if (!scale?.length) return { ranking: ranking as string[], reasons }
+  const checked = checkPoints(obj.points, letters, scale)
+  if ('error' in checked) return checked
+  return { ranking: ranking as string[], reasons, points: checked.points }
+}
+
+/**
+ * A run's points over its batches: per criterion the mean level and how many batches gave one,
+ * and a total, the mean of the criteria each normalised to 0-100 by the ends of its scale
+ * ((mean - lowest) / (highest - lowest) * 100), so it reads next to the score. Null: no points.
+ * Criteria that are not in the scale (an older one) don't count.
+ */
+export function aggregatePoints(given: readonly Readonly<Record<string, number>>[], scale: readonly EvalScaleCriterion[]): JudgePoints | null {
+  const criteria: JudgePoints['criteria'] = {}
+  const shares: number[] = []
+  for (const c of scale) {
+    const values = given.flatMap((p) => (typeof p[c.id] === 'number' ? [p[c.id]!] : []))
+    if (values.length === 0) continue
+    const mean = values.reduce((a, b) => a + b, 0) / values.length
+    criteria[c.id] = { mean, n: values.length }
+    const levels = levelsOf(c)
+    const [lo, hi] = [levels[0]!, levels.at(-1)!]
+    shares.push(hi > lo ? ((mean - lo) / (hi - lo)) * 100 : 0)
+  }
+  if (shares.length === 0) return null
+  return { criteria, total: shares.reduce((a, b) => a + b, 0) / shares.length }
+}
+
+/** `72` for a points total (0-100), `–` for none. */
+export function formatPointsTotal(total: number | null | undefined): string {
+  return total === null || total === undefined ? '–' : String(Math.round(total))
+}
+
+/** `3.5` for a mean level: one decimal, none when whole. */
+export function formatLevel(mean: number): string {
+  return Number.isInteger(mean) ? String(mean) : mean.toFixed(1)
 }
 
 /** The `}` that closes the `{` at `start`, strings and escapes respected; -1: none. */

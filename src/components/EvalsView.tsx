@@ -38,7 +38,8 @@ import type {
   EvalRunJudgment,
   EvalRunSummary,
 } from '../lib/eval-results-types'
-import { formatJudgeScore } from '../lib/eval-judge'
+import { formatJudgeScore, formatLevel, formatPointsTotal, levelsOf } from '../lib/eval-judge'
+import type { EvalScaleCriterion, JudgePoints } from '../lib/eval-schema'
 import {
   EVAL_METRICS,
   type EvalMetricKey,
@@ -129,7 +130,7 @@ function RunDot({ run, selected, onClick }: { run: EvalRunSummary; selected: boo
     run.stopped && run.stopped !== 'done' ? `stopped: ${run.stopped}` : null,
     run.error ? run.error.split('\n')[0] : null,
     run.compacted ? 'compacted: digest only' : null,
-    run.judge ? `judge ${formatJudgeScore(run.judge.score)}: #${run.judge.rank} of ${run.judge.of}` : null,
+    run.judge ? `judge ${formatJudgeScore(run.judge.score)}: #${run.judge.rank} of ${run.judge.of}${run.judge.points ? `, points ${formatPointsTotal(run.judge.points.total)}` : ''}` : null,
   ]
     .filter(Boolean)
     .join('\n')
@@ -302,16 +303,47 @@ function JudgeLine({ runs }: { runs: EvalRunSummary[] }) {
   const judged = runs.flatMap((r) => (r.judge ? [{ run: r, judge: r.judge }] : []))
   if (judged.length === 0) return null
   const mean = judged.reduce((a, j) => a + j.judge.score, 0) / judged.length
+  const totals = judged.flatMap((j) => (j.judge.points ? [j.judge.points.total] : []))
+  const meanPoints = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : null
   const title = [
     `Judge: mean of ${judged.length} judged runs. The score says how often a run beats a typical run of its task (50: typical), from the judge's rankings`,
-    ...judged.map(({ run, judge }) => `${run.taskId} #${run.repeat}: ${formatJudgeScore(judge.score)}, rank ${judge.rank} of ${judge.of}, ${judge.wins}/${judge.comparisons} wins`),
+    ...(meanPoints !== null
+      ? [`Points: mean total of ${totals.length} runs on the task's fixed scale (0: lowest level on every criterion, 100: highest); comparable across experiments`]
+      : []),
+    ...judged.map(
+      ({ run, judge }) =>
+        `${run.taskId} #${run.repeat}: ${formatJudgeScore(judge.score)}, rank ${judge.rank} of ${judge.of}, ${judge.wins}/${judge.comparisons} wins${judge.points ? `; points ${formatPointsTotal(judge.points.total)} (${pointsLine(judge.points)})` : ''}`,
+    ),
   ].join('\n')
   return (
     <div className="inline-flex items-center gap-1 font-mono text-[10px] text-violet-300" title={title}>
       <Scale className="h-3 w-3" /> judge {formatJudgeScore(mean)}
+      {meanPoints !== null && <span className="text-fuchsia-300">· pts {formatPointsTotal(meanPoints)}</span>}
       <span className="text-slate-500">({judged.length})</span>
     </div>
   )
+}
+
+/** `mechanism 3.5, looks 4` */
+function pointsLine(points: JudgePoints): string {
+  return Object.entries(points.criteria)
+    .map(([id, c]) => `${id} ${formatLevel(c.mean)}`)
+    .join(', ')
+}
+
+/** The defined level nearest to a mean level, and its description. */
+function nearestLevel(criterion: EvalScaleCriterion, mean: number): { level: number; text: string } {
+  const level = levelsOf(criterion).reduce((best, l) => (Math.abs(l - mean) < Math.abs(best - mean) ? l : best))
+  return { level, text: criterion.levels[String(level)] ?? '' }
+}
+
+/** A criterion's whole scale, the level nearest to `mean` marked: a tooltip. */
+function scaleTitle(criterion: EvalScaleCriterion, mean: number): string {
+  const near = nearestLevel(criterion, mean).level
+  return [
+    `${criterion.label}: ${formatLevel(mean)}`,
+    ...Object.entries(criterion.levels).map(([level, text]) => `${Number(level) === near ? '>' : ' '} ${level}: ${text}`),
+  ].join('\n')
 }
 
 function runKey(r: Pick<EvalRunSummary, 'taskId' | 'serverId' | 'variantId' | 'repeat'>): string {
@@ -590,13 +622,16 @@ const ordinal = (n: number) => ORDINAL[n - 1] ?? `${n}th`
 /** The judge on a run: its score in the task, and each batch it was in with the judge's reason. */
 function JudgeSection({
   score,
+  scale,
   judgments,
   onSelectRun,
 }: {
   score: EvalRunJudgeScore | null
+  scale: EvalScaleCriterion[] | null
   judgments: EvalRunJudgment[]
   onSelectRun: (key: string) => void
 }) {
+  const criteria = scale ?? []
   if (judgments.length === 0) return null
   return (
     <section className="space-y-2">
@@ -607,7 +642,33 @@ function JudgeSection({
             score {formatJudgeScore(score.score)} · rank {score.rank} of {score.of} · {score.wins}/{score.comparisons} wins
           </span>
         )}
+        {score?.points && (
+          <span
+            className="ml-2 normal-case text-fuchsia-300"
+            title="Points on the task's fixed scale: per criterion the mean level over the run's current batches; the total is their mean, each from 0 (lowest level) to 100 (highest). Comparable across experiments"
+          >
+            points {formatPointsTotal(score.points.total)}
+          </span>
+        )}
       </h3>
+      {score?.points && criteria.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+          {criteria.map((c) => {
+            const p = score.points!.criteria[c.id]
+            if (!p) return null
+            const [lo, hi] = [levelsOf(c)[0]!, levelsOf(c).at(-1)!]
+            return (
+              <span key={c.id} className="cursor-help rounded bg-fuchsia-500/10 px-1.5 py-0.5 text-fuchsia-200" title={scaleTitle(c, p.mean)}>
+                {c.label} {formatLevel(p.mean)}
+                <span className="text-slate-500">
+                  {' '}
+                  ({lo}-{hi}, n {p.n})
+                </span>
+              </span>
+            )
+          })}
+        </div>
+      )}
       <ul className="space-y-2">
         {judgments.map((j) => (
           <li
@@ -645,6 +706,17 @@ function JudgeSection({
                 {j.batchId} · {formatSeconds(j.durationMs)} · {formatCost(j.costUsd)}
               </span>
             </div>
+            {j.points && criteria.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-[10px] text-fuchsia-200">
+                {criteria.map((c) =>
+                  j.points![c.id] === undefined ? null : (
+                    <span key={c.id} className="cursor-help" title={`${c.label} ${j.points![c.id]}: ${c.levels[String(j.points![c.id])] ?? ''}`}>
+                      {c.label} {j.points![c.id]}
+                    </span>
+                  ),
+                )}
+              </div>
+            )}
             {j.reason && <p className="mt-1 leading-relaxed text-slate-300">{j.reason}</p>}
             {j.error && <p className="mt-1 text-amber-300">{j.error}</p>}
           </li>
@@ -770,7 +842,7 @@ function RunPanel({
         )}
         <Artifacts digest={d} url={url} />
         {detail.judgeProblem && <p className="text-xs text-amber-300">Judge: {detail.judgeProblem}</p>}
-        <JudgeSection score={detail.judgeScore} judgments={detail.judgments} onSelectRun={onSelectRun} />
+        <JudgeSection score={detail.judgeScore} scale={detail.judgeScale} judgments={detail.judgments} onSelectRun={onSelectRun} />
         {d.steps.length > 0 && <Exploration steps={d.steps} />}
         {!run && <DigestFlow digest={d} prompts={prompts} />}
         {run &&
@@ -838,7 +910,7 @@ function JudgeNote({ judge }: { judge: EvalJudgeState }) {
   const judged = judge.tasks.filter((t) => t.judged)
   const lines = judge.tasks.map((t) =>
     t.judged
-      ? `${t.taskId}: ${t.runs} runs, ${t.batches} batches${t.stale ? `, ${t.stale} stale` : ''}${t.failed ? `, ${t.failed} failed` : ''}${t.pending ? `, ${t.pending} to judge` : ''}${t.skipped ? `, ${t.skipped} runs without the inputs` : ''}`
+      ? `${t.taskId}: ${t.runs} runs, ${t.batches} batches${t.stale ? `, ${t.stale} stale` : ''}${t.failed ? `, ${t.failed} failed` : ''}${t.pending ? `, ${t.pending} to judge` : ''}${t.skipped ? `, ${t.skipped} runs without the inputs` : ''}${t.scale ? `; points on ${t.scale.map((c) => c.label).join(', ')}` : ''}`
       : `${t.taskId}: no judge in task.yaml`,
   )
   const stale = judged.reduce((n, t) => n + t.stale, 0)
@@ -847,6 +919,7 @@ function JudgeNote({ judge }: { judge: EvalJudgeState }) {
       <span className="text-violet-300">Judge</span> {judge.label}, batches of {judge.batchSize}, each run in {judge.rounds}: {judged.length} of {judge.tasks.length} tasks
       have a rubric{judge.pendingCalls ? `, ${judge.pendingCalls} calls to do` : ', all judged'}
       {stale ? `, ${stale} stale batches (not counted)` : ''}. Score: how often a run beats a typical run of its task (50: typical).
+      {judged.some((t) => t.scale) ? ' Points: on the task\'s fixed scale, 0-100, comparable across experiments.' : ''}
     </p>
   )
 }

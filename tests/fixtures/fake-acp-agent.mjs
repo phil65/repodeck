@@ -6,6 +6,7 @@ import readline from 'node:readline'
 let cwd = ''
 let hanging
 let judgeMode = null
+let judgeScale = null
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`)
 const update = (u) => send({ method: 'session/update', params: { sessionId: 's', update: u } })
 const tool = (id, rawInput) => {
@@ -63,10 +64,24 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
 })
 
+/** The scale in a judge prompt: `### <id>: <label>` and its `- <level>: <text>` lines. */
+function scaleOf(text) {
+  const out = []
+  for (const line of text.split('\n')) {
+    const c = /^### ([A-Za-z0-9._-]+): /.exec(line)
+    if (c) out.push({ id: c[1], levels: [] })
+    const l = /^- (\d+): /.exec(line)
+    if (l && out.length) out.at(-1).levels.push(Number(l[1]))
+  }
+  return out
+}
+
 /**
- * As a judge: ranks the runs by their final.txt, highest first. The rubric picks a misbehaviour:
- * BAD-ONCE (an invalid answer, then a good one), ALWAYS-BAD, IN-TEXT (no file, JSON in the answer),
- * TOO-MANY (a draft ranking, then tool calls until a limit stops it).
+ * As a judge: ranks the runs by their final.txt, highest first. With a scale in the prompt, the
+ * best run gets the highest level on every criterion, the last the lowest, the others spread
+ * between. The rubric picks a misbehaviour: BAD-ONCE (an invalid answer, then a good one),
+ * ALWAYS-BAD, IN-TEXT (no file, JSON in the answer), TOO-MANY (a draft ranking, then tool calls
+ * until a limit stops it), POINTS-ONCE (no points, then good), POINTS-OFF (a level not on the scale).
  */
 function judge(id, text, images) {
   judgeMode ??= /ALWAYS-BAD/.test(text)
@@ -77,7 +92,12 @@ function judge(id, text, images) {
         ? 'in-text'
         : /TOO-MANY/.test(text)
           ? 'too-many'
-          : 'good'
+          : /POINTS-ONCE/.test(text)
+            ? 'points-once'
+            : /POINTS-OFF/.test(text)
+              ? 'points-off'
+              : 'good'
+  judgeScale ??= scaleOf(text)
   const retry = text.includes("can't be used")
   const letters = [...new Set([...fs.readdirSync(cwd)].filter((f) => /^run-[A-H]$/.test(f)).map((f) => f.slice(4)))].sort()
   const value = (l) => {
@@ -89,7 +109,15 @@ function judge(id, text, images) {
   }
   const ranking = [...letters].sort((a, b) => (value(a) < value(b) ? 1 : value(a) > value(b) ? -1 : 0))
   const reasons = Object.fromEntries(letters.map((l) => [l, `value ${value(l)}; images ${images}; summary ${fs.existsSync(path.join(cwd, `run-${l}`, 'summary.md'))}`]))
-  const good = JSON.stringify({ ranking, reasons })
+  const points = Object.fromEntries(
+    ranking.map((l, p) => [
+      l,
+      Object.fromEntries(
+        judgeScale.map((c) => [c.id, c.levels[Math.round(((ranking.length - 1 - p) / Math.max(1, ranking.length - 1)) * (c.levels.length - 1))]]),
+      ),
+    ]),
+  )
+  const good = JSON.stringify({ ranking, reasons, ...(judgeScale.length ? { points } : {}) })
   if (judgeMode === 'too-many') {
     // A draft, then calls until the limit stops it
     fs.writeFileSync(path.join(cwd, 'ranking.json'), good)
@@ -100,6 +128,11 @@ function judge(id, text, images) {
   let answer = 'done'
   if (judgeMode === 'always-bad' || (judgeMode === 'bad-once' && !retry)) {
     fs.writeFileSync(path.join(cwd, 'ranking.json'), JSON.stringify({ ranking: [letters[0], letters[0]] }))
+  } else if (judgeMode === 'points-once' && !retry) {
+    fs.writeFileSync(path.join(cwd, 'ranking.json'), JSON.stringify({ ranking, reasons }))
+  } else if (judgeMode === 'points-off') {
+    const off = Object.fromEntries(ranking.map((l) => [l, Object.fromEntries(judgeScale.map((c) => [c.id, 99]))]))
+    fs.writeFileSync(path.join(cwd, 'ranking.json'), JSON.stringify({ ranking, reasons, points: off }))
   } else if (judgeMode === 'in-text') {
     answer = `Here it is:\n\`\`\`json\n${good}\n\`\`\``
   } else {

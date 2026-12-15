@@ -69,6 +69,24 @@
             },
             "description": "By letter"
           },
+          "points": {
+            "description": "By letter: the level per scale criterion (when the task's judge has a scale)",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            }
+          },
           "error": {
             "type": "string"
           },
@@ -117,7 +135,7 @@
           },
           "rubric_hash": {
             "type": "string",
-            "description": "Of the rubric, the inputs and include_summary"
+            "description": "Of the rubric, the inputs, include_summary and the scale"
           },
           "superseded": {
             "description": "Replaced by `judge --force`: kept, not counted",
@@ -218,6 +236,47 @@
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "points": {
+            "description": "On the task's fixed scale, over its current batches (when it has one)",
+            "type": "object",
+            "properties": {
+              "criteria": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "mean": {
+                      "type": "number"
+                    },
+                    "n": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Batches that gave it points"
+                    }
+                  },
+                  "required": [
+                    "mean",
+                    "n"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "By criterion id"
+              },
+              "total": {
+                "type": "number",
+                "description": "Mean of the criteria, each as (mean - lowest level) / (highest - lowest) * 100: 0 to 100"
+              }
+            },
+            "required": [
+              "criteria",
+              "total"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

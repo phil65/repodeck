@@ -2,17 +2,20 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  aggregatePoints,
   answerFromText,
   batchLetters,
   checkAnswer,
   fitPlackettLuce,
   type JudgeAnswer,
+  levelsOf,
   planBatches,
   seedOf,
 } from '../../lib/eval-judge'
 import {
   type EvalAgent,
   type EvalDigest,
+  type EvalScaleCriterion,
   type EvalTaskJudge,
   type JudgeBatch,
   type Judgments,
@@ -75,9 +78,12 @@ export async function judgeSetup(plan: EvalPlan, overrides: { batch?: number; ro
   }
 }
 
-/** Of what the judge is told to look for: a changed rubric or inputs make older batches stale. */
+/**
+ * Of what the judge is told to look for: a changed rubric, inputs or scale make older batches
+ * stale. Without a scale the hash is what it was before scales existed.
+ */
 export function rubricHash(judge: EvalTaskJudge): string {
-  return hashOf(judge.rubric, judge.inputs, judge.include_summary)
+  return judge.scale ? hashOf(judge.rubric, judge.inputs, judge.include_summary, judge.scale) : hashOf(judge.rubric, judge.inputs, judge.include_summary)
 }
 
 export function judgmentsFile(plan: EvalPlan, taskId: string): string {
@@ -138,10 +144,26 @@ export function batchKeys(batch: JudgeBatch): string[] {
     .map((l) => batch.runs[l]!.key)
 }
 
-/** Scores from the current batches: a fit over their rankings. */
-export function fitScores(batches: readonly JudgeBatch[]): Judgments['scores'] {
+/**
+ * Scores from the current batches: a fit over their rankings; with the task's scale also each
+ * run's points (`aggregatePoints` over the batches it got points in).
+ */
+export function fitScores(batches: readonly JudgeBatch[], scale?: readonly EvalScaleCriterion[] | null): Judgments['scores'] {
   const rankings = batches.map((b) => b.ranking.map((l) => b.runs[l]!.key))
-  return Object.fromEntries(fitPlackettLuce(rankings))
+  const scores: Judgments['scores'] = Object.fromEntries(fitPlackettLuce(rankings))
+  if (!scale?.length) return scores
+  const given = new Map<string, Record<string, number>[]>()
+  for (const b of batches) {
+    for (const [letter, points] of Object.entries(b.points ?? {})) {
+      const key = b.runs[letter]?.key
+      if (key) given.set(key, [...(given.get(key) ?? []), points])
+    }
+  }
+  for (const [key, score] of Object.entries(scores)) {
+    const points = aggregatePoints(given.get(key) ?? [], scale)
+    if (points) score.points = points
+  }
+  return scores
 }
 
 /** One task, as `judge` sees it: what is there, and the batches still to do. */
@@ -239,6 +261,12 @@ export function runSummary(letter: string, d: EvalDigest, requests: number): str
   return `${lines.join('\n')}\n`
 }
 
+/** A level from the middle of a criterion's scale: the example answer's, so it suggests no end. */
+function middleLevel(c: EvalScaleCriterion): number {
+  const levels = levelsOf(c)
+  return levels[Math.floor((levels.length - 1) / 2)]!
+}
+
 /** The judge's request: the task as the agents got it, the rubric, the runs, the answer format. */
 export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: readonly string[], workDir: string): string {
   const { initial_prompt, turns } = task.task
@@ -246,10 +274,23 @@ export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: re
   const asked = turns.length
     ? [initial_prompt.trim(), ...turns.map((t, i) => `Follow-up request ${i + 2}:\n${t.trim()}`)].join('\n\n')
     : initial_prompt.trim()
+  const scale = config.scale ?? []
   const example = {
     ranking: [...letters].reverse(),
     reasons: Object.fromEntries(letters.map((l) => [l, 'what decided its place'])),
+    ...(scale.length
+      ? { points: Object.fromEntries(letters.map((l) => [l, Object.fromEntries(scale.map((c) => [c.id, middleLevel(c)]))])) }
+      : {}),
   }
+  const scaleText = scale.length
+    ? [
+        '',
+        '## Points on a fixed scale',
+        '',
+        'Besides the ranking, give every run points on each criterion below: the level whose description fits the run best, one of the levels listed. The scale is absolute, the same for runs of other batches and experiments: compare each run with the descriptions, not with the other runs here. Use the whole scale: the lowest level when a run shows nothing of it, the highest only when it fully fits.',
+        ...scale.flatMap((c) => ['', `### ${c.id}: ${c.label.trim()}`, '', ...Object.entries(c.levels).map(([level, text]) => `- ${level}: ${text.trim()}`)]),
+      ]
+    : []
   return [
     `You judge ${letters.length} results of the same task. AI agents did the task with a tool; each run is one attempt. Compare them and rank them by the rubric below.`,
     '',
@@ -260,6 +301,7 @@ export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: re
     '## What makes a run better',
     '',
     config.rubric.trim(),
+    ...scaleText,
     '',
     '## The runs',
     '',
@@ -273,12 +315,17 @@ export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: re
     '',
     JSON.stringify(example, null, 2),
     '',
-    `"ranking": all ${letters.length} letters (${letters.join(', ')}), each exactly once, the best run first. "reasons": per letter one or two sentences on what decided its place.`,
+    `"ranking": all ${letters.length} letters (${letters.join(', ')}), each exactly once, the best run first. "reasons": per letter one or two sentences on what decided its place.${scale.length ? ` "points": per letter the level on each criterion (${scale.map((c) => c.id).join(', ')}), a number from its list.` : ''}`,
   ].join('\n')
 }
 
 /** What the judge answered: `ranking.json` in its folder, else JSON in its text answer. */
-async function readAnswer(workDir: string, text: string, letters: readonly string[]): Promise<JudgeAnswer | { error: string }> {
+async function readAnswer(
+  workDir: string,
+  text: string,
+  letters: readonly string[],
+  scale: readonly EvalScaleCriterion[] | undefined,
+): Promise<JudgeAnswer | { error: string }> {
   let raw: unknown = null
   let fileError: string | null = null
   try {
@@ -288,7 +335,7 @@ async function readAnswer(workDir: string, text: string, letters: readonly strin
   }
   if (raw === null) raw = answerFromText(text)
   if (raw === null) return { error: fileError ?? 'no answer' }
-  return checkAnswer(raw, letters)
+  return checkAnswer(raw, letters, scale)
 }
 
 export interface BatchJob {
@@ -371,15 +418,18 @@ export async function judgeBatch(job: BatchJob): Promise<JudgeBatch> {
       },
       signal: job.signal,
       followUp: async (text) => {
-        answer = await readAnswer(workDir, text, letters)
+        answer = await readAnswer(workDir, text, letters, config.scale)
         if (!('error' in answer) || attempts >= 2) return null
         attempts++
         await fs.rm(path.join(workDir, RANKING_FILE), { force: true })
-        return `Your answer can't be used: ${answer.error}. Write ${path.join(workDir, RANKING_FILE)} again: {"ranking": [all of ${letters.join(', ')}, each once, best first], "reasons": {letter: reason}}.`
+        const points = config.scale?.length
+          ? `, "points": {letter: {${config.scale.map((c) => `"${c.id}": one of ${Object.keys(c.levels).join('/')}`).join(', ')}}} for every letter`
+          : ''
+        return `Your answer can't be used: ${answer.error}. Write ${path.join(workDir, RANKING_FILE)} again: {"ranking": [all of ${letters.join(', ')}, each once, best first], "reasons": {letter: reason}${points}}.`
       },
     })
     if (job.signal?.aborted) throw new Error('interrupted')
-    if (!outcome.error) answer = await readAnswer(workDir, outcome.turns.at(-1)?.answer ?? '', letters)
+    if (!outcome.error) answer = await readAnswer(workDir, outcome.turns.at(-1)?.answer ?? '', letters, config.scale)
     // A judge stopped by a limit may have left a draft: not a judgment
     const stopped = !outcome.error && outcome.stopped !== 'done' ? `the judge stopped early (${outcome.stopped})` : undefined
     const ok = !outcome.error && !stopped && !('error' in answer)
@@ -390,6 +440,7 @@ export async function judgeBatch(job: BatchJob): Promise<JudgeBatch> {
       status: ok ? 'ok' : 'failed',
       ranking: ok ? (answer as JudgeAnswer).ranking : [],
       reasons: 'reasons' in answer ? answer.reasons : {},
+      ...(ok && (answer as JudgeAnswer).points ? { points: (answer as JudgeAnswer).points } : {}),
       ...(error ? { error: error.slice(0, 1500) } : {}),
       attempts,
       images_attached: attached,
@@ -440,7 +491,7 @@ export async function runJudging(plan: EvalPlan, options: JudgeRunOptions = {}):
     const judgments = t.judgments
     if (t.todo.length === 0 && !options.force) {
       // Nothing to judge, but batches may have gone stale since the scores were saved
-      const scores = fitScores(judgments.batches.filter((b) => t.states.get(b.id) === 'current'))
+      const scores = fitScores(judgments.batches.filter((b) => t.states.get(b.id) === 'current'), t.config.scale)
       if (judgments.batches.length > 0 && JSON.stringify(scores) !== JSON.stringify(judgments.scores)) {
         judgments.scores = scores
         judgments.fitted_at = new Date().toISOString()
@@ -458,7 +509,7 @@ export async function runJudging(plan: EvalPlan, options: JudgeRunOptions = {}):
     }
     const save = async () => {
       const current = judgments.batches.filter((b) => t.states.get(b.id) === 'current')
-      judgments.scores = fitScores(current)
+      judgments.scores = fitScores(current, t.config!.scale)
       judgments.fitted_at = new Date().toISOString()
       await writeJudgments(plan, judgments)
     }

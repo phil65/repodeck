@@ -153,6 +153,44 @@
           "default": true,
           "description": "Give the judge each run's summary.md from its digest: the flow of tool calls and the checks passed",
           "type": "boolean"
+        },
+        "scale": {
+          "description": "Besides the ranking, the judge gives each run points per criterion on this fixed scale (a level with a description each), so runs compare across experiments",
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                "description": "Names the criterion in the answer and the judgments, e.g. mechanism"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What it is about, for people and the judge, e.g. \"Mechanism\""
+              },
+              "levels": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Points by what a run shows, e.g. {1: \"nothing moves\", 3: \"it moves but isn't plausibly connected\", 5: \"a convincing drive chain with bearings\"}. The judge gives one of these levels; the lowest and highest key are the ends of the scale"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "levels"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

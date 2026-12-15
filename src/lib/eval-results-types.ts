@@ -1,5 +1,5 @@
 import type { EvalRunMetrics } from './eval-metrics'
-import type { EvalDigest, EvalRun } from './eval-schema'
+import type { EvalDigest, EvalRun, EvalScaleCriterion, JudgePoints } from './eval-schema'
 
 /** An experiment file found in a local repo's `evals/` folder. */
 export interface EvalExperimentRef {
@@ -46,6 +46,8 @@ export interface EvalRunJudgeScore {
   wins: number
   comparisons: number
   batches: number
+  /** On the task's fixed scale (`judge.scale`): mean level per criterion and the 0-100 total */
+  points?: JudgePoints
 }
 
 /** The experiment's judge (docs/evals.md, "Judge") and where its tasks stand. */
@@ -61,6 +63,8 @@ export interface EvalJudgeState {
     taskId: string
     /** The task has a `judge` section */
     judged: boolean
+    /** Its fixed points scale; null: none */
+    scale: EvalScaleCriterion[] | null
     runs: number
     /** Graded runs without an input artifact */
     skipped: number
@@ -80,6 +84,8 @@ export interface EvalRunJudgment {
   /** 1: best of the batch; null: the batch failed */
   place: number | null
   reason: string | null
+  /** Its level per scale criterion in this batch; null: no scale or the batch failed */
+  points: Record<string, number> | null
   /** Every run of the batch, in the judge's order (letter order when it failed) */
   ranking: { letter: string; key: string; place: number | null }[]
   judge: string
@@ -145,6 +151,8 @@ export interface EvalRunDetail {
   /** The judge's batches with this run, newest first */
   judgments: EvalRunJudgment[]
   judgeScore: EvalRunJudgeScore | null
+  /** The task's fixed points scale (labels and level texts); null: none */
+  judgeScale: EvalScaleCriterion[] | null
   /** Why the judgments of the task can't be read */
   judgeProblem: string | null
 }

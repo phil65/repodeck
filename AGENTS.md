@@ -33,7 +33,7 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
   from and compacts runs, `post-run.ts` runs a task's `post_run` commands (artifacts, served by
   `routes/api.eval-artifact.ts` by name from the digest's list), `overrides.ts` and
   `scripts/mcp-overrides.ts` change a server's tool texts, `judge.ts` has an ACP agent rank runs of a task
-  (`lib/eval-judge.ts`: batches and the score fit). `eval-results.ts` and `eval-editor.ts`
+  (`lib/eval-judge.ts`: batches, the score fit and the points). `eval-results.ts` and `eval-editor.ts`
   serve the Evals tab (`components/EvalsView.tsx`, `EvalEditors.tsx`).
 - `src/server/mcp-server.ts`: the MCP tools, served by `scripts/mcp-stdio.ts` and `/api/mcp`.
 - `src/functions/`: thin TanStack server functions (zod validation, then a call into `src/server/`).
