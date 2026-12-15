@@ -1,0 +1,442 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  answerFromText,
+  batchLetters,
+  checkAnswer,
+  fitPlackettLuce,
+  type JudgeAnswer,
+  planBatches,
+  seedOf,
+} from '../../lib/eval-judge'
+import {
+  type EvalAgent,
+  type EvalDigest,
+  type EvalTaskJudge,
+  type JudgeBatch,
+  type Judgments,
+  judgmentsSchema,
+} from '../../lib/eval-schema'
+import { type AgentOutcome, type PromptImage, runAgent } from './agent'
+import { ARTIFACTS_DIR } from './digest'
+import { agentHash, agentLabel, type EvalPlan, hashOf, type LoadedTask, resolveCommand } from './plan'
+import { experimentItems, readItems, type RunItem } from './run'
+
+/**
+ * The LLM judge (docs/evals.md, "Judge"): an ACP agent ranks runs of the same task, a few at a
+ * time and blind (letters instead of servers and agents, shuffled), by the task's rubric. Its
+ * rankings are fitted into one score per run (`fitPlackettLuce`). Everything it needs survives
+ * compaction: the digest and `artifacts/`. Judgments go to `results/<experiment>/judgments/<task>.json`.
+ */
+
+export const JUDGMENTS_DIR = 'judgments'
+export const RANKING_FILE = 'ranking.json'
+
+/** Per judge call: generous, the judge only reads a few files and writes one. */
+const JUDGE_LIMITS = { turn_timeout: 900, max_tool_calls: 80 }
+/** Images attached to the prompt: formats every image-taking model reads, up to this size */
+const ATTACH_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif' }
+const ATTACH_MAX_BYTES = 3_500_000
+/** Steps listed in a run's summary.md */
+const SUMMARY_STEPS = 80
+
+/** `<server>/<variant>/<repeat>`: how judgments name a run. */
+export function runKeyOf(r: { server_id: string; variant_id: string; repeat: number }): string {
+  return `${r.server_id}/${r.variant_id}/${r.repeat}`
+}
+
+/** The judge of an experiment, as calls use it and batches record it. */
+export interface JudgeSetup {
+  agent: EvalAgent
+  hash: string
+  label: string
+  batchSize: number
+  rounds: number
+}
+
+/** Claude Code reads the images and writes the ranking: it gets Read and Write whatever `tools` says. */
+function judgeAgent(agent: EvalAgent, baseDir: string): EvalAgent {
+  if (agent.type === 'acp') return resolveCommand(agent, baseDir)
+  return { ...agent, tools: [...new Set([...agent.tools, 'Read', 'Write'])] }
+}
+
+export async function judgeSetup(plan: EvalPlan, overrides: { batch?: number; rounds?: number } = {}): Promise<JudgeSetup | null> {
+  const judge = plan.experiment.judge
+  if (!judge) return null
+  return {
+    agent: judgeAgent(judge.agent, plan.baseDir),
+    hash: await agentHash(judge.agent, plan.baseDir),
+    label: agentLabel(judge.agent),
+    batchSize: overrides.batch ?? judge.batch_size,
+    rounds: overrides.rounds ?? judge.rounds,
+  }
+}
+
+/** Of what the judge is told to look for: a changed rubric or inputs make older batches stale. */
+export function rubricHash(judge: EvalTaskJudge): string {
+  return hashOf(judge.rubric, judge.inputs, judge.include_summary)
+}
+
+export function judgmentsFile(plan: EvalPlan, taskId: string): string {
+  return path.join(plan.resultsDir, JUDGMENTS_DIR, `${taskId}.json`)
+}
+
+export async function readJudgments(plan: EvalPlan, taskId: string): Promise<Judgments> {
+  const file = judgmentsFile(plan, taskId)
+  let text: string
+  try {
+    text = await fs.readFile(file, 'utf8')
+  } catch {
+    return { format: 1, task_id: taskId, batches: [], scores: {}, fitted_at: null }
+  }
+  try {
+    return judgmentsSchema.parse(JSON.parse(text))
+  } catch (err) {
+    throw new Error(`${file}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+async function writeJudgments(plan: EvalPlan, judgments: Judgments): Promise<void> {
+  const file = judgmentsFile(plan, judgments.task_id)
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  await fs.writeFile(tmp, `${JSON.stringify(judgments, null, 2)}\n`)
+  await fs.rename(tmp, file)
+}
+
+/** What a stored batch counts for now. */
+export type BatchState = 'current' | 'stale' | 'failed' | 'superseded'
+
+/** A judged run as batches need it: its digest and folder. */
+export interface JudgeRun {
+  key: string
+  dir: string
+  digest: EvalDigest
+}
+
+export function batchState(batch: JudgeBatch, runs: ReadonlyMap<string, JudgeRun>, judgeHash: string | null, rubric: string | null): BatchState {
+  if (batch.superseded) return 'superseded'
+  if (batch.status === 'failed') return 'failed'
+  if (batch.judge.hash !== judgeHash || batch.rubric_hash !== rubric) return 'stale'
+  // A run done again, or no longer in the experiment
+  const gone = Object.values(batch.runs).some((r) => runs.get(r.key)?.digest.started_at !== r.started_at)
+  return gone ? 'stale' : 'current'
+}
+
+/** The run keys of a batch in letter order. */
+export function batchKeys(batch: JudgeBatch): string[] {
+  return Object.keys(batch.runs)
+    .sort()
+    .map((l) => batch.runs[l]!.key)
+}
+
+/** Scores from the current batches: a fit over their rankings. */
+export function fitScores(batches: readonly JudgeBatch[]): Judgments['scores'] {
+  const rankings = batches.map((b) => b.ranking.map((l) => b.runs[l]!.key))
+  return Object.fromEntries(fitPlackettLuce(rankings))
+}
+
+/** One task, as `judge` sees it: what is there, and the batches still to do. */
+export interface JudgeTaskPlan {
+  taskId: string
+  task: LoadedTask
+  /** The task's judge section; null: the task is not judged */
+  config: EvalTaskJudge | null
+  rubricHash: string | null
+  runs: Map<string, JudgeRun>
+  /** Graded runs left out, with why */
+  skipped: { key: string; why: string }[]
+  judgments: Judgments
+  states: Map<string, BatchState>
+  /** Run keys in letter order */
+  todo: string[][]
+}
+
+export interface JudgeOptions {
+  taskId?: string
+  batch?: number
+  rounds?: number
+  force?: boolean
+}
+
+/** Graded runs of a task (passed and failed) that have every input artifact. */
+function judgeRuns(task: LoadedTask, items: readonly RunItem[], config: EvalTaskJudge) {
+  const runs = new Map<string, JudgeRun>()
+  const skipped: { key: string; why: string }[] = []
+  for (const { planned, run, state } of items) {
+    if (planned.task !== task || !run || state !== 'done' || (run.status !== 'passed' && run.status !== 'failed')) continue
+    const key = runKeyOf(run)
+    const have = new Set((run.artifacts ?? []).map((a) => a.name))
+    const missing = config.inputs.filter((name) => !have.has(name))
+    if (missing.length) skipped.push({ key, why: `no ${missing.join(', ')}` })
+    else runs.set(key, { key, dir: planned.dir, digest: run })
+  }
+  return { runs, skipped }
+}
+
+/** Per task of the experiment (or `taskId`): its runs, judgments, and the batches still to judge. */
+export async function judgePlan(
+  plan: EvalPlan,
+  setup: JudgeSetup | null,
+  options: JudgeOptions = {},
+  /** What `readItems` gave, if read already */
+  allItems?: readonly RunItem[],
+): Promise<JudgeTaskPlan[]> {
+  const tasks = [...new Map(plan.runs.map((r) => [r.task.task.task_id, r.task])).values()]
+  if (options.taskId !== undefined && !tasks.some((t) => t.task.task_id === options.taskId)) {
+    throw new Error(`no task "${options.taskId}" in this experiment (${tasks.map((t) => t.task.task_id).join(', ')})`)
+  }
+  const items = experimentItems(plan, allItems ?? (await readItems(plan)))
+  const out: JudgeTaskPlan[] = []
+  for (const task of tasks) {
+    const taskId = task.task.task_id
+    if (options.taskId !== undefined && taskId !== options.taskId) continue
+    const config = task.task.judge ?? null
+    const judgments = await readJudgments(plan, taskId)
+    const { runs, skipped } = config ? judgeRuns(task, items, config) : { runs: new Map<string, JudgeRun>(), skipped: [] }
+    const rubric = config ? rubricHash(config) : null
+    const states = new Map(judgments.batches.map((b) => [b.id, batchState(b, runs, setup?.hash ?? null, rubric)]))
+    let todo: string[][] = []
+    if (config && setup) {
+      const current = options.force ? [] : judgments.batches.filter((b) => states.get(b.id) === 'current').map(batchKeys)
+      todo = planBatches([...runs.keys()].sort(), current, { size: setup.batchSize, rounds: setup.rounds, seed: seedOf(taskId) })
+    }
+    out.push({ taskId, task, config, rubricHash: rubric, runs, skipped, judgments, states, todo })
+  }
+  return out
+}
+
+/** Text for the judge: what the run did, from its digest. No server, agent, model, version or run id. */
+export function runSummary(letter: string, d: EvalDigest, requests: number): string {
+  const lines = [`# Run ${letter}`, '']
+  lines.push(`Checks by code: ${d.checks.passed} of ${d.checks.total} passed`)
+  const more = d.checks.total - d.checks.passed - d.checks.failed.length
+  for (const c of d.checks.failed) lines.push(`- failed: ${c.name}${c.detail ? `: ${c.detail}` : ''}`)
+  if (more > 0) lines.push(`- and ${more} more failed`)
+  const failedCalls = d.steps.filter((s) => !s.ok).length
+  lines.push('', `Requests answered: ${d.turns} of ${requests}`, `Tool calls: ${d.steps.length}${failedCalls ? ` (${failedCalls} failed)` : ''}`)
+  if (d.stopped !== 'done') lines.push(`Stopped early: ${d.stopped}`)
+  if (d.steps.length) lines.push('', '## Tool calls')
+  let turn = -1
+  d.steps.slice(0, SUMMARY_STEPS).forEach((s, i) => {
+    if (s.turn !== turn && requests > 1) lines.push(`Request ${s.turn + 1}:`)
+    turn = s.turn
+    const what = s.ok ? (s.summary ?? '') : `failed: ${s.code ? `[${s.code}] ` : ''}${s.error ?? ''}`
+    lines.push(`${i + 1}. ${s.tool}${what ? `: ${what}` : ''}`)
+  })
+  if (d.steps.length > SUMMARY_STEPS) lines.push(`... and ${d.steps.length - SUMMARY_STEPS} more calls`)
+  return `${lines.join('\n')}\n`
+}
+
+/** The judge's request: the task as the agents got it, the rubric, the runs, the answer format. */
+export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: readonly string[], workDir: string): string {
+  const { initial_prompt, turns } = task.task
+  const files = [...config.inputs, ...(config.include_summary ? ['summary.md'] : [])]
+  const asked = turns.length
+    ? [initial_prompt.trim(), ...turns.map((t, i) => `Follow-up request ${i + 2}:\n${t.trim()}`)].join('\n\n')
+    : initial_prompt.trim()
+  const example = {
+    ranking: [...letters].reverse(),
+    reasons: Object.fromEntries(letters.map((l) => [l, 'what decided its place'])),
+  }
+  return [
+    `You judge ${letters.length} results of the same task. AI agents did the task with a tool; each run is one attempt. Compare them and rank them by the rubric below.`,
+    '',
+    '## The task the agents were given',
+    '',
+    asked,
+    '',
+    '## What makes a run better',
+    '',
+    config.rubric.trim(),
+    '',
+    '## The runs',
+    '',
+    `In ${workDir}: ${letters.map((l) => `run-${l}/`).join(', ')}. Each folder has ${files.join(', ')}.${config.include_summary ? ' summary.md lists the tool calls of the run and how many automatic checks passed.' : ''}`,
+    'Look at every file of every run before you decide: open the images with your file reading tool, unless they are attached to this message (each after its file name). The letters and their order are random: they say nothing about the runs.',
+    'Automatic checks have graded the runs already; judge what they cannot: the quality the rubric asks for.',
+    '',
+    '## Your answer',
+    '',
+    `Write the file ${path.join(workDir, RANKING_FILE)} with this JSON and nothing else:`,
+    '',
+    JSON.stringify(example, null, 2),
+    '',
+    `"ranking": all ${letters.length} letters (${letters.join(', ')}), each exactly once, the best run first. "reasons": per letter one or two sentences on what decided its place.`,
+  ].join('\n')
+}
+
+/** What the judge answered: `ranking.json` in its folder, else JSON in its text answer. */
+async function readAnswer(workDir: string, text: string, letters: readonly string[]): Promise<JudgeAnswer | { error: string }> {
+  let raw: unknown = null
+  let fileError: string | null = null
+  try {
+    raw = JSON.parse(await fs.readFile(path.join(workDir, RANKING_FILE), 'utf8'))
+  } catch (err) {
+    fileError = (err as NodeJS.ErrnoException).code === 'ENOENT' ? `${RANKING_FILE} was not written` : `${RANKING_FILE} is no valid JSON`
+  }
+  if (raw === null) raw = answerFromText(text)
+  if (raw === null) return { error: fileError ?? 'no answer' }
+  return checkAnswer(raw, letters)
+}
+
+export interface BatchJob {
+  plan: EvalPlan
+  setup: JudgeSetup
+  taskPlan: JudgeTaskPlan
+  /** Run keys in letter order */
+  keys: readonly string[]
+  id: string
+  signal?: AbortSignal
+  /** The judge's log (one entry per update), for `--verbose` or nothing */
+  log?: (entry: Record<string, unknown>) => void
+}
+
+/**
+ * One judge call: a fresh folder with the runs' inputs as `run-A/...`, the prompt, and one retry
+ * in the same conversation when the answer is not valid. Never throws on what the judge did:
+ * a failed batch has `status: "failed"` and the error. Throws only when interrupted.
+ */
+export async function judgeBatch(job: BatchJob): Promise<JudgeBatch> {
+  const { taskPlan, setup, keys } = job
+  const config = taskPlan.config!
+  const letters = batchLetters(keys.length)
+  const workDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-judge-')))
+  const startedAt = new Date().toISOString()
+  const requests = 1 + taskPlan.task.task.turns.length
+  try {
+    const images: PromptImage[] = []
+    for (const [i, key] of keys.entries()) {
+      const run = taskPlan.runs.get(key)!
+      const folder = path.join(workDir, `run-${letters[i]}`)
+      await fs.mkdir(folder)
+      for (const name of config.inputs) {
+        const source = path.join(run.dir, ARTIFACTS_DIR, name)
+        await fs.copyFile(source, path.join(folder, name))
+        const type = ATTACH_TYPES[path.extname(name).toLowerCase()]
+        const size = run.digest.artifacts?.find((a) => a.name === name)?.bytes ?? Infinity
+        if (type && size <= ATTACH_MAX_BYTES) {
+          images.push({ name: `run-${letters[i]}/${name}`, mimeType: type, data: (await fs.readFile(source)).toString('base64') })
+        }
+      }
+      if (config.include_summary) await fs.writeFile(path.join(folder, 'summary.md'), runSummary(letters[i]!, run.digest, requests))
+    }
+    let attempts = 1
+    let attached = 0
+    let answer: JudgeAnswer | { error: string } = { error: 'no answer' }
+    const outcome: AgentOutcome = await runAgent({
+      agent: setup.agent,
+      workDir,
+      server: null,
+      serverName: 'judge',
+      prompts: [judgePrompt(taskPlan.task, config, letters, workDir)],
+      images,
+      limits: JUDGE_LIMITS,
+      log: (entry) => {
+        if (entry.type === 'images' && typeof entry.attached === 'number') attached = entry.attached
+        job.log?.(entry)
+      },
+      signal: job.signal,
+      followUp: async (text) => {
+        answer = await readAnswer(workDir, text, letters)
+        if (!('error' in answer) || attempts >= 2) return null
+        attempts++
+        await fs.rm(path.join(workDir, RANKING_FILE), { force: true })
+        return `Your answer can't be used: ${answer.error}. Write ${path.join(workDir, RANKING_FILE)} again: {"ranking": [all of ${letters.join(', ')}, each once, best first], "reasons": {letter: reason}}.`
+      },
+    })
+    if (job.signal?.aborted) throw new Error('interrupted')
+    if (!outcome.error) answer = await readAnswer(workDir, outcome.turns.at(-1)?.answer ?? '', letters)
+    const ok = !outcome.error && !('error' in answer)
+    const error = outcome.error ?? ('error' in answer ? `the judge's answer is not valid: ${answer.error}` : undefined)
+    return {
+      id: job.id,
+      runs: Object.fromEntries(keys.map((key, i) => [letters[i]!, { key, started_at: taskPlan.runs.get(key)!.digest.started_at }])),
+      status: ok ? 'ok' : 'failed',
+      ranking: ok ? (answer as JudgeAnswer).ranking : [],
+      reasons: 'reasons' in answer ? answer.reasons : {},
+      ...(error ? { error: error.slice(0, 1500) } : {}),
+      attempts,
+      images_attached: attached,
+      tool_calls: outcome.tool_calls.length,
+      judge: {
+        hash: setup.hash,
+        label: setup.label,
+        ...(outcome.agent.name ? { name: outcome.agent.name } : {}),
+        ...(outcome.agent.version ? { version: outcome.agent.version } : {}),
+        ...(outcome.agent.model ? { model: outcome.agent.model } : {}),
+      },
+      rubric_hash: taskPlan.rubricHash!,
+      started_at: startedAt,
+      duration_ms: outcome.duration_ms,
+      usage: outcome.usage,
+      cost_usd: outcome.cost_usd,
+    }
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true })
+  }
+}
+
+export interface JudgeRunOptions extends JudgeOptions {
+  signal?: AbortSignal
+  onBatchStart?: (task: JudgeTaskPlan, id: string, keys: readonly string[], index: number, total: number) => void
+  onBatchDone?: (task: JudgeTaskPlan, batch: JudgeBatch) => void
+  log?: (entry: Record<string, unknown>) => void
+}
+
+/** The next free batch id of a task: b1, b2, ... */
+function nextId(judgments: Judgments): string {
+  const n = judgments.batches.reduce((m, b) => Math.max(m, Number(/^b(\d+)$/.exec(b.id)?.[1] ?? 0)), 0)
+  return `b${n + 1}`
+}
+
+/**
+ * Judges what is missing, one batch at a time, and saves after each (scores fitted again): an
+ * interrupted judge keeps what it did. `force` marks every earlier batch of the selected tasks
+ * superseded (kept, not counted) and judges all runs again.
+ */
+export async function runJudging(plan: EvalPlan, options: JudgeRunOptions = {}): Promise<JudgeTaskPlan[]> {
+  const setup = await judgeSetup(plan, options)
+  if (!setup) throw new Error('the experiment has no judge: (docs/evals.md, "Judge")')
+  const tasks = await judgePlan(plan, setup, options)
+  const total = tasks.reduce((n, t) => n + t.todo.length, 0)
+  let index = 0
+  for (const t of tasks) {
+    if (!t.config || (t.todo.length === 0 && !options.force)) continue
+    const judgments = t.judgments
+    if (options.force) {
+      for (const b of judgments.batches) {
+        if (t.states.get(b.id) !== 'superseded') {
+          b.superseded = true
+          t.states.set(b.id, 'superseded')
+        }
+      }
+    }
+    const save = async () => {
+      const current = judgments.batches.filter((b) => t.states.get(b.id) === 'current')
+      judgments.scores = fitScores(current)
+      judgments.fitted_at = new Date().toISOString()
+      await writeJudgments(plan, judgments)
+    }
+    // Stale batches stay as they are, marked by their hashes; the scores count current ones only
+    await save()
+    for (const keys of t.todo) {
+      if (options.signal?.aborted) return tasks
+      const id = nextId(judgments)
+      options.onBatchStart?.(t, id, keys, ++index, total)
+      let batch: JudgeBatch
+      try {
+        batch = await judgeBatch({ plan, setup, taskPlan: t, keys, id, signal: options.signal, log: options.log })
+      } catch (err) {
+        if (options.signal?.aborted) return tasks
+        throw err
+      }
+      judgments.batches.push(batch)
+      t.states.set(batch.id, batch.status === 'ok' ? 'current' : 'failed')
+      await save()
+      options.onBatchDone?.(t, batch)
+    }
+  }
+  return tasks
+}

@@ -4,6 +4,7 @@ import {
   approveAllPermissions,
   rejectAllPermissions,
   type CollectedToolCall,
+  type ContentBlock,
   type NewSessionResponse,
   type SessionUpdate,
 } from 'acp-web'
@@ -16,12 +17,29 @@ export type AgentOutcome = Pick<
   'stopped' | 'error' | 'duration_ms' | 'agent' | 'turns' | 'tool_calls' | 'usage' | 'cost_usd'
 >
 
+/** An image for the first prompt, sent only to an agent that takes images in prompts. */
+export interface PromptImage {
+  /** Named in a text block before it (`run-A/final.png`) */
+  name: string
+  mimeType: string
+  /** Base64 */
+  data: string
+}
+
 export interface AgentJob {
   agent: EvalAgent
   workDir: string
-  server: EvalServer
+  /** The MCP server under test; null: none (the judge) */
+  server: EvalServer | null
   serverName: string
   prompts: readonly string[]
+  /** Attached to the first prompt if the agent advertises image prompts (logged as `images`) */
+  images?: readonly PromptImage[]
+  /**
+   * After the last prompt: another request in the same conversation (the judge's retry), or null
+   * to end. Not called after a turn that stopped early.
+   */
+  followUp?: (answer: string) => Promise<string | null> | string | null
   limits: { turn_timeout: number; max_tool_calls: number }
   log: (entry: Record<string, unknown>) => void
   signal?: AbortSignal
@@ -167,15 +185,17 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
     const session = await alive(
       client.newSession({
         cwd: workDir,
-        mcpServers: [
-          {
-            type: 'stdio',
-            name: job.serverName,
-            command: job.server.command,
-            args: job.server.args,
-            env: Object.entries(job.server.env).map(([name, value]) => ({ name, value })),
-          },
-        ],
+        mcpServers: job.server
+          ? [
+              {
+                type: 'stdio',
+                name: job.serverName,
+                command: job.server.command,
+                args: job.server.args,
+                env: Object.entries(job.server.env).map(([name, value]) => ({ name, value })),
+              },
+            ]
+          : [],
         ...(agent.system_prompt
           ? { systemPrompt: { mode: 'override', content: [{ type: 'text', text: agent.system_prompt }] } }
           : {}),
@@ -194,7 +214,21 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
 
     clearTimeout(timer)
     startedAt = performance.now()
-    for (const [turn, prompt] of job.prompts.entries()) {
+    const prompts = [...job.prompts]
+    const images = client.agentCapabilities?.session?.prompt?.image ? (job.images ?? []) : []
+    if (job.images?.length) log({ type: 'images', attached: images.length, offered: job.images.length })
+    for (let turn = 0; turn < prompts.length; turn++) {
+      const prompt = prompts[turn]!
+      const content: string | ContentBlock[] =
+        turn === 0 && images.length > 0
+          ? [
+              { type: 'text', text: prompt },
+              ...images.flatMap((img): ContentBlock[] => [
+                { type: 'text', text: `${img.name}:` },
+                { type: 'image', mimeType: img.mimeType, data: img.data },
+              ]),
+            ]
+          : prompt
       let limit: string | undefined
       const stop = (reason: string) => {
         if (limit) return
@@ -212,7 +246,7 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
       const locations = new Map<string, Set<string>>()
       log({ type: 'prompt', turn, text: prompt })
       const summary = await alive(
-        client.prompt(session.sessionId, prompt, {
+        client.prompt(session.sessionId, content, {
           onUpdate: (update) => {
             if (update.sessionUpdate === 'usage_update') {
               if (update.cost?.currency === 'USD') out.cost_usd = update.cost.amount
@@ -274,6 +308,10 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
         throw new Error(`the model was not used: ${summary.text.slice(0, 500) || '(no answer)'}`)
       }
       if (stopped !== 'done') break
+      if (turn === prompts.length - 1 && job.followUp) {
+        const next = await job.followUp(summary.text)
+        if (next) prompts.push(next)
+      }
     }
   } catch (err) {
     out.stopped = 'error'

@@ -64,10 +64,10 @@ export const saveEvalExperimentFn = createServerFn({ method: 'POST' })
   })
 
 export const startEvalJobFn = createServerFn({ method: 'POST' })
-  .validator(jobInput)
+  .validator(jobInput.extend({ command: z.enum(['run', 'judge']).default('run') }))
   .handler(({ data }) => {
     localOnly()
-    return startEvalJob(data.repoKey, data.file)
+    return startEvalJob(data.repoKey, data.file, data.command)
   })
 
 export const stopEvalJobFn = createServerFn({ method: 'POST' })

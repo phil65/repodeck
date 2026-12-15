@@ -8,6 +8,7 @@ import {
   evalOverridesSchema,
   evalRunSchema,
   evalTaskSchema,
+  judgmentsSchema,
 } from '../src/lib/eval-schema'
 import { repodeckManifestSchema } from '../src/lib/manifest-schema'
 
@@ -53,6 +54,13 @@ const SCHEMAS = [
     title: 'MCP server eval: run digest (digest.json)',
     description: 'What stays of a run long term: verdict, cost and the flow of tool calls with the files they touched.',
     schema: evalDigestSchema,
+    io: 'output',
+  },
+  {
+    file: 'eval-judgments.schema.json',
+    title: 'MCP server eval: judgments of a task (judgments/<task>.json)',
+    description: "The LLM judge's batches of one task (runs under letters, ranking, reasons) and the scores fitted from them.",
+    schema: judgmentsSchema,
     io: 'output',
   },
 ] as const

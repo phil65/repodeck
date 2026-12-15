@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plus, Trash2, X } from 'lucide-react'
+import { Loader2, Plus, Scale, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import {
   getEvalEditorDataFn,
@@ -9,6 +9,7 @@ import {
   saveEvalOverridesFn,
 } from '../functions/evals'
 import { DEFAULT_WATCH, EVAL_METRICS } from '../lib/eval-metrics'
+import { JUDGE_BATCH_MAX, JUDGE_BATCH_MIN } from '../lib/eval-judge'
 import type { EvalEditorData, EvalServerTexts } from '../lib/eval-results-types'
 import { cn } from '../lib/utils'
 
@@ -107,6 +108,17 @@ interface Draft {
   tasks: string[]
   servers: ServerRow[]
   variants: VariantRow[]
+  /** The judge (`judge:`); null: none */
+  judge: JudgeRow | null
+}
+
+interface JudgeRow {
+  /** The agent: a variant row without its id */
+  agent: VariantRow
+  batchSize: number
+  rounds: number
+  /** Judge fields of the file the form doesn't show: saved as they were */
+  extra: Record<string, unknown>
 }
 
 const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus']
@@ -137,9 +149,45 @@ function packageServer(p: EvalEditorData['packages'][number], version: string): 
   return null
 }
 
+/** An agent of the file as a form row. */
+function agentRow(a: any, base: VariantRow): VariantRow {
+  const row = {
+    ...base,
+    model: String(a.model ?? ''),
+    systemPrompt: String(a.system_prompt ?? ''),
+    extra: without(a, ['type', 'model', 'system_prompt', 'tools', 'command', 'args']),
+  }
+  if (a.type === 'claude-code') return { ...row, kind: 'claude-code' as const, tools: (a.tools ?? []).join(' ') }
+  const args: string[] = Array.isArray(a.args) ? a.args.map(String) : []
+  // `agentpool serve-acp <manifest> --agent <name>` is shown as an agentpool agent
+  if (a.command === 'agentpool' && args[0] === 'serve-acp' && args[2] === '--agent' && args.length === 4) {
+    return { ...row, kind: 'agentpool' as const, manifest: args[1]!, agentName: args[3]! }
+  }
+  return { ...row, kind: 'acp' as const, commandLine: joinCommandLine([String(a.command ?? ''), ...args]) }
+}
+
+/** A form row as the file's agent; runners are resolved by the server. */
+function agentOf(v: VariantRow): Record<string, unknown> {
+  const common = {
+    ...v.extra,
+    ...(v.model.trim() ? { model: v.model.trim() } : {}),
+    ...(v.systemPrompt.trim() ? { system_prompt: v.systemPrompt } : {}),
+  }
+  if (v.kind === 'claude-code') {
+    return { type: 'claude-code', ...common, ...(v.tools.trim() ? { tools: v.tools.trim().split(/[\s,]+/) } : {}) }
+  }
+  if (v.kind === 'runner') return { type: 'runner', runner: v.runner, ...common }
+  if (v.kind === 'agentpool') {
+    return { type: 'acp', command: 'agentpool', args: ['serve-acp', v.manifest.trim(), '--agent', v.agentName.trim()], ...common }
+  }
+  const [command = '', ...args] = splitCommandLine(v.commandLine)
+  return { type: 'acp', command, args, ...common }
+}
+
 function draftFrom(data: EvalEditorData): Draft {
   if (data.experimentJson) {
     const e = JSON.parse(data.experimentJson) as Record<string, any>
+    const j = e.judge && typeof e.judge === 'object' ? e.judge : null
     return {
       experimentId: String(e.experiment_id ?? ''),
       description: String(e.description ?? ''),
@@ -154,23 +202,17 @@ function draftFrom(data: EvalEditorData): Draft {
         overrides: String(s.overrides ?? ''),
         extra: without(s, ['id', 'command', 'args', 'overrides']),
       })),
-      variants: (Array.isArray(e.variants) ? e.variants : []).map((v: any, i: number) => {
-        const a = v.agent ?? {}
-        const row = {
-          ...emptyVariant(i + 1),
-          id: String(v.variant_id ?? ''),
-          model: String(a.model ?? ''),
-          systemPrompt: String(a.system_prompt ?? ''),
-          extra: without(a, ['type', 'model', 'system_prompt', 'tools', 'command', 'args']),
-        }
-        if (a.type === 'claude-code') return { ...row, kind: 'claude-code' as const, tools: (a.tools ?? []).join(' ') }
-        const args: string[] = Array.isArray(a.args) ? a.args.map(String) : []
-        // `agentpool serve-acp <manifest> --agent <name>` is shown as an agentpool agent
-        if (a.command === 'agentpool' && args[0] === 'serve-acp' && args[2] === '--agent' && args.length === 4) {
-          return { ...row, kind: 'agentpool' as const, manifest: args[1]!, agentName: args[3]! }
-        }
-        return { ...row, kind: 'acp' as const, commandLine: joinCommandLine([String(a.command ?? ''), ...args]) }
-      }),
+      variants: (Array.isArray(e.variants) ? e.variants : []).map((v: any, i: number) =>
+        agentRow(v.agent ?? {}, { ...emptyVariant(i + 1), id: String(v.variant_id ?? '') }),
+      ),
+      judge: j
+        ? {
+            agent: agentRow(j.agent ?? {}, { ...emptyVariant(0), id: 'judge' }),
+            batchSize: Number(j.batch_size ?? 2),
+            rounds: Number(j.rounds ?? 2),
+            extra: without(j, ['agent', 'batch_size', 'rounds']),
+          }
+        : null,
     }
   }
   const pkg = data.packages[0]
@@ -185,6 +227,7 @@ function draftFrom(data: EvalEditorData): Draft {
     tasks: data.tasks.filter((t) => !t.problem).map((t) => t.dir),
     servers: first ? [first] : [{ id: 'local', commandLine: '', overrides: '', extra: {} }],
     variants: [{ ...emptyVariant(1), id: 'haiku' }],
+    judge: null,
   }
 }
 
@@ -202,26 +245,65 @@ function experimentOf(d: Draft): Record<string, unknown> {
       const overrides = s.overrides === NEW_TEXTS ? `texts/${trimSlug(d.experimentId)}-${trimSlug(s.id)}.yaml` : s.overrides.trim()
       return { ...s.extra, id: trimSlug(s.id), command, args, ...(overrides ? { overrides } : {}) }
     }),
-    variants: d.variants.map((v) => {
-      const common = {
-        ...v.extra,
-        ...(v.model.trim() ? { model: v.model.trim() } : {}),
-        ...(v.systemPrompt.trim() ? { system_prompt: v.systemPrompt } : {}),
-      }
-      let agent: Record<string, unknown>
-      if (v.kind === 'claude-code') {
-        agent = { type: 'claude-code', ...common, ...(v.tools.trim() ? { tools: v.tools.trim().split(/[\s,]+/) } : {}) }
-      } else if (v.kind === 'runner') {
-        agent = { type: 'runner', runner: v.runner, ...common }
-      } else if (v.kind === 'agentpool') {
-        agent = { type: 'acp', command: 'agentpool', args: ['serve-acp', v.manifest.trim(), '--agent', v.agentName.trim()], ...common }
-      } else {
-        const [command = '', ...args] = splitCommandLine(v.commandLine)
-        agent = { type: 'acp', command, args, ...common }
-      }
-      return { variant_id: trimSlug(v.id), agent }
-    }),
+    variants: d.variants.map((v) => ({ variant_id: trimSlug(v.id), agent: agentOf(v) })),
+    ...(d.judge
+      ? { judge: { ...d.judge.extra, agent: agentOf(d.judge.agent), batch_size: d.judge.batchSize, rounds: d.judge.rounds } }
+      : {}),
   }
+}
+
+/** The fields of an agent: by kind its model, tools, manifest, runner or command, and a system prompt. */
+function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorData; onChange: (patch: Partial<VariantRow>) => void }) {
+  return (
+    <>
+      <select className={input} value={v.kind} onChange={(e) => onChange({ kind: e.target.value as AgentKind })}>
+        <option value="claude-code">Claude Code</option>
+        <option value="agentpool">agentpool agent</option>
+        <option value="runner" disabled={data.runners.length === 0}>RepoDeck ACP runner</option>
+        <option value="acp">ACP command</option>
+      </select>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {v.kind === 'claude-code' && (
+          <>
+            <input className={input} list="eval-claude-models" value={v.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="model" />
+            <input className={input} value={v.tools} onChange={(e) => onChange({ tools: e.target.value })} placeholder="built-in tools (default: none)" title="e.g. Read Write Bash" />
+          </>
+        )}
+        {v.kind === 'agentpool' && (
+          <>
+            <input className={input} value={v.manifest} onChange={(e) => onChange({ manifest: e.target.value })} placeholder="manifest, e.g. ./agents.yaml" title="Relative to evals/" />
+            <input className={input} value={v.agentName} onChange={(e) => onChange({ agentName: e.target.value })} placeholder="agent name" />
+          </>
+        )}
+        {v.kind === 'runner' && (
+          <select className={input} value={v.runner} onChange={(e) => onChange({ runner: e.target.value })}>
+            <option value="">choose a runner</option>
+            {data.runners.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        )}
+        {v.kind === 'acp' && (
+          <input className={cn(input, 'sm:col-span-2')} value={v.commandLine} onChange={(e) => onChange({ commandLine: e.target.value })} placeholder="e.g. codex-acp" />
+        )}
+        {v.kind !== 'claude-code' && (
+          <input className={input} value={v.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="model (optional)" />
+        )}
+        <textarea
+          className={cn(input, 'min-h-[30px] font-sans sm:col-span-2')}
+          rows={1}
+          value={v.systemPrompt}
+          onChange={(e) => onChange({ systemPrompt: e.target.value })}
+          placeholder="system prompt (optional: replaces the agent's own)"
+        />
+        {v.kind === 'runner' && (
+          <p className="text-[10px] text-slate-500 sm:col-span-2">Saved with the runner's command and arguments; its environment variables are not copied (they can hold secrets).</p>
+        )}
+      </div>
+    </>
+  )
 }
 
 /** While typing: other characters become dashes; leading and trailing ones go on save. */
@@ -239,12 +321,16 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }))
   const setServer = (i: number, patch: Partial<ServerRow>) => set({ servers: d.servers.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
   const setVariant = (i: number, patch: Partial<VariantRow>) => set({ variants: d.variants.map((v, j) => (j === i ? { ...v, ...patch } : v)) })
+  const setJudge = (patch: Partial<JudgeRow>) => setD((prev) => (prev.judge ? { ...prev, judge: { ...prev.judge, ...patch } } : prev))
   const save = useMutation({
     mutationFn: () => saveEvalExperimentFn({ data: { repoKey: data.repoKey, previousFile, experiment: experimentOf(d) } }),
     onSuccess: (r) => onSaved(r.file),
   })
   const cells = d.tasks.length * d.servers.length * d.variants.length
   const runs = cells * d.repeats
+  // Per task: every run in `rounds` batches of `batchSize`
+  const perTask = d.servers.length * d.variants.length * d.repeats
+  const judgeCalls = d.judge && perTask > 1 ? d.tasks.length * Math.ceil((perTask * d.judge.rounds) / Math.min(d.judge.batchSize, perTask)) : 0
   const watch: string[] = d.watch ?? DEFAULT_WATCH
   const pkg = data.packages.find((p) => p.registryType === 'npm' || p.registryType === 'pypi')
 
@@ -416,57 +502,62 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
         {d.variants.map((v, i) => (
           <div key={i} className="grid items-start gap-2 rounded-lg border border-white/5 p-2 sm:grid-cols-[120px_150px_1fr_auto]">
             <input className={input} value={v.id} onChange={(e) => setVariant(i, { id: slug(e.target.value) })} placeholder="id" title="Names the row" />
-            <select className={input} value={v.kind} onChange={(e) => setVariant(i, { kind: e.target.value as AgentKind })}>
-              <option value="claude-code">Claude Code</option>
-              <option value="agentpool">agentpool agent</option>
-              <option value="runner" disabled={data.runners.length === 0}>RepoDeck ACP runner</option>
-              <option value="acp">ACP command</option>
-            </select>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {v.kind === 'claude-code' && (
-                <>
-                  <input className={input} list="eval-claude-models" value={v.model} onChange={(e) => setVariant(i, { model: e.target.value })} placeholder="model" />
-                  <input className={input} value={v.tools} onChange={(e) => setVariant(i, { tools: e.target.value })} placeholder="built-in tools (default: none)" title="e.g. Read Write Bash" />
-                </>
-              )}
-              {v.kind === 'agentpool' && (
-                <>
-                  <input className={input} value={v.manifest} onChange={(e) => setVariant(i, { manifest: e.target.value })} placeholder="manifest, e.g. ./agents.yaml" title="Relative to evals/" />
-                  <input className={input} value={v.agentName} onChange={(e) => setVariant(i, { agentName: e.target.value })} placeholder="agent name" />
-                </>
-              )}
-              {v.kind === 'runner' && (
-                <select className={input} value={v.runner} onChange={(e) => setVariant(i, { runner: e.target.value })}>
-                  <option value="">choose a runner</option>
-                  {data.runners.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {v.kind === 'acp' && (
-                <input className={cn(input, 'sm:col-span-2')} value={v.commandLine} onChange={(e) => setVariant(i, { commandLine: e.target.value })} placeholder="e.g. codex-acp" />
-              )}
-              {v.kind !== 'claude-code' && (
-                <input className={input} value={v.model} onChange={(e) => setVariant(i, { model: e.target.value })} placeholder="model (optional)" />
-              )}
-              <textarea
-                className={cn(input, 'min-h-[30px] font-sans sm:col-span-2')}
-                rows={1}
-                value={v.systemPrompt}
-                onChange={(e) => setVariant(i, { systemPrompt: e.target.value })}
-                placeholder="system prompt (optional: replaces the agent's own)"
-              />
-              {v.kind === 'runner' && (
-                <p className="text-[10px] text-slate-500 sm:col-span-2">Saved with the runner's command and arguments; its environment variables are not copied (they can hold secrets).</p>
-              )}
-            </div>
+            <AgentFields v={v} data={data} onChange={(patch) => setVariant(i, patch)} />
             <Button onClick={() => set({ variants: d.variants.filter((_, j) => j !== i) })} title="Remove">
               <Trash2 className="h-3 w-3" />
             </Button>
           </div>
         ))}
+      </section>
+
+      <section className="space-y-2">
+        <div className="flex items-center">
+          <span className={cn(label, 'mb-0 mr-auto')} title="An LLM judge ranks graded runs of a task by the task's judge.rubric (task.yaml), blind and a few at a time: docs/evals.md, Judge">
+            Judge (ranks runs by each task's rubric)
+          </span>
+          {d.judge ? (
+            <Button onClick={() => set({ judge: null })} title="No judge">
+              <Trash2 className="h-3 w-3" />
+            </Button>
+          ) : (
+            <Button onClick={() => set({ judge: { agent: { ...emptyVariant(0), id: 'judge' }, batchSize: 2, rounds: 2, extra: {} } })}>
+              <Scale className="h-3 w-3" /> judge
+            </Button>
+          )}
+        </div>
+        {d.judge && (
+          <div className="grid items-start gap-2 rounded-lg border border-white/5 p-2 sm:grid-cols-[120px_150px_1fr]">
+            <div className="grid gap-2">
+              <div title="Runs per judge call: 2 compares pairs, more are ranked at once">
+                <span className={label}>Batch size</span>
+                <input
+                  className={input}
+                  type="number"
+                  min={JUDGE_BATCH_MIN}
+                  max={JUDGE_BATCH_MAX}
+                  value={d.judge.batchSize}
+                  onChange={(e) => setJudge({ batchSize: Math.min(JUDGE_BATCH_MAX, Math.max(JUDGE_BATCH_MIN, Number(e.target.value) || 2)) })}
+                />
+              </div>
+              <div title="In how many batches each run is judged, with other runs each time">
+                <span className={label}>Rounds</span>
+                <input
+                  className={input}
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={d.judge.rounds}
+                  onChange={(e) => setJudge({ rounds: Math.min(10, Math.max(1, Number(e.target.value) || 1)) })}
+                />
+              </div>
+            </div>
+            <AgentFields v={d.judge.agent} data={data} onChange={(patch) => setJudge({ agent: { ...d.judge!.agent, ...patch } })} />
+            <p className="text-[10px] leading-relaxed text-slate-500 sm:col-span-3">
+              About {judgeCalls} judge calls for {d.repeats} repeats ({d.servers.length * d.variants.length * d.repeats} runs a task, each in {d.judge.rounds} batches of{' '}
+              {d.judge.batchSize}), on your model quota. Tasks without a <span className="font-mono">judge:</span> rubric in their task.yaml are not judged. Claude Code gets Read and Write for it.
+            </p>
+          </div>
+        )}
         <datalist id="eval-claude-models">
           {CLAUDE_MODELS.map((m) => (
             <option key={m} value={m} />

@@ -130,6 +130,35 @@
         ],
         "additionalProperties": false
       }
+    },
+    "judge": {
+      "description": "How an LLM judge compares runs of this task (the experiment's judge). Not part of the run or check hash",
+      "type": "object",
+      "properties": {
+        "rubric": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What makes a run better, in plain text. The judge ranks runs of the task by it; hard checks stay in success_criteria"
+        },
+        "inputs": {
+          "default": [],
+          "description": "Artifacts the judge gets of each run (names in the run's artifacts/, e.g. final.png). A run without one of them is not judged",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          }
+        },
+        "include_summary": {
+          "default": true,
+          "description": "Give the judge each run's summary.md from its digest: the flow of tool calls and the checks passed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rubric"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

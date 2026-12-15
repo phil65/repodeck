@@ -36,6 +36,8 @@ export interface PlannedRun {
 
 export interface EvalPlan {
   experiment: EvalExperiment
+  /** The experiment's folder: `./` and `../` in commands start here */
+  baseDir: string
   resultsDir: string
   runs: PlannedRun[]
 }
@@ -119,7 +121,7 @@ export function resolveCommand<T extends { command: string; args: string[] }>(sp
  * Content hashes of the files in a command and its arguments: a changed manifest must not pass for a changed
  * server, nor a new local build for the old one (as far as one file shows it).
  */
-async function fileHashes(
+export async function fileHashes(
   { command, args }: { command: string; args: readonly string[] },
   baseDir: string,
 ): Promise<string[]> {
@@ -170,6 +172,17 @@ async function planServer(server: EvalServer, baseDir: string, experimentFile: s
   }
 }
 
+/** An agent as people read it: `Claude Code · haiku`, `agentpool serve-acp ...`. */
+export function agentLabel(agent: EvalAgent): string {
+  const who = agent.type === 'claude-code' ? 'Claude Code' : [agent.command, ...agent.args].join(' ')
+  return agent.model ? `${who} · ${agent.model}` : who
+}
+
+/** The hash of an agent as runs record it: its settings and the files among its arguments. */
+export async function agentHash(agent: EvalAgent, baseDir: string): Promise<string> {
+  return hashOf(agent, ...(agent.type === 'acp' ? await fileHashes(agent, baseDir) : []))
+}
+
 /** The most repeats a run can have: `max_repeats` with adaptive repeats, else `repeats`. */
 export function maxRepeats(experiment: EvalExperiment): number {
   return experiment.max_repeats ?? experiment.repeats
@@ -192,7 +205,7 @@ export async function planExperiment(file: string): Promise<EvalPlan> {
     experiment.variants.map(async ({ variant_id: variantId, agent }) => ({
       variantId,
       agent: agent.type === 'acp' ? resolveCommand(agent, baseDir) : agent,
-      hash: hashOf(agent, ...(agent.type === 'acp' ? await fileHashes(agent, baseDir) : [])),
+      hash: await agentHash(agent, baseDir),
     })),
   )
   const servers = await Promise.all(experiment.servers.map((server) => planServer(server, baseDir, file)))
@@ -214,5 +227,5 @@ export async function planExperiment(file: string): Promise<EvalPlan> {
       }
     }
   }
-  return { experiment, resultsDir, runs }
+  return { experiment, baseDir, resultsDir, runs }
 }

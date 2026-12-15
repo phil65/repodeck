@@ -207,6 +207,113 @@
         "additionalProperties": false
       },
       "description": "The agents to compare"
+    },
+    "judge": {
+      "description": "An LLM judge that ranks runs of the same task by the task's judge.rubric (`eval judge`)",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "claude-code"
+                },
+                "model": {
+                  "description": "A value of the agent's model option, e.g. haiku",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "system_prompt": {
+                  "description": "Replaces the agent's own system prompt, if the agent allows that",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tools": {
+                  "default": [],
+                  "description": "Claude Code's built-in tools it may use (default: none, only the MCP server)",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "acp"
+                },
+                "model": {
+                  "description": "A value of the agent's model option, e.g. haiku",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "system_prompt": {
+                  "description": "Replaces the agent's own system prompt, if the agent allows that",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Starts an ACP agent on stdio"
+                },
+                "args": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "env": {
+                  "default": {},
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "type",
+                "command"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "The ACP agent that judges, as a variant's agent. Claude Code always gets Read and Write"
+        },
+        "batch_size": {
+          "default": 2,
+          "description": "Runs per judge call: 2 compares pairs, more are ranked at once",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 8
+        },
+        "rounds": {
+          "default": 2,
+          "description": "In how many batches each run is judged, with other companions each time",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

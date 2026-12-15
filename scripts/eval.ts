@@ -6,14 +6,18 @@
  *   bun run eval report <experiment.yaml>
  *   bun run eval compact <experiment.yaml> [--dry-run] [--older-than <days>]
  *   bun run eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run]
+ *   bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run]
  *
  * `run` does what is missing: finished runs stay, broken ones are done again, and runs whose check
  * changed are graded again without the agent. `run` and `report` compact runs older than
  * `REPODECK_EVAL_KEEP_DAYS` (14, 0: never): only their digest stays (and `artifacts/`).
  * `artifacts` runs the tasks' post_run commands for graded runs that have none yet (`--force`: again).
+ * `judge` has the experiment's judge rank graded runs of each task, blind and a few at a time, by
+ * the task's rubric; only batches that are missing (`--force`: all again).
  */
 import { parseArgs } from 'node:util'
 import { digestMetrics, EVAL_METRICS, type EvalMetricKey, formatChange, formatMetric, median, metricCell } from '../src/lib/eval-metrics'
+import { formatJudgeScore, JUDGE_BATCH_MAX, JUDGE_BATCH_MIN } from '../src/lib/eval-judge'
 import type { EvalRun } from '../src/lib/eval-schema'
 import {
   cellVerdict,
@@ -27,6 +31,7 @@ import {
 } from '../src/lib/eval-stats'
 import { keepDays } from '../src/server/evals/digest'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from '../src/server/evals/plan'
+import { fitScores, judgePlan, judgeSetup, type JudgeTaskPlan, runJudging } from '../src/server/evals/judge'
 import { describeArtifacts, makeArtifacts } from '../src/server/evals/post-run'
 import {
   adaptiveConfig,
@@ -42,7 +47,7 @@ import {
 } from '../src/server/evals/run'
 
 const USAGE =
-  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run]'
+  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run] | eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run]'
 
 const label = (r: PlannedRun) => `${r.task.task.task_id}  ${r.server.id}  ${r.variantId}  #${r.repeat}`
 const cost = (usd: number | null) => (usd === null ? 'cost unknown' : `$${usd.toFixed(3)}`)
@@ -139,6 +144,107 @@ async function report(file: string) {
     }
   }
   if (maxRepeats(plan.experiment) > plan.experiment.repeats) printOutlook(plan, all)
+  await printJudgeScores(plan)
+}
+
+/** Judge scores per task: the mean per agent and server, from the current batches. */
+async function printJudgeScores(plan: EvalPlan) {
+  const setup = await judgeSetup(plan)
+  if (!setup) return
+  const tasks = (await judgePlan(plan, setup)).filter((t) => t.config)
+  if (tasks.length === 0) return
+  console.log(`\nJudge (${setup.label}; score: how often a run beats a typical run of its task, in %)`)
+  for (const t of tasks) {
+    const current = t.judgments.batches.filter((b) => t.states.get(b.id) === 'current')
+    const stale = t.judgments.batches.filter((b) => t.states.get(b.id) === 'stale').length
+    const scores = fitScores(current)
+    const todo = t.todo.length ? `, ${t.todo.length} judge calls missing` : ''
+    console.log(`  ${t.taskId}: ${current.length} batches${stale ? `, ${stale} stale` : ''}${todo}`)
+    for (const { variant_id } of plan.experiment.variants) {
+      for (const { id } of plan.experiment.servers) {
+        const mine = Object.entries(scores).filter(([key]) => key.startsWith(`${id}/${variant_id}/`)).map(([, s]) => s.score)
+        if (mine.length === 0) continue
+        const mean = mine.reduce((a, b) => a + b, 0) / mine.length
+        console.log(`    ${variant_id.padEnd(16)} ${id.padEnd(12)} ${formatJudgeScore(mean).padStart(3)}  (${mine.length} runs)`)
+      }
+    }
+  }
+}
+
+/** `judge --dry-run`: per task the runs, what is judged already, and the batches to come. */
+function printJudgePlan(tasks: JudgeTaskPlan[]) {
+  for (const t of tasks) {
+    if (!t.config) {
+      console.log(`${t.taskId}: no judge in task.yaml, not judged`)
+      continue
+    }
+    const count = (state: string) => t.judgments.batches.filter((b) => t.states.get(b.id) === state).length
+    const notes = [`${count('current')} judged batches`, count('stale') ? `${count('stale')} stale` : '', count('failed') ? `${count('failed')} failed` : '']
+    console.log(`${t.taskId}: ${t.runs.size} runs to judge, ${notes.filter(Boolean).join(', ')}`)
+    for (const s of t.skipped) console.log(`  skipped ${s.key}: ${s.why}`)
+    for (const keys of t.todo) console.log(`  batch  ${keys.map((k, i) => `${String.fromCharCode(65 + i)} ${k}`).join('   ')}`)
+  }
+}
+
+/** The scores of a judged task, best first. */
+function printTaskScores(t: JudgeTaskPlan) {
+  const current = t.judgments.batches.filter((b) => t.states.get(b.id) === 'current')
+  const scores = Object.entries(fitScores(current)).sort(([, a], [, b]) => a.rank - b.rank)
+  if (scores.length === 0) return
+  console.log(`\n${t.taskId}: ${current.length} batches`)
+  for (const [key, s] of scores) {
+    const status = t.runs.get(key)?.digest.status ?? ''
+    console.log(`  #${String(s.rank).padEnd(3)} ${key.padEnd(28)} ${formatJudgeScore(s.score).padStart(3)}  ${s.wins}/${s.comparisons} wins  ${status}`)
+  }
+}
+
+async function judge(file: string, options: { taskId?: string; batch?: number; rounds?: number; force: boolean; dryRun: boolean }) {
+  const plan = await planExperiment(file)
+  const setup = await judgeSetup(plan, options)
+  if (!setup) throw new Error(`${file} has no judge: (docs/evals.md, "Judge")`)
+  console.log(`judge: ${setup.label}, batches of ${setup.batchSize}, each run in ${setup.rounds} batches`)
+  if (options.dryRun) {
+    const tasks = await judgePlan(plan, setup, options)
+    printJudgePlan(tasks)
+    const calls = tasks.reduce((n, t) => n + t.todo.length, 0)
+    console.log(`\n${calls} judge calls${calls ? ' on your model quota' : ''}${options.force ? ' (--force: earlier batches are kept, not counted)' : ''}`)
+    return
+  }
+  const interrupt = new AbortController()
+  process.once('SIGINT', () => {
+    console.log('\nstopping ...')
+    interrupt.abort()
+  })
+  const parent = process.ppid
+  setInterval(() => {
+    if (process.ppid !== parent && !interrupt.signal.aborted) {
+      console.log('the parent process is gone: stopping ...')
+      interrupt.abort()
+    }
+  }, 2000).unref()
+  let cost = 0
+  let costKnown = true
+  const tasks = await runJudging(plan, {
+    ...options,
+    signal: interrupt.signal,
+    onBatchStart: (t, id, keys, index, total) => {
+      console.log(`${t.taskId} ${id} (${index}/${total}): ${keys.map((k, i) => `${String.fromCharCode(65 + i)} ${k}`).join(', ')}`)
+    },
+    onBatchDone: (_t, b) => {
+      if (b.cost_usd === null) costKnown = false
+      else cost += b.cost_usd
+      const took = `${Math.round(b.duration_ms / 1000)} s, ${b.cost_usd === null ? 'cost unknown' : `$${b.cost_usd.toFixed(3)}`}${b.attempts > 1 ? ', retried' : ''}`
+      if (b.status === 'ok') {
+        console.log(`  ${b.ranking.join(' > ')}  (${took})`)
+        for (const l of b.ranking) console.log(`    ${l}: ${(b.reasons[l] ?? '').replace(/\s+/g, ' ')}`)
+      } else {
+        console.log(`  failed (${took}): ${b.error ?? ''}`)
+      }
+    },
+  })
+  for (const t of tasks) if (t.config) printTaskScores(t)
+  const done = tasks.reduce((n, t) => n + t.todo.length, 0)
+  if (done) console.log(`\njudge cost: ${costKnown ? '' : 'at least '}$${cost.toFixed(3)}`)
 }
 
 /** Adaptive repeats: where they stand (judged on all finished runs), and what comes next. */
@@ -243,10 +349,27 @@ async function main() {
       'older-than': { type: 'string' },
       task: { type: 'string' },
       force: { type: 'boolean' },
+      batch: { type: 'string' },
+      rounds: { type: 'string' },
     },
   })
   const [command, file] = positionals
-  if (!file || !['run', 'report', 'compact', 'artifacts'].includes(command)) throw new Error(USAGE)
+  if (!file || !['run', 'report', 'compact', 'artifacts', 'judge'].includes(command)) throw new Error(USAGE)
+  if (command === 'judge') {
+    const int = (name: string, raw: string | undefined, min: number, max: number) => {
+      if (raw === undefined) return undefined
+      const n = Number(raw)
+      if (!Number.isInteger(n) || n < min || n > max) throw new Error(`--${name} takes a whole number from ${min} to ${max}`)
+      return n
+    }
+    return judge(file, {
+      taskId: values.task,
+      batch: int('batch', values.batch, JUDGE_BATCH_MIN, JUDGE_BATCH_MAX),
+      rounds: int('rounds', values.rounds, 1, 10),
+      force: Boolean(values.force),
+      dryRun: Boolean(values['dry-run']),
+    })
+  }
   if (command === 'artifacts') {
     return artifacts(await planExperiment(file), {
       taskId: values.task,

@@ -5,6 +5,7 @@ import readline from 'node:readline'
 
 let cwd = ''
 let hanging
+let judgeMode = null
 const send = (msg) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`)
 const update = (u) => send({ method: 'session/update', params: { sessionId: 's', update: u } })
 const tool = (id, rawInput) => {
@@ -20,7 +21,8 @@ const tool = (id, rawInput) => {
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
   if (method === 'initialize') {
-    send({ id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1.2.3' }, agentCapabilities: {} } })
+    const agentCapabilities = process.env.FAKE_IMAGES ? { promptCapabilities: { image: true } } : {}
+    send({ id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1.2.3' }, agentCapabilities } })
   } else if (method === 'session/new') {
     cwd = params.cwd
     fs.writeFileSync(path.join(cwd, 'session.json'), JSON.stringify({ params, key: process.env.ANTHROPIC_API_KEY ?? null }))
@@ -28,7 +30,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (method === 'session/cancel') {
     if (hanging !== undefined) send({ id: hanging, result: { stopReason: 'cancelled', usage: { totalTokens: 5, inputTokens: 5, outputTokens: 0 } } })
   } else if (method === 'session/prompt') {
-    const text = params.prompt.map((b) => b.text).join('')
+    const text = params.prompt.map((b) => b.text ?? '').join('')
+    if (text.startsWith('You judge') || judgeMode) {
+      judge(id, text, params.prompt.filter((b) => b.type === 'image').length)
+      return
+    }
     if (text === 'crash') {
       console.error('out of cheese')
       process.exit(3)
@@ -56,3 +62,33 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     send({ id, error: { code: -32601, message: `no ${method}` } })
   }
 })
+
+/**
+ * As a judge: ranks the runs by their final.txt, highest first. The rubric picks a misbehaviour:
+ * BAD-ONCE (an invalid answer, then a good one), ALWAYS-BAD, IN-TEXT (no file, JSON in the answer).
+ */
+function judge(id, text, images) {
+  judgeMode ??= /ALWAYS-BAD/.test(text) ? 'always-bad' : /BAD-ONCE/.test(text) ? 'bad-once' : /IN-TEXT/.test(text) ? 'in-text' : 'good'
+  const retry = text.includes("can't be used")
+  const letters = [...new Set([...fs.readdirSync(cwd)].filter((f) => /^run-[A-H]$/.test(f)).map((f) => f.slice(4)))].sort()
+  const value = (l) => {
+    try {
+      return fs.readFileSync(path.join(cwd, `run-${l}`, 'final.txt'), 'utf8').trim()
+    } catch {
+      return ''
+    }
+  }
+  const ranking = [...letters].sort((a, b) => (value(a) < value(b) ? 1 : value(a) > value(b) ? -1 : 0))
+  const reasons = Object.fromEntries(letters.map((l) => [l, `value ${value(l)}; images ${images}; summary ${fs.existsSync(path.join(cwd, `run-${l}`, 'summary.md'))}`]))
+  const good = JSON.stringify({ ranking, reasons })
+  let answer = 'done'
+  if (judgeMode === 'always-bad' || (judgeMode === 'bad-once' && !retry)) {
+    fs.writeFileSync(path.join(cwd, 'ranking.json'), JSON.stringify({ ranking: [letters[0], letters[0]] }))
+  } else if (judgeMode === 'in-text') {
+    answer = `Here it is:\n\`\`\`json\n${good}\n\`\`\``
+  } else {
+    fs.writeFileSync(path.join(cwd, 'ranking.json'), good)
+  }
+  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: answer } })
+  send({ id, result: { stopReason: 'end_turn', usage: { totalTokens: 17, inputTokens: 10, outputTokens: 7 } } })
+}

@@ -122,14 +122,18 @@ export async function getEvalEditorData(repoKey: string, file: string | null): P
 }
 
 /**
- * Saves an experiment as `evals/<id>.yaml`. An agent `{ type: "runner", runner: <id> }` becomes the
+ * Saves an experiment as `evals/<id>.yaml`. An agent (of a variant or the judge) `{ type: "runner", runner: <id> }` becomes the
  * runner's command and arguments (not its environment, which can hold secrets). `previousFile` is
  * the file being edited (renamed when the id changed); another existing file is never overwritten.
  */
 export async function saveEvalExperiment(repoKey: string, input: unknown, previousFile: string | null): Promise<{ file: string }> {
   const root = await repoPath(repoKey)
-  const draft = structuredClone(input) as { experiment_id?: unknown; variants?: { agent?: Record<string, unknown> }[] }
-  for (const variant of draft.variants ?? []) {
+  const draft = structuredClone(input) as {
+    experiment_id?: unknown
+    variants?: { agent?: Record<string, unknown> }[]
+    judge?: { agent?: Record<string, unknown> }
+  }
+  for (const variant of [...(draft.variants ?? []), ...(draft.judge ? [draft.judge] : [])]) {
     const agent = variant.agent
     if (agent?.type !== 'runner') continue
     const runner = await getStoredRunner(String(agent.runner))
@@ -252,6 +256,7 @@ export async function saveEvalOverrides(repoKey: string, file: string, serverId:
 // Runs started from the UI: one runner process per experiment, in this server process.
 
 interface Job {
+  command: EvalJobCommand
   child: ChildProcess
   startedAt: string
   /** Set when the runner process ends */
@@ -269,11 +274,14 @@ const starting = new Set<string>()
 
 const jobKey = (repoKey: string, file: string) => `${repoKey}::${file}`
 
+/** What a job does: `eval run` (the agents) or `eval judge` (the judge). One job per experiment. */
+export type EvalJobCommand = 'run' | 'judge'
+
 /**
- * Runs `bun scripts/eval.ts run <file>` for the experiment. In RepoDeck's process group: Ctrl-C on
- * RepoDeck stops it too, and the runner ends its agents itself.
+ * Runs `bun scripts/eval.ts <run|judge> <file>` for the experiment. In RepoDeck's process group:
+ * Ctrl-C on RepoDeck stops it too, and the runner ends its agents itself.
  */
-export async function startEvalJob(repoKey: string, file: string): Promise<EvalJobStatus> {
+export async function startEvalJob(repoKey: string, file: string, command: EvalJobCommand = 'run'): Promise<EvalJobStatus> {
   const key = jobKey(repoKey, file)
   const running = jobs.get(key)
   if (running && running.exitCode === null) throw new Error('This experiment is running already')
@@ -288,11 +296,11 @@ export async function startEvalJob(repoKey: string, file: string): Promise<EvalJ
   }
   // The runner is TypeScript for Bun; `vite dev` itself may run under Node
   const runtime = process.versions.bun ? process.execPath : 'bun'
-  const child = spawn(runtime, [path.join(process.cwd(), 'scripts', 'eval.ts'), 'run', experiment], {
+  const child = spawn(runtime, [path.join(process.cwd(), 'scripts', 'eval.ts'), command, experiment], {
     cwd: process.cwd(),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const job: Job = { child, startedAt: new Date().toISOString(), exitCode: null, output: [], lines: 0 }
+  const job: Job = { command, child, startedAt: new Date().toISOString(), exitCode: null, output: [], lines: 0 }
   const take = (chunk: Buffer) => {
     const lines = chunk.toString().split('\n').filter((l) => l.trim())
     job.lines += lines.length
@@ -316,8 +324,9 @@ export async function startEvalJob(repoKey: string, file: string): Promise<EvalJ
 }
 
 function statusOf(job: Job | undefined): EvalJobStatus {
-  if (!job) return { running: false, startedAt: null, exitCode: null, output: [], lines: 0 }
+  if (!job) return { command: null, running: false, startedAt: null, exitCode: null, output: [], lines: 0 }
   return {
+    command: job.command,
     running: job.exitCode === null,
     startedAt: job.startedAt,
     exitCode: job.exitCode,

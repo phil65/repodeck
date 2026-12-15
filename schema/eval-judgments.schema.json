@@ -1,0 +1,249 @@
+{
+  "$id": "https://raw.githubusercontent.com/phil65/repodeck/main/schema/eval-judgments.schema.json",
+  "title": "MCP server eval: judgments of a task (judgments/<task>.json)",
+  "description": "The LLM judge's batches of one task (runs under letters, ranking, reasons) and the scores fitted from them.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "number",
+      "const": 1
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "batches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "b1, b2, ... in the order they were planned"
+          },
+          "runs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "<server>/<variant>/<repeat>"
+                },
+                "started_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "started_at"
+              ],
+              "additionalProperties": false
+            },
+            "description": "By letter: the run and when it started (a run done again makes the batch stale)"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed"
+            ]
+          },
+          "ranking": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Letters, best first (empty when failed)"
+          },
+          "reasons": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "By letter"
+          },
+          "error": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "2: the first answer was not valid"
+          },
+          "images_attached": {
+            "description": "Inputs sent as images with the prompt (the judge takes images)",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "tool_calls": {
+            "description": "The judge's tool calls (reading files, writing the ranking)",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "judge": {
+            "type": "object",
+            "properties": {
+              "hash": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "hash",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "rubric_hash": {
+            "type": "string",
+            "description": "Of the rubric, the inputs and include_summary"
+          },
+          "superseded": {
+            "description": "Replaced by `judge --force`: kept, not counted",
+            "type": "boolean"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "number"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "input_tokens": {
+                    "type": "number"
+                  },
+                  "output_tokens": {
+                    "type": "number"
+                  },
+                  "cached_read_tokens": {
+                    "type": "number"
+                  },
+                  "cached_write_tokens": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "input_tokens",
+                  "output_tokens",
+                  "cached_read_tokens",
+                  "cached_write_tokens"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "runs",
+          "status",
+          "ranking",
+          "reasons",
+          "attempts",
+          "judge",
+          "rubric_hash",
+          "started_at",
+          "duration_ms",
+          "usage",
+          "cost_usd"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "scores": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "type": "number",
+            "description": "Plackett-Luce log-strength, centred on the task (0: typical; +1: e^1 times as strong)"
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "1: best of the task"
+          },
+          "wins": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Runs it was ranked above, over its batches"
+          },
+          "comparisons": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Runs it was ranked with, over its batches"
+          },
+          "batches": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "score",
+          "rank",
+          "wins",
+          "comparisons",
+          "batches"
+        ],
+        "additionalProperties": false
+      },
+      "description": "By run key; only runs in current batches"
+    },
+    "fitted_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "task_id",
+    "batches",
+    "scores",
+    "fitted_at"
+  ],
+  "additionalProperties": false
+}

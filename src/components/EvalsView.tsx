@@ -10,6 +10,7 @@ import {
   Loader2,
   Pencil,
   Play,
+  Scale,
   Plus,
   Square,
   Wrench,
@@ -31,9 +32,13 @@ import type {
   EvalCellRunState,
   EvalExperimentRef,
   EvalExperimentResults,
+  EvalJudgeState,
   EvalRunDetail,
+  EvalRunJudgeScore,
+  EvalRunJudgment,
   EvalRunSummary,
 } from '../lib/eval-results-types'
+import { formatJudgeScore } from '../lib/eval-judge'
 import {
   EVAL_METRICS,
   type EvalMetricKey,
@@ -124,6 +129,7 @@ function RunDot({ run, selected, onClick }: { run: EvalRunSummary; selected: boo
     run.stopped && run.stopped !== 'done' ? `stopped: ${run.stopped}` : null,
     run.error ? run.error.split('\n')[0] : null,
     run.compacted ? 'compacted: digest only' : null,
+    run.judge ? `judge ${formatJudgeScore(run.judge.score)}: #${run.judge.rank} of ${run.judge.of}` : null,
   ]
     .filter(Boolean)
     .join('\n')
@@ -280,12 +286,30 @@ function Cell({
           ))}
         </div>
       )}
+      <JudgeLine runs={runs} />
       <div className="space-x-2 font-mono text-[10px] text-slate-500">
         {s.broken > 0 && <span className="text-amber-300">{s.broken} broken</span>}
         {s.open > 0 && <span>{s.open} open</span>}
         {s.graded > 0 && <span>{formatCost(s.cost, s.costPartial)}</span>}
         {s.avgMs !== null && <span>⌀ {formatSeconds(s.avgMs)}</span>}
       </div>
+    </div>
+  )
+}
+
+/** The judge's mean score of a cell's judged runs, if any were judged. */
+function JudgeLine({ runs }: { runs: EvalRunSummary[] }) {
+  const judged = runs.flatMap((r) => (r.judge ? [{ run: r, judge: r.judge }] : []))
+  if (judged.length === 0) return null
+  const mean = judged.reduce((a, j) => a + j.judge.score, 0) / judged.length
+  const title = [
+    `Judge: mean of ${judged.length} judged runs. The score says how often a run beats a typical run of its task (50: typical), from the judge's rankings`,
+    ...judged.map(({ run, judge }) => `${run.taskId} #${run.repeat}: ${formatJudgeScore(judge.score)}, rank ${judge.rank} of ${judge.of}, ${judge.wins}/${judge.comparisons} wins`),
+  ].join('\n')
+  return (
+    <div className="inline-flex items-center gap-1 font-mono text-[10px] text-violet-300" title={title}>
+      <Scale className="h-3 w-3" /> judge {formatJudgeScore(mean)}
+      <span className="text-slate-500">({judged.length})</span>
     </div>
   )
 }
@@ -560,15 +584,88 @@ function Artifacts({ digest, url }: { digest: EvalDigest; url: (name: string) =>
   )
 }
 
+const ORDINAL = ['1st', '2nd', '3rd']
+const ordinal = (n: number) => ORDINAL[n - 1] ?? `${n}th`
+
+/** The judge on a run: its score in the task, and each batch it was in with the judge's reason. */
+function JudgeSection({
+  score,
+  judgments,
+  onSelectRun,
+}: {
+  score: EvalRunJudgeScore | null
+  judgments: EvalRunJudgment[]
+  onSelectRun: (key: string) => void
+}) {
+  if (judgments.length === 0) return null
+  return (
+    <section className="space-y-2">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        Judge
+        {score && (
+          <span className="ml-2 normal-case text-violet-300" title="How often this run beats a typical run of the task (50: typical), fitted from all current batches of the task">
+            score {formatJudgeScore(score.score)} · rank {score.rank} of {score.of} · {score.wins}/{score.comparisons} wins
+          </span>
+        )}
+      </h3>
+      <ul className="space-y-2">
+        {judgments.map((j) => (
+          <li
+            key={j.batchId}
+            className={cn('rounded-lg border border-white/8 bg-[#111622] px-3 py-2 text-xs', j.state !== 'current' && 'opacity-60')}
+          >
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="font-semibold text-slate-200">
+                {j.place ? `${ordinal(j.place)} of ${j.ranking.length}` : 'failed'}
+              </span>
+              <span className="font-mono text-[10px] text-slate-500">as run-{j.letter}</span>
+              <span className="flex flex-wrap gap-x-1.5 font-mono text-[10px]">
+                {j.ranking.map((r) => (
+                  <button
+                    key={r.letter}
+                    type="button"
+                    onClick={() => r.letter !== j.letter && onSelectRun(r.key)}
+                    className={cn(r.letter === j.letter ? 'text-violet-300' : 'text-slate-400 hover:text-slate-200 hover:underline')}
+                    title={r.letter === j.letter ? 'this run' : 'open this run'}
+                  >
+                    {r.place ? `${r.place}. ` : ''}
+                    {r.letter} {r.key}
+                  </button>
+                ))}
+              </span>
+              {j.state !== 'current' && (
+                <span
+                  className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+                  title={j.state === 'stale' ? 'Judged with another rubric, inputs or judge, or the run was done again: not counted' : j.state === 'superseded' ? 'Replaced by judge --force: not counted' : 'The judge gave no valid answer: not counted'}
+                >
+                  {j.state}
+                </span>
+              )}
+              <span className="ml-auto font-mono text-[10px] text-slate-600" title={`${j.judge}, ${j.at}`}>
+                {j.batchId} · {formatSeconds(j.durationMs)} · {formatCost(j.costUsd)}
+              </span>
+            </div>
+            {j.reason && <p className="mt-1 leading-relaxed text-slate-300">{j.reason}</p>}
+            {j.error && <p className="mt-1 text-amber-300">{j.error}</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 function RunPanel({
   detail,
   serverName,
   artifactUrl: url,
+  onSelectRun,
   onClose,
 }: {
   detail: EvalRunDetail
   serverName: string
   artifactUrl: (name: string) => string
+  /** Opens another run of the task by its judge key (`<server>/<variant>/<repeat>`) */
+  onSelectRun: (key: string) => void
   onClose: () => void
 }) {
   useEffect(() => {
@@ -672,6 +769,7 @@ function RunPanel({
           </section>
         )}
         <Artifacts digest={d} url={url} />
+        <JudgeSection score={detail.judgeScore} judgments={detail.judgments} onSelectRun={onSelectRun} />
         {d.steps.length > 0 && <Exploration steps={d.steps} />}
         {!run && <DigestFlow digest={d} prompts={prompts} />}
         {run &&
@@ -733,15 +831,35 @@ function AdaptiveNote({ adaptive }: { adaptive: EvalAdaptiveState }) {
   )
 }
 
-function JobControls({ repoKey, file, runs, adaptive, command }: {
+/** The judge: who, how, and where its tasks stand. */
+function JudgeNote({ judge }: { judge: EvalJudgeState }) {
+  if (judge.problem) return <p className="mt-1 text-[10px] text-amber-300">Judge: {judge.problem}</p>
+  const judged = judge.tasks.filter((t) => t.judged)
+  const lines = judge.tasks.map((t) =>
+    t.judged
+      ? `${t.taskId}: ${t.runs} runs, ${t.batches} batches${t.stale ? `, ${t.stale} stale` : ''}${t.failed ? `, ${t.failed} failed` : ''}${t.pending ? `, ${t.pending} to judge` : ''}${t.skipped ? `, ${t.skipped} runs without the inputs` : ''}`
+      : `${t.taskId}: no judge in task.yaml`,
+  )
+  const stale = judged.reduce((n, t) => n + t.stale, 0)
+  return (
+    <p className="mt-1 text-[10px] text-slate-500" title={lines.join('\n')}>
+      <span className="text-violet-300">Judge</span> {judge.label}, batches of {judge.batchSize}, each run in {judge.rounds}: {judged.length} of {judge.tasks.length} tasks
+      have a rubric{judge.pendingCalls ? `, ${judge.pendingCalls} calls to do` : ', all judged'}
+      {stale ? `, ${stale} stale batches (not counted)` : ''}. Score: how often a run beats a typical run of its task (50: typical).
+    </p>
+  )
+}
+
+function JobControls({ repoKey, file, runs, adaptive, judge, command }: {
   repoKey: string
   file: string
   runs: EvalRunSummary[]
   adaptive: EvalAdaptiveState | null
+  judge: EvalJudgeState | null
   command: string
 }) {
   const queryClient = useQueryClient()
-  const [confirming, setConfirming] = useState(false)
+  const [confirming, setConfirming] = useState<'run' | 'judge' | null>(null)
   const [showOutput, setShowOutput] = useState(false)
   const status = useQuery({
     queryKey: ['eval-job', repoKey, file],
@@ -752,7 +870,10 @@ function JobControls({ repoKey, file, runs, adaptive, command }: {
     void queryClient.invalidateQueries({ queryKey: ['eval-job', repoKey, file] })
     void queryClient.invalidateQueries({ queryKey: ['eval-results'] })
   }
-  const start = useMutation({ mutationFn: () => startEvalJobFn({ data: { repoKey, file } }), onSuccess: refresh })
+  const start = useMutation({
+    mutationFn: (what: 'run' | 'judge') => startEvalJobFn({ data: { repoKey, file, command: what } }),
+    onSuccess: refresh,
+  })
   const stop = useMutation({ mutationFn: () => stopEvalJobFn({ data: { repoKey, file } }), onSuccess: refresh })
   const running = status.data?.running ?? false
   const todo = runs.filter((r) => r.state === 'missing' || r.state === 'error').length
@@ -774,7 +895,8 @@ function JobControls({ repoKey, file, runs, adaptive, command }: {
       {running ? (
         <>
           <span className="inline-flex max-w-72 items-center gap-1.5 truncate font-mono text-[10px] text-sky-300" title={last}>
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> {last ?? 'starting'}
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> {status.data?.command === 'judge' ? 'judging: ' : ''}
+            {last ?? 'starting'}
           </span>
           <button type="button" onClick={() => stop.mutate()} className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/10">
             <Square className="h-3 w-3" /> Stop
@@ -784,18 +906,25 @@ function JobControls({ repoKey, file, runs, adaptive, command }: {
         <span className="max-w-80 text-[10px] text-amber-300">
           {outdated} runs are of an older prompt, server or agent: give the experiment a new id, or move its results away
         </span>
-      ) : confirming ? (
+      ) : confirming === 'judge' && judge ? (
+        <span className="inline-flex items-center gap-2 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1 text-[11px] text-violet-100">
+          {judge.pendingCalls} judge calls ({judge.label}) on your model quota?
+          <button type="button" disabled={start.isPending} className="font-semibold hover:underline" onClick={() => start.mutate('judge', { onSettled: () => setConfirming(null) })}>Judge</button>
+          <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(null)}>No</button>
+        </span>
+      ) : confirming === 'run' ? (
         <span className="inline-flex items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-100">
           {quota} runs{adaptive ? `, more while verdicts are unclear (up to ${adaptive.maxRepeats} repeats)` : ''} on your model quota{toGrade ? `, ${toGrade} to grade` : ''}?
-          <button type="button" disabled={start.isPending} className="font-semibold hover:underline" onClick={() => start.mutate(undefined, { onSettled: () => setConfirming(false) })}>Start</button>
-          <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(false)}>No</button>
+          <button type="button" disabled={start.isPending} className="font-semibold hover:underline" onClick={() => start.mutate('run', { onSettled: () => setConfirming(null) })}>Start</button>
+          <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(null)}>No</button>
         </span>
       ) : (
+        <>
         <button
           type="button"
           disabled={quota + toGrade === 0 || start.isPending}
           title={`Same as ${command} in RepoDeck`}
-          onClick={() => (quota > 0 ? setConfirming(true) : start.mutate())}
+          onClick={() => (quota > 0 ? setConfirming('run') : start.mutate('run'))}
           className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:bg-white/5 disabled:text-slate-500"
         >
           <Play className="h-3 w-3" />{' '}
@@ -807,6 +936,18 @@ function JobControls({ repoKey, file, runs, adaptive, command }: {
                 ? `Grade ${toGrade}`
                 : 'All done'}
         </button>
+        {judge && (
+          <button
+            type="button"
+            disabled={judge.pendingCalls === 0 || start.isPending}
+            title={`Same as ${command.replace(' run ', ' judge ')}: ${judge.label} ranks graded runs of each task, ${judge.batchSize} at a time, each run in ${judge.rounds} batches`}
+            onClick={() => setConfirming('judge')}
+            className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-violet-500 disabled:bg-white/5 disabled:text-slate-500"
+          >
+            <Scale className="h-3 w-3" /> {judge.pendingCalls ? `Judge: ${judge.pendingCalls} calls` : 'Judged'}
+          </button>
+        )}
+        </>
       )}
       {(status.data?.output.length ?? 0) > 0 && (
         <button type="button" onClick={() => setShowOutput(!showOutput)} className="text-[10px] text-slate-500 hover:text-slate-300">
@@ -977,7 +1118,7 @@ export function EvalsView({
                   >
                     <Pencil className="h-3 w-3" /> Edit
                   </button>
-                  <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} adaptive={results.adaptive} command={command} />
+                  <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} adaptive={results.adaptive} judge={results.judge} command={command} />
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -1028,6 +1169,7 @@ export function EvalsView({
                 </p>
               )}
               {results.adaptive && <AdaptiveNote adaptive={results.adaptive} />}
+              {results.judge && <JudgeNote judge={results.judge} />}
               <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-slate-500">
                 {Object.entries(STATE_STYLE).map(([state, style]) => (
                   <span key={state} className="inline-flex items-center gap-1">
@@ -1090,6 +1232,10 @@ export function EvalsView({
           detail={runQuery.data}
           serverName={results.serverName}
           artifactUrl={(name) => artifactUrl(current.repoKey, current.file, runQuery.data.digest, name)}
+          onSelectRun={(key) => {
+            const [server, variant, rep] = key.split('/')
+            onChange({ experiment: currentKey, run: [runQuery.data.digest.task_id, server, variant, rep].join(SEP) })
+          }}
           onClose={() => onChange({ experiment: currentKey })}
         />
       )}

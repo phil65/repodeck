@@ -33,6 +33,60 @@ export interface EvalRunSummary {
   metrics: EvalRunMetrics | null
   /** Only its digest is left (run file, log and work folder deleted) */
   compacted: boolean
+  /** Its place in the judge's rankings of the task (current batches); null: not judged */
+  judge: EvalRunJudgeScore | null
+}
+
+export interface EvalRunJudgeScore {
+  /** Plackett-Luce log-strength, centred on the task (`formatJudgeScore` shows it) */
+  score: number
+  rank: number
+  /** Judged runs of the task */
+  of: number
+  wins: number
+  comparisons: number
+  batches: number
+}
+
+/** The experiment's judge (docs/evals.md, "Judge") and where its tasks stand. */
+export interface EvalJudgeState {
+  label: string
+  batchSize: number
+  rounds: number
+  /** Judge calls `eval judge` makes now */
+  pendingCalls: number
+  /** Why the judgments can't be read (a broken file) */
+  problem: string | null
+  tasks: {
+    taskId: string
+    /** The task has a `judge` section */
+    judged: boolean
+    runs: number
+    /** Graded runs without an input artifact */
+    skipped: number
+    batches: number
+    stale: number
+    failed: number
+    pending: number
+  }[]
+}
+
+/** One batch a run was judged in, from the run's side. */
+export interface EvalRunJudgment {
+  batchId: string
+  state: 'current' | 'stale' | 'failed' | 'superseded'
+  /** Its letter in the batch */
+  letter: string
+  /** 1: best of the batch; null: the batch failed */
+  place: number | null
+  reason: string | null
+  /** Every run of the batch, in the judge's order (letter order when it failed) */
+  ranking: { letter: string; key: string; place: number | null }[]
+  judge: string
+  at: string
+  durationMs: number
+  costUsd: number | null
+  error: string | null
 }
 
 export interface EvalServerInfo {
@@ -58,6 +112,8 @@ export interface EvalExperimentResults {
   servers: EvalServerInfo[]
   variants: { id: string; label: string }[]
   runs: EvalRunSummary[]
+  /** null: the experiment has no judge */
+  judge: EvalJudgeState | null
 }
 
 /** Adaptive repeats (`max_repeats`): where they stand, judged on all finished runs. */
@@ -86,6 +142,9 @@ export interface EvalRunDetail {
     | null
   /** The task as the agent got it */
   prompts: string[]
+  /** The judge's batches with this run, newest first */
+  judgments: EvalRunJudgment[]
+  judgeScore: EvalRunJudgeScore | null
 }
 
 /** What the experiment editor offers for a repo. */
@@ -103,6 +162,8 @@ export interface EvalEditorData {
 }
 
 export interface EvalJobStatus {
+  /** What the job does: runs (`eval run`) or judges (`eval judge`) */
+  command: 'run' | 'judge' | null
   running: boolean
   startedAt: string | null
   exitCode: number | null

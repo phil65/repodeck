@@ -6,15 +6,19 @@ import type {
   EvalCellRunState,
   EvalExperimentRef,
   EvalExperimentResults,
+  EvalJudgeState,
   EvalRunDetail,
+  EvalRunJudgeScore,
+  EvalRunJudgment,
   EvalRunSummary,
   EvalServerInfo,
 } from '../lib/eval-results-types'
 import { artifactType, isArtifactName } from '../lib/eval-artifacts'
 import { digestMetrics } from '../lib/eval-metrics'
-import type { EvalAgent, EvalDigest } from '../lib/eval-schema'
-import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
+import type { EvalDigest } from '../lib/eval-schema'
+import { agentLabel, type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
 import { ARTIFACTS_DIR, isArtifactsFolder, readDigest, readFullRun } from './evals/digest'
+import { fitScores, judgePlan, judgeSetup, type JudgeTaskPlan, runKeyOf } from './evals/judge'
 import { adaptiveSummary, experimentItems, readItems, type RunItem, runState } from './evals/run'
 import { getHiddenRepoKeys } from './hidden-repos'
 import { listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
@@ -89,11 +93,6 @@ function cellState(planned: PlannedRun, run: EvalDigest | null): EvalCellRunStat
   return run.status === 'passed' ? 'passed' : 'failed'
 }
 
-function agentLabel(agent: EvalAgent): string {
-  const who = agent.type === 'claude-code' ? 'Claude Code' : [agent.command, ...agent.args].join(' ')
-  return agent.model ? `${who} · ${agent.model}` : who
-}
-
 export async function getEvalExperimentResults(repoKey: string, file: string): Promise<EvalExperimentResults> {
   const experimentFile = await resolveExperiment(repoKey, file)
   const plan = await planExperiment(experimentFile)
@@ -101,6 +100,7 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
   const items = await readItems(plan)
   // Adaptive repeats beyond `repeats` show once started
   const pairs = experimentItems(plan, items).map(({ planned: p, run }) => ({ p, run }))
+  const judging = await judgeState(plan, items)
 
   const runs: EvalRunSummary[] = pairs.map(({ p, run }) => ({
     taskId: p.task.task.task_id,
@@ -118,6 +118,7 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
     startedAt: run?.started_at ?? null,
     metrics: run ? digestMetrics(run) : null,
     compacted: Boolean(run?.compacted_at),
+    judge: run ? (judging?.scores.get(p.task.task.task_id)?.get(runKeyOf(run)) ?? null) : null,
   }))
 
   const servers: EvalServerInfo[] = experiment.servers.map((s) => {
@@ -147,7 +148,78 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
     servers,
     variants: experiment.variants.map((v) => ({ id: v.variant_id, label: agentLabel(v.agent) })),
     runs,
+    judge: judging?.state ?? null,
   }
+}
+
+/** Scores from a task's current batches, by run key. */
+function taskScores(t: JudgeTaskPlan): Map<string, EvalRunJudgeScore> {
+  const current = t.judgments.batches.filter((b) => t.states.get(b.id) === 'current')
+  const scores = Object.entries(fitScores(current))
+  return new Map(scores.map(([key, s]) => [key, { ...s, of: scores.length }]))
+}
+
+/** The judge and its tasks; null: the experiment has none. */
+async function judgeState(plan: EvalPlan, items: RunItem[]) {
+  const setup = await judgeSetup(plan)
+  if (!setup) return null
+  let tasks: JudgeTaskPlan[]
+  try {
+    tasks = await judgePlan(plan, setup, {}, items)
+  } catch (err) {
+    // A broken judgments file: said so, the rest of the results still show
+    const problem = err instanceof Error ? err.message : String(err)
+    const state: EvalJudgeState = { label: setup.label, batchSize: setup.batchSize, rounds: setup.rounds, pendingCalls: 0, tasks: [], problem }
+    return { state, scores: new Map<string, Map<string, EvalRunJudgeScore>>() }
+  }
+  const count = (t: JudgeTaskPlan, state: string) => t.judgments.batches.filter((b) => t.states.get(b.id) === state).length
+  const state: EvalJudgeState = {
+    label: setup.label,
+    batchSize: setup.batchSize,
+    rounds: setup.rounds,
+    pendingCalls: tasks.reduce((n, t) => n + t.todo.length, 0),
+    problem: null,
+    tasks: tasks.map((t) => ({
+      taskId: t.taskId,
+      judged: t.config !== null,
+      runs: t.runs.size,
+      skipped: t.skipped.length,
+      batches: count(t, 'current'),
+      stale: count(t, 'stale'),
+      failed: count(t, 'failed'),
+      pending: t.todo.length,
+    })),
+  }
+  return { state, scores: new Map(tasks.map((t) => [t.taskId, taskScores(t)])) }
+}
+
+/** The batches a run was in, from its side, newest first; and its score. */
+async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest) {
+  const setup = await judgeSetup(plan)
+  if (!setup) return { judgments: [], judgeScore: null }
+  const [t] = await judgePlan(plan, setup, { taskId })
+  if (!t) return { judgments: [], judgeScore: null }
+  const key = runKeyOf(digest)
+  const judgments: EvalRunJudgment[] = []
+  for (const b of t.judgments.batches) {
+    const letter = Object.keys(b.runs).find((l) => b.runs[l]!.key === key && b.runs[l]!.started_at === digest.started_at)
+    if (!letter) continue
+    const order = b.status === 'ok' ? b.ranking : Object.keys(b.runs).sort()
+    judgments.push({
+      batchId: b.id,
+      state: t.states.get(b.id) ?? 'stale',
+      letter,
+      place: b.status === 'ok' ? b.ranking.indexOf(letter) + 1 : null,
+      reason: b.reasons[letter] ?? null,
+      ranking: order.map((l, i) => ({ letter: l, key: b.runs[l]!.key, place: b.status === 'ok' ? i + 1 : null })),
+      judge: b.judge.model ? `${b.judge.label} (${b.judge.model})` : b.judge.label,
+      at: b.started_at,
+      durationMs: b.duration_ms,
+      costUsd: b.cost_usd,
+      error: b.error ?? null,
+    })
+  }
+  return { judgments: judgments.reverse(), judgeScore: taskScores(t).get(key) ?? null }
 }
 
 function adaptiveState(plan: EvalPlan, items: RunItem[]): EvalAdaptiveState | null {
@@ -166,6 +238,10 @@ export interface EvalRunKey {
 }
 
 async function findPlannedRun(repoKey: string, file: string, key: EvalRunKey): Promise<PlannedRun> {
+  return (await findRun(repoKey, file, key)).planned
+}
+
+async function findRun(repoKey: string, file: string, key: EvalRunKey): Promise<{ plan: EvalPlan; planned: PlannedRun }> {
   const plan = await planExperiment(await resolveExperiment(repoKey, file))
   const planned = plan.runs.find(
     (r) =>
@@ -175,11 +251,11 @@ async function findPlannedRun(repoKey: string, file: string, key: EvalRunKey): P
       r.repeat === key.repeat,
   )
   if (!planned) throw new Error('No such run in this experiment')
-  return planned
+  return { plan, planned }
 }
 
 export async function getEvalRunDetail(repoKey: string, file: string, key: EvalRunKey): Promise<EvalRunDetail> {
-  const planned = await findPlannedRun(repoKey, file, key)
+  const { plan, planned } = await findRun(repoKey, file, key)
   const digest = await readDigest(planned.dir)
   if (!digest) throw new Error('This run has not been done yet')
   // Compacted: the digest alone
@@ -189,6 +265,7 @@ export async function getEvalRunDetail(repoKey: string, file: string, key: EvalR
     digest,
     run: run && tool_calls ? { ...run, tool_calls } : null,
     prompts: [planned.task.task.initial_prompt, ...planned.task.task.turns],
+    ...(await runJudgments(plan, key.taskId, digest)),
   }
 }
 

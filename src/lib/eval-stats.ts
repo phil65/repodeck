@@ -62,7 +62,7 @@ export interface Verdict {
 }
 
 /** mulberry32: small, fast, and the same numbers on every JavaScript engine. */
-function seededRandom(seed: number): () => number {
+export function seededRandom(seed: number): () => number {
   let a = seed >>> 0
   return () => {
     a = (a + 0x6d2b79f5) >>> 0

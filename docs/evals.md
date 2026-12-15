@@ -8,6 +8,7 @@ bun run eval run <experiment.yaml> --dry-run   # what would run
 bun run eval run <experiment.yaml>             # does what is missing
 bun run eval report <experiment.yaml>          # passed runs, medians and verdicts per agent and server
 bun run eval artifacts <experiment.yaml>       # post_run for finished runs without artifacts (no model runs)
+bun run eval judge <experiment.yaml> --dry-run # what the judge would compare (see Judge)
 ```
 
 Runs use real models on your logins and cost quota. They go one at a time.
@@ -94,6 +95,84 @@ of its runs exists, on all servers of its task and agent; changing `repeats`, `m
 `watch` keeps all runs.
 
 
+### Judge
+
+Checks in code say whether a run did what was asked. For open tasks (invent a machine) they can't
+say which result is better. An LLM judge can, if it compares: "which of these is better" is far
+more reliable than "give this a score from 1 to 10". So the judge ranks runs of the same task
+against each other, and the rankings become a score per run. Hard checks stay code; the judge only
+ranks quality.
+
+A task says what makes a run better (`task.yaml`; not part of the run or check hash):
+
+```yaml
+judge:
+  rubric: |
+    A better run is a gearbox an engineer would rather build: clean involute teeth, the stages
+    meshing, nothing overlapping, a compact layout.
+  inputs: [final.png, construction.webp]   # artifacts of each run (post_run makes them)
+  include_summary: true                    # default: the run's tool calls and checks, from its digest
+```
+
+The experiment names the judge, an ACP agent like a variant's:
+
+```yaml
+judge:
+  agent: { type: claude-code, model: sonnet }   # Claude Code always gets Read and Write for it
+  batch_size: 3                                 # runs per judge call: 2 compares pairs (default)
+  rounds: 2                                     # batches each run is in (default 2)
+```
+
+```bash
+bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run]
+```
+
+- **What is judged**: per task its graded runs (passed and failed) of all servers and agents of
+  the experiment, as they are now. A run without one of the inputs is left out (`--dry-run` names
+  it). Tasks without `judge:` are not judged.
+- **Blind batches**: every judge call gets a fresh folder with the runs as `run-A/`, `run-B/`, ...
+  (the inputs and a `summary.md`: checks passed of total, the failed ones, the tool calls with
+  their one-line summaries), and a prompt with what the agents were asked (all requests), the
+  rubric and the answer format. No server, agent, model, version or run id. Which run gets which
+  letter is shuffled (seeded by the task id: the same runs give the same batches).
+- **Batches**: each run is in `rounds` batches of `batch_size`, with other companions each time,
+  and batches prefer runs from not yet linked groups, so the rankings connect all runs (a new run
+  is compared with judged ones, not only with other new ones).
+  Positions are spread so a run is not always `A`. With 10 runs, size 2 and 2 rounds that is 10
+  calls; size 3, 2 rounds: 7. Size 2 is pairwise; larger batches need fewer calls and give more
+  comparisons per call, but a judge that reads many images at once gets less careful.
+- **Answer**: the judge writes `ranking.json`: `{"ranking": ["B", "A", ...], "reasons": {"A":
+  "...", ...}}`, best first (JSON in its text answer counts too). Every letter must be there once;
+  otherwise it is asked once more in the same conversation, then the batch is recorded as failed
+  and counts for nothing (the next `judge` tries again). Images (png, jpg, gif) are also attached
+  to the prompt when the agent advertises image prompts; other inputs (an animated webp) it opens
+  itself.
+- **Scores**: the rankings are fitted with a Plackett-Luce model (for pairs that is Bradley-Terry):
+  each run gets a strength such that the chance it ranks first among some runs is its share of
+  their strengths. A ranking of m runs counts as m - 1 choices (the best of all, the best of the
+  rest, ...). Every run also gets one win and one loss against a virtual typical run, a weak prior
+  that keeps a run that always won finite and runs that never met comparable. The fit
+  (`src/lib/eval-judge.ts`) is plain code and deterministic. The Evals tab and `report` show
+  `100 / (1 + e^-s)` of a run's centred log-strength `s`: how often it would beat a typical run
+  of its task (50: typical), plus its rank and wins (runs ranked below it, of the runs it was
+  ranked with). A cell shows the mean of its runs. Scores only compare runs of one task, judged
+  under the same rubric and judge.
+- **Stored**: `results/<experiment>/judgments/<task>.json` ([schema](../schema/eval-judgments.schema.json)):
+  every batch (letters and runs, ranking, reasons, the judge's name, version and model, the hash of
+  the rubric, time, tokens and cost) and the fitted scores. It needs only digests and `artifacts/`,
+  so compaction doesn't touch it.
+- **Later**: new runs get their `rounds` batches with already judged ones; nothing else is judged
+  again. A changed rubric, inputs or `include_summary`, another judge agent, or a run done again
+  make the batches with it stale: kept, not counted, and judged anew. `--force` judges all runs
+  again (the old batches are kept, marked superseded). `--batch` and `--rounds` override the
+  experiment for one call.
+- **Cost**: one conversation per batch, on your model quota like runs. Haiku judging 10 formcad
+  gearbox runs in 7 batches of 3 took 94 s and $0.03 by Claude Code's estimate. The judge reads
+  the summary too: it tends to rank runs with fewer failed calls higher when the pictures look the
+  same; say in the rubric if that should not count.
+- A judge is a model with its own tastes: read its reasons (run panel) before trusting a score,
+  and give it a rubric that names what to look at.
+
 ## In RepoDeck
 
 The **Evals** tab (local RepoDeck only) lists the experiments of all local repos, from their
@@ -111,6 +190,11 @@ The **Evals** tab (local RepoDeck only) lists the experiments of all local repos
   lost.
 - **Run N missing** does what `bun run eval run` does, after asking; **Stop** is Ctrl-C (the run in
   progress counts as broken and is done again). The runner's output is under "log".
+- **Judge** (when the experiment has a judge) does what `bun run eval judge` does, after asking
+  with the number of judge calls. A cell shows the mean judge score of its runs, a dot's tooltip
+  its score and rank, and the run panel each batch the run was in: its place, the other runs
+  (click to open them) and the judge's reason. The form edits the judge: its agent like a
+  variant's, batch size and rounds.
 - **+ texts** in the form adds a column with the same server whose tool texts you change; its
   "texts" button on the results page starts the server, shows its instructions, tool and parameter
   descriptions and saves what you change to the column's overrides file (see Overrides).
