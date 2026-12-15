@@ -316,7 +316,7 @@ export const evalRunSchema = z.object({
       locations: z.array(z.string()).optional().describe('Paths the agent said the call touches (ACP locations)'),
     }),
   ),
-  usage: usageSchema.nullable().describe('null: the agent reported none'),
+  usage: usageSchema.nullable().describe('null: the agent reported none, or only a total without input and output'),
   cost_usd: z
     .number()
     .nullable()

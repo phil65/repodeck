@@ -89,6 +89,20 @@ describe('a run', () => {
     expect(params.cwd.startsWith(dir)).toBe(false)
   })
 
+  test('tokens reported per model call (token_usage): cached ones apart, the old usage not counted again', async () => {
+    await write({ initial_prompt: 'per-call' })
+    const [r] = await run()
+    expect(r).toMatchObject({ status: 'passed', stopped: 'done' })
+    // Two calls of 100 input (60 read from, 30 written to the cache) and 7 output
+    expect(r!.usage).toEqual({ input_tokens: 20, output_tokens: 14, cached_read_tokens: 120, cached_write_tokens: 60 })
+  })
+
+  test('only a total: no usage for the run, and the model counts as used', async () => {
+    await write({ initial_prompt: 'total-only' })
+    const [r] = await run()
+    expect(r).toMatchObject({ status: 'passed', stopped: 'done', usage: null })
+  })
+
   test('stops at the limits, which is no error', async () => {
     await write({ initial_prompt: 'hang', turns: ['never'], run_limits: { turn_timeout: 0.3 } })
     expect((await run())[0]).toMatchObject({ status: 'failed', stopped: 'turn_timeout', turns: [{ prompt: 'hang' }] })

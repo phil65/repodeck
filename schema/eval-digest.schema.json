@@ -110,7 +110,7 @@
           "type": "null"
         }
       ],
-      "description": "null: the agent reported none"
+      "description": "null: the agent reported none, or only a total without input and output"
     },
     "cost_usd": {
       "description": "As the agent reports it (with a subscription an estimate); null: unknown, not free",

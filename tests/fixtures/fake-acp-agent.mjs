@@ -49,6 +49,19 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       for (let i = 0; i < 5; i++) tool(`t${i}`, { i })
       return
     }
+    if (text === 'per-call' || text === 'total-only') {
+      // ACP token usage: one update per model call, `inputTokens` with the cached ones in it
+      const usage = text === 'per-call'
+        ? { totalTokens: 107, inputTokens: 100, outputTokens: 7, cachedReadTokens: 60, cachedWriteTokens: 30 }
+        : { totalTokens: 107 }
+      update({ sessionUpdate: 'token_usage', usage, model: 'fake-1' })
+      update({ sessionUpdate: 'token_usage', usage, model: 'fake-1' })
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `did ${text}` } })
+      fs.appendFileSync(path.join(cwd, 'answer.txt'), `${text}\n`)
+      // The removed end-of-turn usage, still sent by an agent in transition: not counted again
+      send({ id, result: { stopReason: 'end_turn', usage: { totalTokens: 999, inputTokens: 900, outputTokens: 99 } } })
+      return
+    }
     const outputTokens = text === 'quota' ? 0 : 7
     if (text !== 'quota') {
       tool(`t-${text}`, { a: 1, b: 2 })

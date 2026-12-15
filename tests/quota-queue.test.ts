@@ -17,7 +17,7 @@ import {
   removeWorkQueueItem,
   updateWorkQueueItem,
 } from '../src/server/queue'
-import { loadQuotaPolicy, saveQuotaPolicy } from '../src/server/quota'
+import { loadQuotaPolicy, normalizePools, saveQuotaPolicy } from '../src/server/quota'
 import { t3ProviderLimitsToQuotaPools } from '../src/server/t3-native'
 
 const NOW = Date.parse('2026-12-13T12:00:00Z')
@@ -179,6 +179,18 @@ describe('ACP v2 quota policy math', () => {
     )
     expect(shortWindow?.meterId).toBe('primary')
     expect(longWindow?.meterId).toBe('secondary')
+  })
+})
+
+describe('a pool\'s usage page (QuotaPool.url)', () => {
+  test('only an absolute http(s) link is kept', () => {
+    const urls = normalizePools([
+      { poolId: 'a', meters: [], url: 'https://example.com/usage' },
+      { poolId: 'b', meters: [], url: 'javascript:alert(1)' },
+      { poolId: 'c', meters: [], url: '/settings' },
+      { poolId: 'd', meters: [] },
+    ]).map((p) => p.url)
+    expect(urls).toEqual(['https://example.com/usage', null, null, null])
   })
 })
 

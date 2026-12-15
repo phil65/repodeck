@@ -18,6 +18,8 @@ export interface QuotaPool {
   label?: string | null
   description?: string | null
   state?: string | null
+  /** The pool's usage page, as the agent names it: http(s) only, opened by a click */
+  url?: string | null
   meters: QuotaMeter[]
 }
 

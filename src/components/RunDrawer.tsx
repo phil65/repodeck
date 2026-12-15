@@ -1188,7 +1188,9 @@ function AcpRunSessionView({
               </span>
               {msg.usage && (
                 <span className="font-mono">
-                  {msg.usage.inputTokens} in · {msg.usage.outputTokens} out
+                  {msg.usage.inputTokens != null && msg.usage.outputTokens != null
+                    ? `${msg.usage.inputTokens} in · ${msg.usage.outputTokens} out`
+                    : `${msg.usage.totalTokens} tokens`}
                 </span>
               )}
             </div>

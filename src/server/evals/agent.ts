@@ -7,6 +7,7 @@ import {
   type ContentBlock,
   type NewSessionResponse,
   type SessionUpdate,
+  type Usage,
 } from 'acp-web'
 import { createStdioTransport } from 'acp-web/stdio'
 import type { EvalAgent, EvalRun, EvalServer, EvalUsage } from '../../lib/eval-schema'
@@ -16,6 +17,37 @@ export type AgentOutcome = Pick<
   EvalRun,
   'stopped' | 'error' | 'duration_ms' | 'agent' | 'turns' | 'tool_calls' | 'usage' | 'cost_usd'
 >
+
+/**
+ * A turn's ACP usage as a run records it: `input_tokens` counts the cached ones apart.
+ *
+ * `perSpec`: the turn's usage is the sum of its `token_usage` updates, where `inputTokens`
+ * includes the cached tokens (ACP token usage), so they are taken out here. The older
+ * end-of-turn `usage` never said, and stays as the agent gave it.
+ *
+ * null: the split into input and output is missing (only the total is required) or, summed
+ * over calls that didn't all give one, doesn't cover the total.
+ */
+export function evalUsage(u: Usage, perSpec: boolean): EvalUsage | null {
+  if (u.inputTokens == null || u.outputTokens == null) return null
+  const cachedRead = u.cachedReadTokens ?? 0
+  const cachedWrite = u.cachedWriteTokens ?? 0
+  if (!perSpec) {
+    return {
+      input_tokens: u.inputTokens,
+      output_tokens: u.outputTokens,
+      cached_read_tokens: cachedRead,
+      cached_write_tokens: cachedWrite,
+    }
+  }
+  if (u.inputTokens + u.outputTokens < u.totalTokens) return null
+  return {
+    input_tokens: Math.max(0, u.inputTokens - cachedRead - cachedWrite),
+    output_tokens: u.outputTokens,
+    cached_read_tokens: cachedRead,
+    cached_write_tokens: cachedWrite,
+  }
+}
 
 /** An image for the first prompt, sent only to an agent that takes images in prompts. */
 export interface PromptImage {
@@ -217,6 +249,8 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
     const prompts = [...job.prompts]
     const images = client.agentCapabilities?.session?.prompt?.image ? (job.images ?? []) : []
     if (job.images?.length) log({ type: 'images', attached: images.length, offered: job.images.length })
+    // A turn whose tokens can't be split leaves the run without usage, not with a part of it
+    let usageUnknown = false
     for (let turn = 0; turn < prompts.length; turn++) {
       const prompt = prompts[turn]!
       const content: string | ContentBlock[] =
@@ -244,12 +278,15 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
       // Not in the collected calls: what a digest needs to know which files a call touched
       const kinds = new Map<string, string>()
       const locations = new Map<string, Set<string>>()
+      let perSpec = false
       log({ type: 'prompt', turn, text: prompt })
       const summary = await alive(
         client.prompt(session.sessionId, content, {
           onUpdate: (update) => {
             if (update.sessionUpdate === 'usage_update') {
               if (update.cost?.currency === 'USD') out.cost_usd = update.cost.amount
+            } else if (update.sessionUpdate === 'token_usage') {
+              perSpec = true
             } else if (update.sessionUpdate === 'tool_call_update') {
               const id = update.toolCallId
               if (update.kind) kinds.set(id, update.kind)
@@ -286,25 +323,31 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
           ...(locations.has(call.toolCallId) ? { locations: [...(locations.get(call.toolCallId) ?? [])] } : {}),
         })
       }
-      if (summary.usage) {
-        const u = summary.usage
+      if (summary.usage && !usageUnknown) {
+        const u = evalUsage(summary.usage, perSpec)
         const sum: EvalUsage = out.usage ?? {
           input_tokens: 0,
           output_tokens: 0,
           cached_read_tokens: 0,
           cached_write_tokens: 0,
         }
-        out.usage = {
-          input_tokens: sum.input_tokens + u.inputTokens,
-          output_tokens: sum.output_tokens + u.outputTokens,
-          cached_read_tokens: sum.cached_read_tokens + (u.cachedReadTokens ?? 0),
-          cached_write_tokens: sum.cached_write_tokens + (u.cachedWriteTokens ?? 0),
+        if (u) {
+          out.usage = {
+            input_tokens: sum.input_tokens + u.input_tokens,
+            output_tokens: sum.output_tokens + u.output_tokens,
+            cached_read_tokens: sum.cached_read_tokens + u.cached_read_tokens,
+            cached_write_tokens: sum.cached_write_tokens + u.cached_write_tokens,
+          }
+        } else {
+          usageUnknown = true
+          out.usage = null
         }
       }
       out.stopped = stopped
       if (stopped === 'error') throw new Error(summary.text || 'the agent reports an error')
       // A used up quota or a missing login often comes as a normal answer from an agent that did nothing
-      if (stopped === 'done' && summary.toolCalls.length === 0 && summary.usage?.outputTokens === 0) {
+      const generated = summary.usage?.outputTokens ?? summary.usage?.totalTokens
+      if (stopped === 'done' && summary.toolCalls.length === 0 && generated === 0) {
         throw new Error(`the model was not used: ${summary.text.slice(0, 500) || '(no answer)'}`)
       }
       if (stopped !== 'done') break

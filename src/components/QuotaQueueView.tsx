@@ -239,6 +239,8 @@ function RunnerQuotaCard({
     (p) =>
       p.poolId !== verdict.shortWindow?.poolId && p.poolId !== verdict.longWindow?.poolId,
   )
+  // The page of the pool the verdict is about; another pool links its own only when it differs
+  const usagePage = snapshot.pools.find((p) => p.url && !extraPools.includes(p))?.url ?? null
 
   return (
     <div
@@ -259,6 +261,17 @@ function RunnerQuotaCard({
               <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                 {snapshot.transport}
               </span>
+              {usagePage && (
+                <a
+                  href={usagePage}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Usage page"
+                  className="shrink-0 text-slate-500 hover:text-slate-200"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
             </div>
             <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
               {snapshot.agentName && (
@@ -351,6 +364,17 @@ function RunnerQuotaCard({
                   <span className="truncate text-slate-400">
                     {pool.label ?? pool.poolId}
                     {pool.description ? ` · ${pool.description}` : ''}
+                    {pool.url && pool.url !== usagePage && (
+                      <a
+                        href={pool.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Usage page"
+                        className="ml-1 inline-flex align-middle text-slate-500 hover:text-slate-200"
+                      >
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                    )}
                   </span>
                   <span className="shrink-0 font-mono text-[10px] text-slate-300">
                     {firstMeter?.usedPercent != null

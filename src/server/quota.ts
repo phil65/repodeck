@@ -4,6 +4,7 @@ import {
   AcpClient,
   createHttpSseTransport,
   createWebSocketTransport,
+  quotaPoolUrl,
   type QuotaPool as AcpQuotaPool,
 } from 'acp-web'
 import { createStdioTransport } from 'acp-web/stdio'
@@ -51,12 +52,14 @@ interface PersistedQuotaState {
   history: QuotaHistoryPoint[]
 }
 
-function normalizePools(rawPools: readonly (AcpQuotaPool | QuotaPool)[]): QuotaPool[] {
+export function normalizePools(rawPools: readonly (AcpQuotaPool | QuotaPool)[]): QuotaPool[] {
   return rawPools.map((p) => ({
     poolId: p.poolId,
     label: p.label ?? null,
     description: p.description ?? null,
     state: p.state ?? null,
+    // Agent content: only an absolute http(s) link is kept
+    url: quotaPoolUrl(p) ?? null,
     meters: (p.meters ?? []).map((m) => ({
       meterId: m.meterId,
       label: m.label ?? null,
