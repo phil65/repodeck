@@ -219,7 +219,7 @@ Decided or proposed by the owner (2026-12-15), not built yet:
 - **Measuring the judge (meta-evaluation).** Pairwise owner ratings in the Evals tab ("left or
   right", a few seconds each; 20 to 30 give an agreement rate per judge, rubric or model);
   self-consistency (the same runs in two rounds, ranked alike?) and position bias (does run-A win
-  more than chance?), both from the saved judgments without new calls. Library picks (cad-library
+  more than chance?), both from the saved judgments without new calls. Library picks (Slopables
   `featured`, `rating`) are labels too.
 - **What the judge sees.** A run's pictures can hide its best part (formcad's Opus Geneva drive
   between two full plates looks like a box). Being built in formcad: `inside.png` with the housing drawn
