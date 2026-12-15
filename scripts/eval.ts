@@ -8,6 +8,7 @@
  * `run` does what is missing: finished runs stay, broken ones are done again, and runs whose check
  * changed are graded again without the agent.
  */
+import { type EvalMetricKey, formatMetric, median, runMetrics } from '../src/lib/eval-metrics'
 import { parseArgs } from 'node:util'
 import type { EvalRun } from '../src/lib/eval-schema'
 import { type PlannedRun, planExperiment } from '../src/server/evals/plan'
@@ -60,6 +61,14 @@ async function report(file: string) {
           known.length ? `$${known.reduce((a, b) => a + b, 0).toFixed(2)}${known.length < done.length ? ' or more' : ''}` : '',
         ]
         console.log(`  ${variant_id.padEnd(16)} ${server.id.padEnd(12)} ${notes.filter(Boolean).join(', ')}`)
+        const measured = done.filter((r) => r.status === 'passed').map((r) => runMetrics(r).values)
+        if (measured.length) {
+          const m = (key: EvalMetricKey) =>
+            formatMetric(key, median(measured.flatMap((v) => (v[key] === null ? [] : [v[key] as number]))))
+          console.log(
+            `  ${''.padEnd(29)} median of passed: ${m('toolCalls')} calls (${m('failedCalls')} failed), ${m('outputTokens')} out, ${m('contextTokens')} context, ${m('toolOutputChars')} tool output, ${m('durationMs')}`,
+          )
+        }
       }
     }
   }
@@ -77,7 +86,9 @@ async function main() {
   const plan = await planExperiment(file)
   if (values['dry-run']) {
     for (const planned of plan.runs) {
-      console.log(`${runState(planned, await readRun(planned.dir)).padEnd(8)} ${label(planned)}`)
+      const state = runState(planned, await readRun(planned.dir))
+      // As runExperiment does: --regrade grades finished runs again
+      console.log(`${(state === 'done' && values.regrade ? 'grade' : state).padEnd(8)} ${label(planned)}`)
     }
     return
   }

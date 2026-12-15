@@ -9,6 +9,7 @@ import type {
   EvalRunSummary,
   EvalServerInfo,
 } from '../lib/eval-results-types'
+import { runMetrics } from '../lib/eval-metrics'
 import type { EvalAgent, EvalRun } from '../lib/eval-schema'
 import { type PlannedRun, planExperiment } from './evals/plan'
 import { readRun, runState } from './evals/run'
@@ -110,6 +111,7 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
     stopped: run?.stopped ?? null,
     error: run?.error ?? null,
     startedAt: run?.started_at ?? null,
+    metrics: run ? runMetrics(run) : null,
   }))
 
   const servers: EvalServerInfo[] = experiment.servers.map((s) => {

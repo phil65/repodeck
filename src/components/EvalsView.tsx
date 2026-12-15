@@ -32,6 +32,15 @@ import type {
   EvalRunDetail,
   EvalRunSummary,
 } from '../lib/eval-results-types'
+import {
+  EVAL_METRICS,
+  type EvalMetricKey,
+  formatChange,
+  formatMetric,
+  medianToolMix,
+  metricCell,
+  runMetrics,
+} from '../lib/eval-metrics'
 import { cn, formatRelativeTime } from '../lib/utils'
 
 export interface EvalSelection {
@@ -114,26 +123,78 @@ function RunDot({ run, selected, onClick }: { run: EvalRunSummary; selected: boo
   )
 }
 
+/** What the matrix shows: pass rates, or one metric (median of the passed runs) against a baseline. */
+export type EvalView = 'passes' | EvalMetricKey
+
+function changeTone(change: number | null): string {
+  if (change === null || Math.abs(change) < 0.05) return 'text-slate-400'
+  return change < 0 ? 'text-emerald-300' : 'text-rose-300'
+}
+
+function MetricLine({ runs, baselineRuns, metric, isBaseline }: {
+  runs: EvalRunSummary[]
+  baselineRuns: EvalRunSummary[] | null
+  metric: EvalMetricKey
+  isBaseline: boolean
+}) {
+  const cell = metricCell(runs, isBaseline ? null : baselineRuns, metric)
+  const mix = medianToolMix(runs)
+  const title = [
+    `Median of the passed runs${cell.tasks > 1 ? `, summed over ${cell.tasks} tasks` : ''}`,
+    cell.baseline !== null ? `baseline: ${formatMetric(metric, cell.baseline)}` : null,
+    mix.length ? `\nTool calls (median):\n${mix.map((t) => `${t.tool} ${t.calls}`).join('\n')}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n')
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-2" title={title}>
+      <span className="font-mono text-sm font-semibold text-slate-100">{formatMetric(metric, cell.value)}</span>
+      {isBaseline && baselineRuns && <span className="text-[10px] text-slate-500">baseline</span>}
+      {cell.change !== null && (
+        <span className={cn('font-mono text-[11px]', changeTone(cell.change))}>{formatChange(cell.change)}</span>
+      )}
+      {!isBaseline && baselineRuns && cell.value !== null && cell.baseline === null && (
+        <span className="text-[10px] text-slate-500">no common passed task</span>
+      )}
+    </div>
+  )
+}
+
 function Cell({
   runs,
   selectedRun,
   onSelectRun,
   dots,
+  view,
+  baselineRuns,
+  isBaseline,
 }: {
   runs: EvalRunSummary[]
   selectedRun?: string
   onSelectRun?: (r: EvalRunSummary) => void
   dots: boolean
+  view: EvalView
+  baselineRuns: EvalRunSummary[] | null
+  isBaseline: boolean
 }) {
   const s = summarize(runs)
   return (
     <div className="space-y-1">
-      <div className="flex items-baseline gap-2">
-        <span className={cn('font-mono text-sm font-semibold', rateTone(s.passed, s.graded))}>
-          {s.graded ? `${s.passed}/${s.graded}` : '–'}
-        </span>
-        <span className="text-[10px] text-slate-500">passed</span>
-      </div>
+      {view === 'passes' ? (
+        <div className="flex items-baseline gap-2">
+          <span className={cn('font-mono text-sm font-semibold', rateTone(s.passed, s.graded))}>
+            {s.graded ? `${s.passed}/${s.graded}` : '–'}
+          </span>
+          <span className="text-[10px] text-slate-500">passed</span>
+        </div>
+      ) : (
+        <>
+          <MetricLine runs={runs} baselineRuns={baselineRuns} metric={view} isBaseline={isBaseline} />
+          <div className={cn('font-mono text-[10px]', rateTone(s.passed, s.graded))}>
+            {s.graded ? `${s.passed}/${s.graded} passed` : 'none graded'}
+          </div>
+        </>
+      )}
       {dots && (
         <div className="flex flex-wrap gap-1">
           {runs.map((r) => (
@@ -166,6 +227,8 @@ function Matrix({
   selectedRun,
   onSelectRun,
   onEditTexts,
+  view,
+  baselineId,
 }: {
   results: EvalExperimentResults
   /** One task, or all tasks summed up */
@@ -173,8 +236,12 @@ function Matrix({
   selectedRun?: string
   onSelectRun: (r: EvalRunSummary) => void
   onEditTexts?: (serverId: string) => void
+  view: EvalView
+  baselineId: string | null
 }) {
   const runs = taskId ? results.runs.filter((r) => r.taskId === taskId) : results.runs
+  const cellRuns = (variantId: string, serverId: string) =>
+    runs.filter((r) => r.variantId === variantId && r.serverId === serverId)
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-separate border-spacing-0 text-left text-xs">
@@ -231,10 +298,13 @@ function Matrix({
               {results.servers.map((s) => (
                 <td key={s.id} className="border-t border-white/5 px-3 py-2 align-top">
                   <Cell
-                    runs={runs.filter((r) => r.variantId === v.id && r.serverId === s.id)}
+                    runs={cellRuns(v.id, s.id)}
                     dots={taskId !== null}
                     selectedRun={selectedRun}
                     onSelectRun={onSelectRun}
+                    view={view}
+                    baselineRuns={baselineId ? cellRuns(v.id, baselineId) : null}
+                    isBaseline={s.id === baselineId}
                   />
                 </td>
               ))}
@@ -292,6 +362,26 @@ function Pre({ text }: { text: string }) {
   )
 }
 
+/** Calls, failures and answer size by tool: which tool the agent leaned on, and which filled its context. */
+function ToolUse({ run }: { run: EvalRunDetail['run'] }) {
+  const { tools, values } = runMetrics(run)
+  if (tools.length === 0) return null
+  return (
+    <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+      {tools.map((t) => (
+        <span key={t.tool} className="rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-slate-300" title={`${t.outputChars.toLocaleString()} characters of answers`}>
+          {t.tool} <span className="text-slate-100">{t.calls}</span>
+          {t.failed > 0 && <span className="text-rose-300"> ({t.failed} failed)</span>}
+          <span className="text-slate-500"> · {formatMetric('toolOutputChars', t.outputChars)}</span>
+        </span>
+      ))}
+      <span className="px-1 py-0.5 text-slate-500">
+        all answers {formatMetric('toolOutputChars', values.toolOutputChars)}
+      </span>
+    </div>
+  )
+}
+
 function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serverName: string; onClose: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -340,6 +430,7 @@ function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serv
         </button>
       </header>
       <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <ToolUse run={run} />
         {run.error && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
             <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-200">
@@ -552,6 +643,8 @@ export function EvalsView({
   const queryClient = useQueryClient()
   const [editor, setEditor] = useState<{ repoKey: string | null; file: string | null } | null>(null)
   const [texts, setTexts] = useState<{ repoKey: string; file: string; serverId: string } | null>(null)
+  const [view, setView] = useState<EvalView>('passes')
+  const [baselinePick, setBaselinePick] = useState<string | null>(null)
   const listQuery = useQuery({
     queryKey: ['eval-experiments'],
     queryFn: () => listEvalExperimentsFn(),
@@ -570,6 +663,11 @@ export function EvalsView({
     refetchInterval: 15_000,
   })
   const results = resultsQuery.data
+  // The first server unless another is picked; none with a single server or for pass rates
+  const baselineId =
+    results && results.servers.length > 1 && view !== 'passes'
+      ? (results.servers.find((s) => s.id === baselinePick)?.id ?? results.servers[0].id)
+      : null
 
   const [taskId, serverId, variantId, repeat] = selection.run?.split(SEP) ?? []
   const runQuery = useQuery({
@@ -647,6 +745,46 @@ export function EvalsView({
                   <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} command={command} />
                 </div>
               </div>
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="mr-1 text-[10px] uppercase tracking-wide text-slate-500">Show</span>
+                {([{ key: 'passes', label: 'Passes', hint: 'Passed runs of the graded ones' }, ...EVAL_METRICS] as const).map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    title={m.hint}
+                    onClick={() => setView(m.key)}
+                    className={cn(
+                      'rounded-md border px-2 py-0.5',
+                      view === m.key
+                        ? 'border-sky-500/50 bg-sky-500/15 text-sky-100'
+                        : 'border-white/10 text-slate-400 hover:bg-white/5 hover:text-slate-200',
+                    )}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+                {baselineId && (
+                  <label className="ml-2 inline-flex items-center gap-1.5 text-[10px] text-slate-500">
+                    compared with
+                    <select
+                      value={baselineId}
+                      onChange={(e) => setBaselinePick(e.target.value)}
+                      className="rounded border border-white/10 bg-[#0d1119] px-1.5 py-0.5 font-mono text-[11px] text-slate-200"
+                    >
+                      {results.servers.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+              {view !== 'passes' && (
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Median of the passed runs; over all tasks the sum of the task medians, counting only tasks with a passed run on both sides. Lower is better.
+                </p>
+              )}
               <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-slate-500">
                 {Object.entries(STATE_STYLE).map(([state, style]) => (
                   <span key={state} className="inline-flex items-center gap-1">
@@ -659,7 +797,7 @@ export function EvalsView({
             {results.tasks.length > 1 && (
               <section className="rounded-xl border border-white/8 bg-[#111622]">
                 <h3 className="border-b border-white/5 px-4 py-2 text-xs font-semibold text-slate-300">All tasks</h3>
-                <Matrix results={results} taskId={null} onSelectRun={() => {}} />
+                <Matrix results={results} taskId={null} onSelectRun={() => {}} view={view} baselineId={baselineId} />
               </section>
             )}
 
@@ -680,6 +818,8 @@ export function EvalsView({
                   selectedRun={selection.run}
                   onSelectRun={(r) => onChange({ experiment: currentKey, run: runKey(r) })}
                   onEditTexts={(serverId) => setTexts({ repoKey: current!.repoKey, file: current!.file, serverId })}
+                  view={view}
+                  baselineId={baselineId}
                 />
               </section>
             ))}

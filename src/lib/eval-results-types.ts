@@ -1,3 +1,4 @@
+import type { EvalRunMetrics } from './eval-metrics'
 import type { EvalRun } from './eval-schema'
 
 /** An experiment file found in a local repo's `evals/` folder. */
@@ -28,6 +29,8 @@ export interface EvalRunSummary {
   stopped: string | null
   error: string | null
   startedAt: string | null
+  /** Tool calls, tokens, time, cost (null: not run) */
+  metrics: EvalRunMetrics | null
 }
 
 export interface EvalServerInfo {

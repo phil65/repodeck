@@ -11,6 +11,19 @@ bun run eval report <experiment.yaml>          # passed runs per agent and serve
 
 Runs use real models on your logins and cost quota. They go one at a time.
 
+### Efficiency
+
+Once agents pass a task, what it costs them tells versions apart. Every run file has what it
+takes (`src/lib/eval-metrics.ts` computes it, also for runs recorded earlier): tool calls, failed
+calls (the server answered with an error), output tokens, context read (input tokens over all model
+calls, cached ones included), the size of the tool answers, time and cost. The Evals tab's **Show**
+switch puts one of them in the matrix: the median of the passed runs (a quick failure must not
+look cheap), its change against a baseline server, and over all tasks the sum of the task medians,
+counting only tasks with a passed run on both sides. The run panel lists the calls by tool with
+their answer size. `bun run eval report` prints the medians per cell. These numbers scatter: give
+such an experiment `repeats: 5` and a cheap model.
+
+
 ## In RepoDeck
 
 The **Evals** tab (local RepoDeck only) lists the experiments of all local repos, from their
