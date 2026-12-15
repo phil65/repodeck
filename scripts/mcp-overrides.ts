@@ -61,7 +61,11 @@ process.on('exit', () => killGroup(child, 'SIGKILL'))
 
 /** Ends the server and what it started; the proxy follows when it is gone. */
 function stop(graceMs: number) {
-  if (stopping) return
+  if (stopping) {
+    // Asked again (a signal after stdin closed): don't wait for the grace period
+    if (graceMs === 0) killGroup(child, 'SIGTERM')
+    return
+  }
   stopping = true
   child.stdin.end()
   const term = setTimeout(() => killGroup(child, 'SIGTERM'), graceMs)
@@ -81,14 +85,20 @@ function fatal(message: string): void {
 
 /** Client requests whose answers get changed, by JSON of their id. */
 const tracked = new Map<string, Tracked>()
-/** Tool names of the `tools/list` pages so far, until the last page. */
-let listed = new Set<string>()
+/**
+ * Every tool name listed in this session. Checked at the end of each list: pages of lists that
+ * overlap (a client that starts again) can't make a tool look missing.
+ */
+const listed = new Set<string>()
 
 const isObject = (v: unknown): v is Message => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function track(msg: unknown) {
-  if (!isObject(msg) || msg.id === undefined || msg.id === null) return
-  if (msg.method === 'initialize' || msg.method === 'tools/list') tracked.set(JSON.stringify(msg.id), msg.method)
+  if (!isObject(msg) || msg.id === undefined || msg.id === null || typeof msg.method !== 'string') return
+  const key = JSON.stringify(msg.id)
+  if (msg.method === 'initialize' || msg.method === 'tools/list') tracked.set(key, msg.method)
+  // A reused id (after a cancelled request) is another request now
+  else tracked.delete(key)
 }
 
 /** The changed answer, or the same object if it is no answer to a tracked request. */
@@ -105,7 +115,6 @@ function rewrite(msg: unknown): unknown {
   const changed = overrideTools(tools, overrides)
   if (!msg.result.nextCursor) {
     const missing = missingTools(overrides, listed)
-    listed = new Set()
     if (missing.length > 0) {
       throw new Error(`the server has no tool ${missing.map((n) => `"${n}"`).join(', ')}`)
     }

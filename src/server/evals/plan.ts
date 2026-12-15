@@ -10,9 +10,9 @@ import {
   type EvalServer,
   type EvalTask,
   evalExperimentSchema,
-  evalOverridesSchema,
   evalTaskSchema,
 } from '../../lib/eval-schema'
+import { loadOverrides } from './overrides'
 
 export interface LoadedTask {
   dir: string
@@ -40,10 +40,10 @@ export interface EvalPlan {
   runs: PlannedRun[]
 }
 
-export async function readYaml<T extends z.ZodType>(file: string, schema: T): Promise<z.output<T>> {
+export async function readYaml<T extends z.ZodType>(file: string, schema: T, empty?: unknown): Promise<z.output<T>> {
   let raw: unknown
   try {
-    raw = parseYaml(await fs.readFile(file, 'utf8'))
+    raw = parseYaml(await fs.readFile(file, 'utf8')) ?? empty
   } catch (err) {
     throw new Error(`${file}: ${err instanceof Error ? err.message : String(err)}`)
   }
@@ -156,7 +156,7 @@ async function planServer(server: EvalServer, baseDir: string, experimentFile: s
     throw new Error(`${experimentFile}: server "${server.id}": no overrides file ${file}`)
   }
   // Parsed, so a typo in the format shows now, and a comment or new order is no other experiment
-  hashed.push(await readYaml(file, evalOverridesSchema))
+  hashed.push(await loadOverrides(file))
   // Bun runs the TypeScript proxy; under Node (vite dev) `bun` is on the PATH
   const runtime = process.versions.bun ? process.execPath : 'bun'
   return {

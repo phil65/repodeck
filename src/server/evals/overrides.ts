@@ -2,7 +2,8 @@ import { type EvalOverrides, evalOverridesSchema } from '../../lib/eval-schema'
 import { readYaml } from './plan'
 
 export function loadOverrides(file: string): Promise<EvalOverrides> {
-  return readYaml(file, evalOverridesSchema)
+  // A file with only comments (every text back to the server's) is no overrides
+  return readYaml(file, evalOverridesSchema, {})
 }
 
 type Json = Record<string, unknown>
@@ -21,7 +22,7 @@ export function overrideInitialize(result: Json, overrides: EvalOverrides): Json
 export function overrideTools(tools: unknown[], overrides: EvalOverrides): unknown[] {
   return tools.map((tool) => {
     if (!isObject(tool) || typeof tool.name !== 'string') return tool
-    const override = overrides.tools[tool.name]
+    const override = Object.hasOwn(overrides.tools, tool.name) ? overrides.tools[tool.name] : undefined
     if (!override) return tool
     const changed: Json = { ...tool }
     if (override.description !== undefined) changed.description = override.description
@@ -29,7 +30,7 @@ export function overrideTools(tools: unknown[], overrides: EvalOverrides): unkno
     if (params.length > 0) {
       const schema = isObject(tool.inputSchema) ? tool.inputSchema : {}
       const properties = isObject(schema.properties) ? schema.properties : {}
-      const unknown = params.map(([name]) => name).filter((name) => !isObject(properties[name]))
+      const unknown = params.map(([name]) => name).filter((name) => !Object.hasOwn(properties, name) || !isObject(properties[name]))
       if (unknown.length > 0) {
         const has = Object.keys(properties)
         throw new Error(

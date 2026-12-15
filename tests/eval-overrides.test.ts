@@ -121,6 +121,27 @@ describe('the overrides proxy', () => {
     expect(c.stderr()).toContain('tool "add" has no parameter "c" (it has: a, b)')
   })
 
+  test('a file of comments only changes nothing; a list started again is checked again', async () => {
+    let c = await start('# every text back to the server\'s\n')
+    expect((await c.request('initialize'))!.result.instructions).toBe('Use add.')
+    expect((await listTools(c)).map((t) => t.description)).toEqual(['Adds two numbers', 'Subtracts'])
+
+    // The client lists again from the first page before the first list ended
+    c = await start({ tools: { add: { description: 'x' }, sub: { description: 'y' } } })
+    const first = await c.request('tools/list')
+    const again = await c.request('tools/list')
+    const restOfFirst = await c.request('tools/list', { cursor: first!.result.nextCursor })
+    const restOfAgain = await c.request('tools/list', { cursor: again!.result.nextCursor })
+    expect([first, again].map((m) => m!.result.tools[0].description)).toEqual(['x', 'x'])
+    expect([restOfFirst, restOfAgain].map((m) => m!.result.tools[0].description)).toEqual(['y', 'y'])
+  })
+
+  test('a parameter named like an Object property is no parameter', async () => {
+    const c = await start({ tools: { add: { params: { constructor: 'x' } } } })
+    expect(await c.request('tools/list')).toBeNull()
+    expect(c.stderr()).toContain('has no parameter "constructor"')
+  })
+
   test('a typo in the file is named', async () => {
     const c = await start({ tools: { add: { descripton: 'x' } } })
     expect(await c.exited).toBe(1)
