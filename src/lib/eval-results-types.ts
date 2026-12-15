@@ -49,11 +49,25 @@ export interface EvalExperimentResults {
   experimentId: string
   description: string | null
   serverName: string
+  /** Repeats every cell gets (the minimum with adaptive repeats) */
   repeats: number
+  adaptive: EvalAdaptiveState | null
   tasks: { id: string; description: string; turns: number }[]
   servers: EvalServerInfo[]
   variants: { id: string; label: string }[]
   runs: EvalRunSummary[]
+}
+
+/** Adaptive repeats (`max_repeats`): where they stand. */
+export interface EvalAdaptiveState {
+  maxRepeats: number
+  watch: string[]
+  /** The repeat the next round adds; null: every cell settled or at max_repeats */
+  nextRepeat: number | null
+  /** Runs the next round has to do */
+  nextRuns: number
+  /** Why: one line per cell that is still unclear */
+  reasons: string[]
 }
 
 /** A run for the browser: a tool's input as JSON text (it can be anything). */

@@ -28,9 +28,39 @@
     },
     "repeats": {
       "default": 1,
+      "description": "Runs per task, server and agent; with max_repeats the minimum",
       "type": "integer",
       "exclusiveMinimum": 0,
       "maximum": 9007199254740991
+    },
+    "max_repeats": {
+      "description": "Adaptive repeats: after `repeats`, a task and agent whose watched verdicts against the first server are still unclear gets one more repeat on all servers, round by round, up to this many",
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "watch": {
+      "default": [
+        "passes",
+        "toolCalls",
+        "contextTokens"
+      ],
+      "description": "The verdicts adaptive repeats wait for: \"passes\" (the pass rate) and metric names",
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "passes",
+          "toolCalls",
+          "failedCalls",
+          "outputTokens",
+          "contextTokens",
+          "toolOutputChars",
+          "durationMs",
+          "costUsd"
+        ]
+      }
     },
     "servers": {
       "minItems": 1,

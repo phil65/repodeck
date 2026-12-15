@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DEFAULT_WATCH, EVAL_METRICS, type EvalMetricKey } from './eval-metrics'
 
 /**
  * The three formats of MCP server evals (v1): a task (what to ask and how to check it), an
@@ -117,6 +118,9 @@ export const evalAgentSchema = z.discriminatedUnion('type', [
   }),
 ])
 
+/** What adaptive repeats can watch: the pass rate and the metrics of `eval-metrics.ts`. */
+const WATCH_KEYS = ['passes', ...EVAL_METRICS.map((m) => m.key)] as ['passes', ...EvalMetricKey[]]
+
 export const evalExperimentSchema = z
   .strictObject({
     experiment_id: id,
@@ -126,7 +130,25 @@ export const evalExperimentSchema = z
       .regex(/^[A-Za-z0-9_-]+$/)
       .describe('The MCP server under test, as the agent sees it'),
     tasks: z.array(z.string().min(1)).min(1).describe('Task folders, relative to this file'),
-    repeats: z.number().int().positive().default(1),
+    repeats: z
+      .number()
+      .int()
+      .positive()
+      .default(1)
+      .describe('Runs per task, server and agent; with max_repeats the minimum'),
+    max_repeats: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        'Adaptive repeats: after `repeats`, a task and agent whose watched verdicts against the first server are still unclear gets one more repeat on all servers, round by round, up to this many',
+      ),
+    watch: z
+      .array(z.enum(WATCH_KEYS))
+      .min(1)
+      .default(DEFAULT_WATCH)
+      .describe('The verdicts adaptive repeats wait for: "passes" (the pass rate) and metric names'),
     servers: z.array(evalServerSchema).min(1),
     variants: z
       .array(z.strictObject({ variant_id: id, agent: evalAgentSchema }))
@@ -140,6 +162,9 @@ export const evalExperimentSchema = z
     ] as const) {
       const twice = ids.find((value, i) => ids.indexOf(value) !== i)
       if (twice) ctx.addIssue({ code: 'custom', path: [key], message: `"${twice}" is there twice` })
+    }
+    if (exp.max_repeats !== undefined && exp.max_repeats < exp.repeats) {
+      ctx.addIssue({ code: 'custom', path: ['max_repeats'], message: 'Less than repeats' })
     }
   })
 

@@ -26,6 +26,7 @@ import {
 } from '../functions/evals'
 import { ExperimentEditor, TextsEditor } from './EvalEditors'
 import type {
+  EvalAdaptiveState,
   EvalCellRunState,
   EvalExperimentRef,
   EvalExperimentResults,
@@ -41,6 +42,20 @@ import {
   metricCell,
   runMetrics,
 } from '../lib/eval-metrics'
+import {
+  CLEAR_P,
+  cellVerdict,
+  countVerdicts,
+  explainVerdict,
+  formatVerdict,
+  METRIC_TOLERANCE,
+  PASS_TOLERANCE,
+  SAME_P,
+  taskVerdicts,
+  type Verdict,
+  type VerdictKey,
+  type VerdictKind,
+} from '../lib/eval-stats'
 import { cn, formatRelativeTime } from '../lib/utils'
 
 export interface EvalSelection {
@@ -126,18 +141,58 @@ function RunDot({ run, selected, onClick }: { run: EvalRunSummary; selected: boo
 /** What the matrix shows: pass rates, or one metric (median of the passed runs) against a baseline. */
 export type EvalView = 'passes' | EvalMetricKey
 
-function changeTone(change: number | null): string {
-  if (change === null || Math.abs(change) < 0.05) return 'text-slate-400'
-  return change < 0 ? 'text-emerald-300' : 'text-rose-300'
+const VERDICT_TONE: Record<VerdictKind, string> = {
+  better: 'text-emerald-300',
+  worse: 'text-rose-300',
+  same: 'text-slate-300',
+  unclear: 'text-slate-500',
 }
 
-function MetricLine({ runs, baselineRuns, metric, isBaseline }: {
+/** A change is coloured only when the verdict says it is one: noise stays grey. */
+function changeTone(verdict: Verdict | null): string {
+  return verdict && (verdict.kind === 'better' || verdict.kind === 'worse') ? VERDICT_TONE[verdict.kind] : 'text-slate-400'
+}
+
+function VerdictTag({ verdict, verdictKey }: { verdict: Verdict; verdictKey: VerdictKey }) {
+  return (
+    <span className={cn('text-[10px]', VERDICT_TONE[verdict.kind])} title={explainVerdict(verdict, verdictKey)}>
+      {formatVerdict(verdict)}
+    </span>
+  )
+}
+
+/** Over several tasks: how many tasks are better, worse, the same or unclear. */
+function VerdictCounts({ runs, baselineRuns, verdictKey }: { runs: EvalRunSummary[]; baselineRuns: EvalRunSummary[]; verdictKey: VerdictKey }) {
+  const verdicts = taskVerdicts(runs, baselineRuns, verdictKey)
+  const counts = countVerdicts(verdicts.values())
+  const title = [...verdicts].map(([task, v]) => `${task}: ${formatVerdict(v)}`).join('\n')
+  return (
+    <div className="font-mono text-[10px] text-slate-500" title={title}>
+      tasks:{' '}
+      {(['better', 'worse', 'same', 'unclear'] as const)
+        .filter((k) => counts[k] > 0)
+        .map((k, i) => (
+          <span key={k} className={VERDICT_TONE[k]}>
+            {i > 0 && <span className="text-slate-600"> · </span>}
+            {counts[k]} {k}
+          </span>
+        ))}
+      {verdicts.size === 0 && <span>nothing to compare</span>}
+    </div>
+  )
+}
+
+function MetricLine({ runs, baselineRuns, metric, isBaseline, summary }: {
   runs: EvalRunSummary[]
   baselineRuns: EvalRunSummary[] | null
   metric: EvalMetricKey
   isBaseline: boolean
+  /** Several tasks: verdicts are counted per task */
+  summary: boolean
 }) {
   const cell = metricCell(runs, isBaseline ? null : baselineRuns, metric)
+  const compared = !isBaseline && baselineRuns
+  const verdict = compared && !summary ? cellVerdict(runs, baselineRuns, metric) : null
   const mix = medianToolMix(runs)
   const title = [
     `Median of the passed runs${cell.tasks > 1 ? `, summed over ${cell.tasks} tasks` : ''}`,
@@ -147,16 +202,20 @@ function MetricLine({ runs, baselineRuns, metric, isBaseline }: {
     .filter(Boolean)
     .join('\n')
   return (
-    <div className="flex flex-wrap items-baseline gap-x-2" title={title}>
-      <span className="font-mono text-sm font-semibold text-slate-100">{formatMetric(metric, cell.value)}</span>
-      {isBaseline && baselineRuns && <span className="text-[10px] text-slate-500">baseline</span>}
-      {cell.change !== null && (
-        <span className={cn('font-mono text-[11px]', changeTone(cell.change))}>{formatChange(cell.change)}</span>
-      )}
-      {!isBaseline && baselineRuns && cell.value !== null && cell.baseline === null && (
-        <span className="text-[10px] text-slate-500">no common passed task</span>
-      )}
-    </div>
+    <>
+      <div className="flex flex-wrap items-baseline gap-x-2" title={title}>
+        <span className="font-mono text-sm font-semibold text-slate-100">{formatMetric(metric, cell.value)}</span>
+        {isBaseline && baselineRuns && <span className="text-[10px] text-slate-500">baseline</span>}
+        {cell.change !== null && (
+          <span className={cn('font-mono text-[11px]', changeTone(verdict))}>{formatChange(cell.change)}</span>
+        )}
+        {!isBaseline && baselineRuns && cell.value !== null && cell.baseline === null && (
+          <span className="text-[10px] text-slate-500">no common passed task</span>
+        )}
+      </div>
+      {verdict && <VerdictTag verdict={verdict} verdictKey={metric} />}
+      {compared && summary && <VerdictCounts runs={runs} baselineRuns={baselineRuns} verdictKey={metric} />}
+    </>
   )
 }
 
@@ -168,6 +227,7 @@ function Cell({
   view,
   baselineRuns,
   isBaseline,
+  summary,
 }: {
   runs: EvalRunSummary[]
   selectedRun?: string
@@ -176,20 +236,28 @@ function Cell({
   view: EvalView
   baselineRuns: EvalRunSummary[] | null
   isBaseline: boolean
+  /** Several tasks */
+  summary: boolean
 }) {
   const s = summarize(runs)
+  const compared = !isBaseline && baselineRuns
   return (
     <div className="space-y-1">
       {view === 'passes' ? (
-        <div className="flex items-baseline gap-2">
-          <span className={cn('font-mono text-sm font-semibold', rateTone(s.passed, s.graded))}>
-            {s.graded ? `${s.passed}/${s.graded}` : '–'}
-          </span>
-          <span className="text-[10px] text-slate-500">passed</span>
-        </div>
+        <>
+          <div className="flex items-baseline gap-2">
+            <span className={cn('font-mono text-sm font-semibold', rateTone(s.passed, s.graded))}>
+              {s.graded ? `${s.passed}/${s.graded}` : '–'}
+            </span>
+            <span className="text-[10px] text-slate-500">passed{isBaseline && baselineRuns ? ' · baseline' : ''}</span>
+          </div>
+          {/* Over several tasks the pass rate is pooled, and counted per task below */}
+          {compared && <VerdictTag verdict={cellVerdict(runs, baselineRuns, 'passes')} verdictKey="passes" />}
+          {compared && summary && <VerdictCounts runs={runs} baselineRuns={baselineRuns} verdictKey="passes" />}
+        </>
       ) : (
         <>
-          <MetricLine runs={runs} baselineRuns={baselineRuns} metric={view} isBaseline={isBaseline} />
+          <MetricLine runs={runs} baselineRuns={baselineRuns} metric={view} isBaseline={isBaseline} summary={summary} />
           <div className={cn('font-mono text-[10px]', rateTone(s.passed, s.graded))}>
             {s.graded ? `${s.passed}/${s.graded} passed` : 'none graded'}
           </div>
@@ -305,6 +373,7 @@ function Matrix({
                     view={view}
                     baselineRuns={baselineId ? cellRuns(v.id, baselineId) : null}
                     isBaseline={s.id === baselineId}
+                    summary={taskId === null}
                   />
                 </td>
               ))}
@@ -514,7 +583,28 @@ function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serv
 }
 
 /** Starts what is missing of an experiment, shows its progress, stops it. */
-function JobControls({ repoKey, file, runs, command }: { repoKey: string; file: string; runs: EvalRunSummary[]; command: string }) {
+/** Adaptive repeats: what the next round adds and why. */
+function AdaptiveNote({ adaptive }: { adaptive: EvalAdaptiveState }) {
+  const text =
+    adaptive.nextRepeat === null
+      ? adaptive.reasons.length
+        ? `at max_repeats (${adaptive.maxRepeats}), ${adaptive.reasons.length} cells still unclear`
+        : 'every cell is settled'
+      : `next round: repeat #${adaptive.nextRepeat} for ${adaptive.reasons.length} cells, ${adaptive.nextRuns} runs`
+  return (
+    <p className="mt-1 text-[10px] text-slate-500" title={adaptive.reasons.join('\n')}>
+      Adaptive repeats up to {adaptive.maxRepeats}, watching {adaptive.watch.join(', ')}: {text}
+    </p>
+  )
+}
+
+function JobControls({ repoKey, file, runs, adaptive, command }: {
+  repoKey: string
+  file: string
+  runs: EvalRunSummary[]
+  adaptive: EvalAdaptiveState | null
+  command: string
+}) {
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
   const [showOutput, setShowOutput] = useState(false)
@@ -531,6 +621,9 @@ function JobControls({ repoKey, file, runs, command }: { repoKey: string; file: 
   const stop = useMutation({ mutationFn: () => stopEvalJobFn({ data: { repoKey, file } }), onSuccess: refresh })
   const running = status.data?.running ?? false
   const todo = runs.filter((r) => r.state === 'missing' || r.state === 'error').length
+  // With everything done, adaptive repeats may still have a round to go
+  const adaptiveRuns = adaptive?.nextRepeat ? adaptive.nextRuns : 0
+  const quota = todo + (todo ? 0 : adaptiveRuns)
   const toGrade = runs.filter((r) => r.state === 'to-grade').length
   const outdated = runs.filter((r) => r.state === 'outdated').length
   const last = status.data?.output.at(-1)
@@ -558,19 +651,26 @@ function JobControls({ repoKey, file, runs, command }: { repoKey: string; file: 
         </span>
       ) : confirming ? (
         <span className="inline-flex items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-100">
-          {todo} runs on your model quota{toGrade ? `, ${toGrade} to grade` : ''}?
+          {quota} runs{adaptive ? `, more while verdicts are unclear (up to ${adaptive.maxRepeats} repeats)` : ''} on your model quota{toGrade ? `, ${toGrade} to grade` : ''}?
           <button type="button" disabled={start.isPending} className="font-semibold hover:underline" onClick={() => start.mutate(undefined, { onSettled: () => setConfirming(false) })}>Start</button>
           <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(false)}>No</button>
         </span>
       ) : (
         <button
           type="button"
-          disabled={todo + toGrade === 0 || start.isPending}
+          disabled={quota + toGrade === 0 || start.isPending}
           title={`Same as ${command} in RepoDeck`}
-          onClick={() => (todo > 0 ? setConfirming(true) : start.mutate())}
+          onClick={() => (quota > 0 ? setConfirming(true) : start.mutate())}
           className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:bg-white/5 disabled:text-slate-500"
         >
-          <Play className="h-3 w-3" /> {todo ? `Run ${todo} missing` : toGrade ? `Grade ${toGrade}` : 'All done'}
+          <Play className="h-3 w-3" />{' '}
+          {todo
+            ? `Run ${todo} missing`
+            : adaptiveRuns
+              ? `Run repeat #${adaptive!.nextRepeat} (${adaptiveRuns})`
+              : toGrade
+                ? `Grade ${toGrade}`
+                : 'All done'}
         </button>
       )}
       {(status.data?.output.length ?? 0) > 0 && (
@@ -663,9 +763,9 @@ export function EvalsView({
     refetchInterval: 15_000,
   })
   const results = resultsQuery.data
-  // The first server unless another is picked; none with a single server or for pass rates
+  // The first server unless another is picked; none with a single server
   const baselineId =
-    results && results.servers.length > 1 && view !== 'passes'
+    results && results.servers.length > 1
       ? (results.servers.find((s) => s.id === baselinePick)?.id ?? results.servers[0].id)
       : null
 
@@ -731,7 +831,7 @@ export function EvalsView({
                 <div>
                   <h2 className="font-mono text-base font-semibold text-white">{results.experimentId}</h2>
                   <p className="text-xs text-slate-400">
-                    {results.description ?? `${results.serverName}: ${results.tasks.length} tasks × ${results.servers.length} servers × ${results.variants.length} agents × ${results.repeats}`}
+                    {results.description ?? `${results.serverName}: ${results.tasks.length} tasks × ${results.servers.length} servers × ${results.variants.length} agents × ${results.adaptive ? `${results.repeats}–${results.adaptive.maxRepeats}` : results.repeats}`}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -742,7 +842,7 @@ export function EvalsView({
                   >
                     <Pencil className="h-3 w-3" /> Edit
                   </button>
-                  <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} command={command} />
+                  <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} adaptive={results.adaptive} command={command} />
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -785,6 +885,14 @@ export function EvalsView({
                   Median of the passed runs; over all tasks the sum of the task medians, counting only tasks with a passed run on both sides. Lower is better.
                 </p>
               )}
+              {baselineId && (
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Verdicts against {baselineId}: better or worse with P ≥ {CLEAR_P}, same when the change stays within{' '}
+                  {view === 'passes' ? `±${PASS_TOLERANCE * 100} points` : `±${METRIC_TOLERANCE * 100} %`} with P ≥ {SAME_P}, else unclear
+                  (hover for the numbers; docs/evals.md).
+                </p>
+              )}
+              {results.adaptive && <AdaptiveNote adaptive={results.adaptive} />}
               <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-slate-500">
                 {Object.entries(STATE_STYLE).map(([state, style]) => (
                   <span key={state} className="inline-flex items-center gap-1">

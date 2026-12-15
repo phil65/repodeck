@@ -6,7 +6,7 @@ with only that server, checks the result with a script and compares versions, ag
 ```bash
 bun run eval run <experiment.yaml> --dry-run   # what would run
 bun run eval run <experiment.yaml>             # does what is missing
-bun run eval report <experiment.yaml>          # passed runs per agent and server version
+bun run eval report <experiment.yaml>          # passed runs, medians and verdicts per agent and server
 ```
 
 Runs use real models on your logins and cost quota. They go one at a time.
@@ -21,7 +21,69 @@ switch puts one of them in the matrix: the median of the passed runs (a quick fa
 look cheap), its change against a baseline server, and over all tasks the sum of the task medians,
 counting only tasks with a passed run on both sides. The run panel lists the calls by tool with
 their answer size. `bun run eval report` prints the medians per cell. These numbers scatter: give
-such an experiment `repeats: 5` and a cheap model.
+such an experiment `repeats: 5` and a cheap model, or adaptive repeats (below).
+
+### Verdicts
+
+Is a server better than the baseline (the first server, or the one picked under "compared with"),
+or is the difference noise? Next to each change the Evals tab says **better**, **worse**, **same**
+or **unclear**, with the probability behind it (hover for the details: the probabilities of each
+direction, the 90 % interval of the change, the runs counted). `eval report` prints one line per
+comparison, e.g. `calls  17.5 -> 12  unclear (P 0.82 better)`. The code is plain and
+deterministic (`src/lib/eval-stats.ts`, a seeded random generator: the same runs give the same
+verdict).
+
+- **Pass rate**: each side's rate is uncertain; with `k` of `n` runs passed, a Beta(1 + k, 1 + n − k)
+  distribution says how likely each rate is (a flat start, then the runs). 10 000 draws from both
+  sides give the probability that the server's rate is higher, and how far apart they are.
+- **A metric** (tool calls, tokens, time, cost; lower is better), passed runs only: these numbers
+  are skewed (most runs near a typical value, some far above), so they are compared on a log scale,
+  where they are roughly bell-shaped. On it the typical value of a side is uncertain by a Student-t
+  distribution that is wide for few runs and narrows as runs come in (the usual Bayesian result for
+  a mean with unknown spread). Its draws give the change of the typical value (the geometric mean,
+  which for such data is close to the median the cell shows). Logs are taken of the value plus one
+  unit (plus $0.0001 for the cost), so zero failed calls work.
+- **better / worse**: the probability of that direction is at least 0.95. With less, chance could
+  have made the difference: with five runs a side, a 20 % gap in tool calls is often noise.
+- **same**: the change lies within a tolerance with probability at least 0.9: ±10 % for a metric,
+  ±15 percentage points for a pass rate. Same wins over better and worse: a proven change of 5 % is
+  "the same" for these purposes. Pass rates need many runs to be called the same (about 12 a side
+  that all pass), metrics with little scatter only a few.
+- **unclear**: neither; it names the more likely direction and its probability. Fewer than 2 runs
+  on a side (graded for the pass rate, passed for a metric) is "unclear (too few runs)".
+
+The thresholds are named constants in `eval-stats.ts`. Why this method and not a bootstrap of the
+medians: with 2 to 4 runs a side the bootstrap is overconfident (in a simulation with no real
+difference it called a quarter of all 2-against-2 comparisons better or worse), the t posterior on
+logs stays wide for few runs and called 1 to 7 % at every size from 2 to 8 runs.
+
+Over all tasks a metric shows the sum of the task medians as before and how many tasks are better,
+worse, the same or unclear; the pass rate is pooled over the tasks (all runs together) and counted
+per task as well. Many comparisons at once still find a "better" by chance now and then: one
+verdict among twenty is no finding, the same verdict across tasks or after more runs is.
+
+### Adaptive repeats
+
+Instead of a fixed number of repeats, an experiment can run more only where the verdicts are still
+unclear:
+
+```yaml
+repeats: 3                                   # every task, agent and server gets 3 runs
+max_repeats: 8                               # then up to 8, where needed
+watch: [passes, toolCalls, contextTokens]    # the default: what has to be decided
+```
+
+After the first `repeats`, `run` goes in rounds: a task and agent whose watched verdicts (each
+server against the first one) are not all better, worse or same gets one more repeat, on all its
+servers, so the runs stay paired by repeat. It stops when every cell is settled or at
+`max_repeats`, and prints why it adds runs (`gearbox/haiku: toolCalls unclear (P 0.71 better),
++1 repeat (#4)`). `--dry-run` shows where the rounds stand and what the next one would add; the
+Evals tab shows it under the header, and its run button starts the next round when nothing else is
+missing. `watch` takes `passes` and the metric names (`toolCalls`, `failedCalls`, `outputTokens`,
+`contextTokens`, `toolOutputChars`, `durationMs`, `costUsd`). A pass rate is rarely "same" before
+`max_repeats` (see above): leave `passes` out to stop on the metrics alone. One server alone has
+nothing to compare and gets `repeats`. Repeats beyond `repeats` show on the results page once they
+exist; changing `max_repeats` or `watch` keeps all runs.
 
 
 ## In RepoDeck
@@ -80,7 +142,7 @@ solution before paying for runs.
 experiment_id: versions
 server_name: formcad      # as the agent sees it
 tasks: [sliding-lid]
-repeats: 2
+repeats: 2                # max_repeats and watch: see Adaptive repeats
 servers:
   - { id: "0.33.0", command: npx, args: [-y, formcad@0.33.0, mcp] }
   - { id: "0.34.0", command: npx, args: [-y, formcad@0.34.0, mcp] }

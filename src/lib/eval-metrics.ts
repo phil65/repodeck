@@ -5,20 +5,24 @@
  */
 
 export const EVAL_METRICS = [
-  { key: 'toolCalls', label: 'Tool calls', hint: 'All calls of the MCP server, failed ones included' },
-  { key: 'failedCalls', label: 'Failed calls', hint: 'Calls the server answered with an error' },
-  { key: 'outputTokens', label: 'Output tokens', hint: 'What the model wrote, thinking included' },
+  { key: 'toolCalls', label: 'Tool calls', short: 'calls', hint: 'All calls of the MCP server, failed ones included' },
+  { key: 'failedCalls', label: 'Failed calls', short: 'failed', hint: 'Calls the server answered with an error' },
+  { key: 'outputTokens', label: 'Output tokens', short: 'output', hint: 'What the model wrote, thinking included' },
   {
     key: 'contextTokens',
     label: 'Context read',
+    short: 'context',
     hint: 'Input tokens over all model calls, cached ones included: grows with every call and every long tool answer',
   },
-  { key: 'toolOutputChars', label: 'Tool output', hint: 'Characters of all tool answers the agent got' },
-  { key: 'durationMs', label: 'Time', hint: "The agent's time, without setup and checks" },
-  { key: 'costUsd', label: 'Cost', hint: 'As the agent reports it (with a subscription an estimate)' },
+  { key: 'toolOutputChars', label: 'Tool output', short: 'tool output', hint: 'Characters of all tool answers the agent got' },
+  { key: 'durationMs', label: 'Time', short: 'time', hint: "The agent's time, without setup and checks" },
+  { key: 'costUsd', label: 'Cost', short: 'cost', hint: 'As the agent reports it (with a subscription an estimate)' },
 ] as const
 
 export type EvalMetricKey = (typeof EVAL_METRICS)[number]['key']
+
+/** What adaptive repeats wait for unless an experiment says otherwise (`watch`). */
+export const DEFAULT_WATCH: ('passes' | EvalMetricKey)[] = ['passes', 'toolCalls', 'contextTokens']
 
 export interface EvalToolUse {
   tool: string

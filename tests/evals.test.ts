@@ -204,6 +204,45 @@ describe('starting an experiment again', () => {
   })
 })
 
+describe('adaptive repeats', () => {
+  const servers = [{ id: 'v1', ...SERVER }, { id: 'v2', ...SERVER }]
+
+  async function rounds(): Promise<{ done: EvalRun[]; rounds: [number, number][] }> {
+    const done: EvalRun[] = []
+    const seen: [number, number][] = []
+    await runExperiment(await planExperiment(file), {
+      onDone: (_p, r) => done.push(r),
+      onRound: (repeat, decisions) => seen.push([repeat, decisions.filter((d) => d.add).length]),
+    })
+    return { done, rounds: seen }
+  }
+
+  test('settled cells stop at the minimum', async () => {
+    // The fake agent makes the same call every time: the same tool calls on both servers
+    await write({}, { servers, repeats: 2, max_repeats: 5, watch: ['toolCalls'] })
+    const { done, rounds: seen } = await rounds()
+    expect(done.map((r) => [r.server_id, r.repeat])).toEqual([['v1', 1], ['v2', 1], ['v1', 2], ['v2', 2]])
+    expect(seen).toEqual([[3, 0]])
+  })
+
+  test('unclear cells get one repeat per round on all servers, up to max_repeats', async () => {
+    // 2/2 against 2/2 passed says little about the pass rate: it stays unclear
+    await write({}, { servers, repeats: 2, max_repeats: 4, watch: ['passes'] })
+    const { done, rounds: seen } = await rounds()
+    expect(done.map((r) => r.repeat)).toEqual([1, 1, 2, 2, 3, 3, 4, 4])
+    expect(seen).toEqual([[3, 1], [4, 1]])
+    // Done is done: nothing more, and the next start passes the rounds without running anything
+    const again = await rounds()
+    expect(again.done).toHaveLength(0)
+    expect(again.rounds).toEqual([[3, 1], [4, 1]])
+  })
+
+  test('max_repeats below repeats is refused', async () => {
+    await write({}, { servers, repeats: 3, max_repeats: 2 })
+    await expect(planExperiment(file)).rejects.toThrow('max_repeats: Less than repeats')
+  })
+})
+
 describe('overrides of tool texts', () => {
   const overrides = (content: unknown) => fs.writeFile(path.join(dir, 'texts.yaml'), stringify(content))
   const servers = [{ id: 'v1', ...SERVER, overrides: './texts.yaml' }]

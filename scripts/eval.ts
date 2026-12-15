@@ -8,11 +8,31 @@
  * `run` does what is missing: finished runs stay, broken ones are done again, and runs whose check
  * changed are graded again without the agent.
  */
-import { type EvalMetricKey, formatMetric, median, runMetrics } from '../src/lib/eval-metrics'
 import { parseArgs } from 'node:util'
+import { EVAL_METRICS, type EvalMetricKey, formatChange, formatMetric, median, metricCell, runMetrics } from '../src/lib/eval-metrics'
 import type { EvalRun } from '../src/lib/eval-schema'
-import { type PlannedRun, planExperiment } from '../src/server/evals/plan'
-import { readRun, runExperiment, runState } from '../src/server/evals/run'
+import {
+  type AdaptiveOutlook,
+  adaptiveOutlook,
+  cellVerdict,
+  countVerdicts,
+  describeDecision,
+  formatCounts,
+  formatVerdict,
+  passCounts,
+  type RepeatDecision,
+  taskVerdicts,
+  type VerdictRun,
+} from '../src/lib/eval-stats'
+import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from '../src/server/evals/plan'
+import {
+  adaptiveConfig,
+  finishedRuns,
+  isInExperiment,
+  readItems,
+  type RunItem,
+  runExperiment,
+} from '../src/server/evals/run'
 
 const USAGE = 'usage: eval run <experiment.yaml> [--dry-run] [--regrade] | eval report <experiment.yaml>'
 
@@ -30,20 +50,43 @@ function printRun(run: EvalRun) {
   }
 }
 
+/** `    calls        17.5 -> 12               unclear (P 0.82 better)` */
+function verdictLine(name: string, from: string, to: string, verdict: string): string {
+  return `    ${name.padEnd(12)} ${`${from} -> ${to}`.padEnd(26)} ${verdict}`
+}
+
+/** Pass rate and every metric of a server against the baseline, one line each. */
+function printComparison(mine: VerdictRun[], base: VerdictRun[], tasks: number) {
+  const [b, m] = [passCounts(base), passCounts(mine)]
+  console.log(verdictLine('passes', `${b.passed}/${b.graded}`, `${m.passed}/${m.graded}`, formatVerdict(cellVerdict(mine, base, 'passes'))))
+  for (const { key, short } of EVAL_METRICS) {
+    const cell = metricCell(mine, base, key)
+    if (tasks === 1) {
+      const verdict = cellVerdict(mine, base, key)
+      console.log(verdictLine(short, formatMetric(key, cell.baseline), formatMetric(key, cell.value), formatVerdict(verdict)))
+    } else {
+      const counts = formatCounts(countVerdicts(taskVerdicts(mine, base, key).values()))
+      const change = cell.change === null ? '' : ` (${formatChange(cell.change)})`
+      console.log(verdictLine(short, formatMetric(key, cell.baseline), `${formatMetric(key, cell.value)}${change}`, `tasks: ${counts}`))
+    }
+  }
+}
+
 async function report(file: string) {
   const plan = await planExperiment(file)
-  const runs = await Promise.all(
-    plan.runs.map(async (p) => {
-      const run = await readRun(p.dir)
-      return { p, run, state: runState(p, run) }
-    }),
-  )
-  for (const task of new Set(plan.runs.map((r) => r.task.task.task_id))) {
+  const items = (await readItems(plan)).filter((item) => isInExperiment(plan, item))
+  const finished = finishedRuns(items)
+  const servers = plan.experiment.servers.map((s) => s.id)
+  const [baseline] = servers
+  const of = (task: string | null, variant: string, server: string) =>
+    finished.filter((r) => (task === null || r.taskId === task) && r.variantId === variant && r.serverId === server)
+  const tasks = [...new Set(plan.runs.map((r) => r.task.task.task_id))]
+  for (const task of tasks) {
     console.log(`\n${task}`)
     for (const { variant_id } of plan.experiment.variants) {
-      for (const server of plan.experiment.servers) {
-        const cell = runs.filter(
-          ({ p }) => p.task.task.task_id === task && p.variantId === variant_id && p.server.id === server.id,
+      for (const server of servers) {
+        const cell = items.filter(
+          ({ planned: p }) => p.task.task.task_id === task && p.variantId === variant_id && p.server.id === server,
         )
         const done = cell.flatMap(({ run, state }) => (run && state === 'done' ? [run] : []))
         const broken = cell.filter(({ run }) => run?.status === 'error').length
@@ -60,7 +103,7 @@ async function report(file: string) {
           missing ? `${missing} missing` : '',
           known.length ? `$${known.reduce((a, b) => a + b, 0).toFixed(2)}${known.length < done.length ? ' or more' : ''}` : '',
         ]
-        console.log(`  ${variant_id.padEnd(16)} ${server.id.padEnd(12)} ${notes.filter(Boolean).join(', ')}`)
+        console.log(`  ${variant_id.padEnd(16)} ${server.padEnd(12)} ${notes.filter(Boolean).join(', ')}`)
         const measured = done.filter((r) => r.status === 'passed').map((r) => runMetrics(r).values)
         if (measured.length) {
           const m = (key: EvalMetricKey) =>
@@ -69,9 +112,49 @@ async function report(file: string) {
             `  ${''.padEnd(29)} median of passed: ${m('toolCalls')} calls (${m('failedCalls')} failed), ${m('outputTokens')} out, ${m('contextTokens')} context, ${m('toolOutputChars')} tool output, ${m('durationMs')}`,
           )
         }
+        if (server !== baseline) {
+          console.log(`  ${''.padEnd(29)} against ${baseline}:`)
+          printComparison(of(task, variant_id, server), of(task, variant_id, baseline), 1)
+        }
       }
     }
   }
+  if (tasks.length > 1 && servers.length > 1) {
+    console.log('\nAll tasks (pass rate pooled; metrics: sum of task medians over tasks passed on both sides, verdicts per task)')
+    for (const { variant_id } of plan.experiment.variants) {
+      for (const server of servers.slice(1)) {
+        console.log(`  ${variant_id} ${server} against ${baseline}:`)
+        printComparison(of(null, variant_id, server), of(null, variant_id, baseline), tasks.length)
+      }
+    }
+  }
+  if (maxRepeats(plan.experiment) > plan.experiment.repeats) printOutlook(plan, items)
+}
+
+function printDecisions(decisions: RepeatDecision[], repeat: number, servers: number) {
+  for (const d of decisions.filter((d) => d.add)) console.log(`  ${describeDecision(d, servers)}, +1 repeat (#${repeat})`)
+}
+
+/** Adaptive repeats: where they stand, and what the next round would add. */
+function printOutlook(plan: EvalPlan, items: RunItem[]) {
+  const { repeats, watch } = plan.experiment
+  const max = maxRepeats(plan.experiment)
+  const servers = plan.experiment.servers.length
+  console.log(`\nAdaptive repeats: ${repeats} to ${max}, watching ${watch.join(', ')} against ${plan.experiment.servers[0].id}`)
+  if (servers < 2) {
+    console.log('  one server: nothing to compare, so no adaptive repeats')
+    return
+  }
+  const open = items.filter((i) => i.planned.repeat <= repeats && i.state !== 'done').length
+  if (open > 0) console.log(`  ${open} of the first ${repeats} repeats are not done: verdicts from the runs so far`)
+  const outlook: AdaptiveOutlook = adaptiveOutlook(finishedRuns(items), adaptiveConfig(plan), repeats, max)
+  if (outlook.repeat === null) {
+    const unclear = outlook.decisions.filter((d) => d.add).length
+    console.log(unclear ? `  at max_repeats: ${unclear} cells still unclear` : '  every cell is settled')
+    return
+  }
+  console.log(`  the next round adds repeat #${outlook.repeat}: ${outlook.missing} runs`)
+  printDecisions(outlook.decisions, outlook.repeat, servers)
 }
 
 async function main() {
@@ -85,11 +168,13 @@ async function main() {
 
   const plan = await planExperiment(file)
   if (values['dry-run']) {
-    for (const planned of plan.runs) {
-      const state = runState(planned, await readRun(planned.dir))
+    const items = await readItems(plan)
+    for (const item of items) {
+      if (!isInExperiment(plan, item)) continue
       // As runExperiment does: --regrade grades finished runs again
-      console.log(`${(state === 'done' && values.regrade ? 'grade' : state).padEnd(8)} ${label(planned)}`)
+      console.log(`${(item.state === 'done' && values.regrade ? 'grade' : item.state).padEnd(8)} ${label(item.planned)}`)
     }
+    if (maxRepeats(plan.experiment) > plan.experiment.repeats) printOutlook(plan, items)
     return
   }
   const interrupt = new AbortController()
@@ -110,6 +195,15 @@ async function main() {
     signal: interrupt.signal,
     onStart: (planned, state) => console.log(`${label(planned)}${state === 'grade' ? '  (grading)' : ''}`),
     onDone: (_planned, run) => printRun(run),
+    onRound: (repeat, decisions) => {
+      const adding = decisions.filter((d) => d.add).length
+      console.log(
+        adding
+          ? `\nadaptive round: repeat #${repeat} for ${adding} of ${decisions.length} cells`
+          : `\nadaptive repeats: every cell is settled after ${repeat - 1} repeats`,
+      )
+      printDecisions(decisions, repeat, plan.experiment.servers.length)
+    },
   })
   await report(file)
 }

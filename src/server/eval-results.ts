@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import type {
+  EvalAdaptiveState,
   EvalCellRunState,
   EvalExperimentRef,
   EvalExperimentResults,
@@ -11,8 +12,9 @@ import type {
 } from '../lib/eval-results-types'
 import { runMetrics } from '../lib/eval-metrics'
 import type { EvalAgent, EvalRun } from '../lib/eval-schema'
-import { type PlannedRun, planExperiment } from './evals/plan'
-import { readRun, runState } from './evals/run'
+import { adaptiveOutlook, describeDecision } from '../lib/eval-stats'
+import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
+import { adaptiveConfig, finishedRuns, isInExperiment, readItems, readRun, type RunItem, runState } from './evals/run'
 import { getHiddenRepoKeys } from './hidden-repos'
 import { listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
 
@@ -95,7 +97,9 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
   const experimentFile = await resolveExperiment(repoKey, file)
   const plan = await planExperiment(experimentFile)
   const { experiment } = plan
-  const pairs = await Promise.all(plan.runs.map(async (p) => ({ p, run: await readRun(p.dir) })))
+  const items = await readItems(plan)
+  // Adaptive repeats beyond `repeats` show once they exist
+  const pairs = items.filter((item) => isInExperiment(plan, item)).map(({ planned: p, run }) => ({ p, run }))
 
   const runs: EvalRunSummary[] = pairs.map(({ p, run }) => ({
     taskId: p.task.task.task_id,
@@ -132,6 +136,7 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
     description: experiment.description ?? null,
     serverName: experiment.server_name,
     repeats: experiment.repeats,
+    adaptive: adaptiveState(plan, items),
     tasks: [...new Map(plan.runs.map((r) => [r.task.task.task_id, r.task.task])).values()].map((t) => ({
       id: t.task_id,
       description: t.description,
@@ -140,6 +145,21 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
     servers,
     variants: experiment.variants.map((v) => ({ id: v.variant_id, label: agentLabel(v.agent) })),
     runs,
+  }
+}
+
+function adaptiveState(plan: EvalPlan, items: RunItem[]): EvalAdaptiveState | null {
+  const { experiment } = plan
+  const max = maxRepeats(experiment)
+  if (max <= experiment.repeats) return null
+  const base = { maxRepeats: max, watch: experiment.watch }
+  if (experiment.servers.length < 2) return { ...base, nextRepeat: null, nextRuns: 0, reasons: [] }
+  const outlook = adaptiveOutlook(finishedRuns(items), adaptiveConfig(plan), experiment.repeats, max)
+  return {
+    ...base,
+    nextRepeat: outlook.repeat,
+    nextRuns: outlook.missing,
+    reasons: outlook.decisions.filter((d) => d.add).map((d) => describeDecision(d, experiment.servers.length)),
   }
 }
 

@@ -8,6 +8,7 @@ import {
   saveEvalExperimentFn,
   saveEvalOverridesFn,
 } from '../functions/evals'
+import { DEFAULT_WATCH, EVAL_METRICS } from '../lib/eval-metrics'
 import type { EvalEditorData, EvalServerTexts } from '../lib/eval-results-types'
 import { cn } from '../lib/utils'
 
@@ -99,12 +100,19 @@ interface Draft {
   description: string
   serverName: string
   repeats: number
+  /** Adaptive repeats up to this many; 0: off */
+  maxRepeats: number
+  /** What adaptive repeats watch; null: the default (not written) */
+  watch: string[] | null
   tasks: string[]
   servers: ServerRow[]
   variants: VariantRow[]
 }
 
 const CLAUDE_MODELS = ['haiku', 'sonnet', 'opus']
+
+/** What adaptive repeats can watch. */
+const WATCHABLE = [{ key: 'passes', label: 'Passes' }, ...EVAL_METRICS.map((m) => ({ key: m.key, label: m.label }))]
 
 /** `overrides` of a column added with "+ texts": its file is named on save. */
 const NEW_TEXTS = '\u0000new'
@@ -137,6 +145,8 @@ function draftFrom(data: EvalEditorData): Draft {
       description: String(e.description ?? ''),
       serverName: String(e.server_name ?? data.defaultServerName),
       repeats: Number(e.repeats ?? 1),
+      maxRepeats: Number(e.max_repeats ?? 0),
+      watch: Array.isArray(e.watch) ? e.watch.map(String) : null,
       tasks: Array.isArray(e.tasks) ? e.tasks.map(String) : [],
       servers: (Array.isArray(e.servers) ? e.servers : []).map((s: any) => ({
         id: String(s.id ?? ''),
@@ -170,6 +180,8 @@ function draftFrom(data: EvalEditorData): Draft {
     description: '',
     serverName: data.defaultServerName,
     repeats: 2,
+    maxRepeats: 0,
+    watch: null,
     tasks: data.tasks.filter((t) => !t.problem).map((t) => t.dir),
     servers: first ? [first] : [{ id: 'local', commandLine: '', overrides: '', extra: {} }],
     variants: [{ ...emptyVariant(1), id: 'haiku' }],
@@ -184,6 +196,7 @@ function experimentOf(d: Draft): Record<string, unknown> {
     server_name: trimSlug(d.serverName),
     tasks: d.tasks,
     repeats: d.repeats,
+    ...(d.maxRepeats > 0 ? { max_repeats: d.maxRepeats, ...(d.watch ? { watch: d.watch } : {}) } : {}),
     servers: d.servers.map((s) => {
       const [command = '', ...args] = splitCommandLine(s.commandLine)
       const overrides = s.overrides === NEW_TEXTS ? `texts/${trimSlug(d.experimentId)}-${trimSlug(s.id)}.yaml` : s.overrides.trim()
@@ -230,7 +243,9 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
     mutationFn: () => saveEvalExperimentFn({ data: { repoKey: data.repoKey, previousFile, experiment: experimentOf(d) } }),
     onSuccess: (r) => onSaved(r.file),
   })
-  const runs = d.tasks.length * d.servers.length * d.variants.length * d.repeats
+  const cells = d.tasks.length * d.servers.length * d.variants.length
+  const runs = cells * d.repeats
+  const watch: string[] = d.watch ?? DEFAULT_WATCH
   const pkg = data.packages.find((p) => p.registryType === 'npm' || p.registryType === 'pypi')
 
   return (
@@ -241,7 +256,8 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
         <>
           {save.error && <span className="mr-auto max-w-xl whitespace-pre-wrap text-xs text-rose-300">{save.error.message}</span>}
           <span className="text-[11px] text-slate-500">
-            {runs} runs: {d.tasks.length} tasks × {d.servers.length} servers × {d.variants.length} agents × {d.repeats}
+            {d.maxRepeats > d.repeats ? `${runs}–${cells * d.maxRepeats}` : runs} runs: {d.tasks.length} tasks × {d.servers.length} servers × {d.variants.length} agents ×{' '}
+            {d.maxRepeats > d.repeats ? `${d.repeats}–${d.maxRepeats}` : d.repeats}
           </span>
           <Button onClick={onClose}>Cancel</Button>
           <Button primary onClick={() => save.mutate()} disabled={save.isPending}>
@@ -250,7 +266,7 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
         </>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-[1fr_2fr_1fr_90px]">
+      <div className="grid gap-3 sm:grid-cols-[1fr_2fr_1fr_80px_90px]">
         <div>
           <span className={label}>Id (file name)</span>
           <input className={input} value={d.experimentId} onChange={(e) => set({ experimentId: slug(e.target.value) })} placeholder="versions" />
@@ -267,7 +283,45 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
           <span className={label}>Repeats</span>
           <input className={input} type="number" min={1} max={20} value={d.repeats} onChange={(e) => set({ repeats: Math.max(1, Number(e.target.value) || 1) })} />
         </div>
+        <div title="Adaptive repeats: a task and agent whose verdicts are still unclear gets one more repeat on all servers, round by round, up to this many. Empty: off">
+          <span className={label}>Max repeats</span>
+          <input
+            className={input}
+            type="number"
+            min={0}
+            max={50}
+            value={d.maxRepeats || ''}
+            placeholder="off"
+            onChange={(e) => set({ maxRepeats: Math.max(0, Number(e.target.value) || 0) })}
+          />
+        </div>
       </div>
+      {d.maxRepeats > 0 && (
+        <section>
+          <span className={label}>Adaptive repeats wait for these verdicts (against the first server)</span>
+          <div className="flex flex-wrap gap-2">
+            {WATCHABLE.map((w) => {
+              const on = watch.includes(w.key)
+              return (
+                <button
+                  key={w.key}
+                  type="button"
+                  onClick={() => {
+                    const next = on ? watch.filter((k) => k !== w.key) : [...watch, w.key]
+                    if (next.length > 0) set({ watch: next })
+                  }}
+                  className={cn(
+                    'rounded-md border px-2 py-1 text-xs transition',
+                    on ? 'border-sky-500/50 bg-sky-500/15 text-sky-200' : 'border-white/10 text-slate-400 hover:bg-white/5',
+                  )}
+                >
+                  {w.label}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
       <section>
         <span className={label}>Tasks (folders in evals/)</span>

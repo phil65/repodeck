@@ -170,7 +170,16 @@ async function planServer(server: EvalServer, baseDir: string, experimentFile: s
   }
 }
 
-/** Reads an experiment and its tasks, and lists its runs: repeats last, so a first answer comes early. */
+/** The most repeats a run can have: `max_repeats` with adaptive repeats, else `repeats`. */
+export function maxRepeats(experiment: EvalExperiment): number {
+  return experiment.max_repeats ?? experiment.repeats
+}
+
+/**
+ * Reads an experiment and its tasks, and lists its runs: repeats last, so a first answer comes early.
+ * With adaptive repeats the list goes up to `max_repeats`; those beyond `repeats` are done only when
+ * a round asks for them (`run.ts`).
+ */
 export async function planExperiment(file: string): Promise<EvalPlan> {
   const baseDir = path.dirname(path.resolve(file))
   const experiment = await readYaml(file, evalExperimentSchema)
@@ -188,7 +197,7 @@ export async function planExperiment(file: string): Promise<EvalPlan> {
   )
   const servers = await Promise.all(experiment.servers.map((server) => planServer(server, baseDir, file)))
   const runs: PlannedRun[] = []
-  for (let repeat = 1; repeat <= experiment.repeats; repeat++) {
+  for (let repeat = 1; repeat <= maxRepeats(experiment); repeat++) {
     for (const task of tasks) {
       for (const { variantId, agent, hash } of variants) {
         for (const { server, hashed } of servers) {
