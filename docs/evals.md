@@ -229,6 +229,23 @@ Decided or proposed by the owner (2026-12-15), not built yet:
   sections, `opacity`; inspect) to look where it wants. Costs: a longer session per batch, and
   every run of a batch must get the same views to stay comparable.
 
+### Planned beyond the judge
+
+Owner's direction (2026-12-15), not built yet:
+
+- **Task templates for many scenarios.** Long term the runner should be generic enough to test all
+  of contexter's file-edit scenarios: a task template with a `matrix:` of scenarios (instead of a
+  generator per repo like formcad's `evals/gen-tasks.ts`), each with its own starting workspace
+  (`start` folder, which tasks support already), and checks over the digest's file operations
+  (which files were read and changed, in which order).
+- **Agents steering RepoDeck.** Docs as markdown served as MCP resources (with the same text as help
+  in the UI: how verdicts, compaction and the judge work), and eval tools in RepoDeck's MCP server
+  (list experiments, start a run or a judge, read results), so an agent can run evals itself.
+- **Decision models** (OpenRouter's Decisions API; Jev costs $0.042 per million input tokens):
+  tried on 59 failed tool calls ($0.0025, 2 s, sensible labels). Possible uses: a cheap soft judge
+  or pre-filter for open tasks, and labelling failed calls in digests. Not as a replacement for
+  the judge on pictures.
+
 ## In RepoDeck
 
 The **Evals** tab (local RepoDeck only) lists the experiments of all local repos, from their
