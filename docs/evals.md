@@ -200,6 +200,35 @@ bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--f
 - A judge is a model with its own tastes: read its reasons (run panel) before trusting a score,
   and give it a rubric that names what to look at.
 
+### Judge: planned
+
+Decided or proposed by the owner (2026-12-15), not built yet:
+
+- **Reference images, set by the owner.** An overall scale of 1 to 10 anchored by references at
+  fixed points (e.g. 1, 3, 5, 7, 9) per task. The references are built on purpose, not taken from
+  eval runs (so they don't move with the models), and the owner sets their numbers. They live with
+  the task (formcad: `evals/references/<task>/`, see formcad `docs/plans/eval-references.md`),
+  rendered by the same `post_run` as the runs, so the judge sees the same kind of pictures. Every
+  judge call shows them with their numbers as calibration examples (not judged themselves); the
+  judge places each run on that scale; the ranking stays the fine comparison within a batch. The
+  text `scale` becomes optional short labels next to the references.
+- **References as anchors in the fit.** One reference placed blind into each batch, its score
+  fixed in the fit: scores on one scale across experiments, and an alarm when the judge ranks a
+  known 3 above a known 9.
+- **Measuring the judge (meta-evaluation).** Pairwise owner ratings in the Evals tab ("left or
+  right", a few seconds each; 20 to 30 give an agreement rate per judge, rubric or model);
+  self-consistency (the same runs in two rounds, ranked alike?) and position bias (does run-A win
+  more than chance?), both from the saved judgments without new calls. Library picks (cad-library
+  `featured`, `rating`) are labels too.
+- **What the judge sees.** A run's pictures can hide its best part (formcad's Opus Geneva drive
+  between two full plates looks like a box). Being built in formcad: `inside.png` with the housing drawn
+  half-transparent (`opacity` render parameter). Possible next: the recipe or its outline as a
+  judge input (3 to 8k tokens per run), weighed separately from the picture.
+- **The judge takes its own pictures.** The judge is an ACP agent already: give it a read-only MCP
+  of the server under test on each run's final model (formcad: `render_preview_png` with views,
+  sections, `opacity`; inspect) to look where it wants. Costs: a longer session per batch, and
+  every run of a batch must get the same views to stay comparable.
+
 ## In RepoDeck
 
 The **Evals** tab (local RepoDeck only) lists the experiments of all local repos, from their

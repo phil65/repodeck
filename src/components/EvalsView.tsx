@@ -706,7 +706,7 @@ function JudgeSection({
                 {j.batchId} · {formatSeconds(j.durationMs)} · {formatCost(j.costUsd)}
               </span>
             </div>
-            {j.points && criteria.length > 0 && (
+            {j.points && j.state === 'current' && criteria.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-[10px] text-fuchsia-200">
                 {criteria.map((c) =>
                   j.points![c.id] === undefined ? null : (
@@ -715,6 +715,16 @@ function JudgeSection({
                     </span>
                   ),
                 )}
+              </div>
+            )}
+            {/* Other batches may have used another scale: their points as given, without today's level texts */}
+            {j.points && j.state !== 'current' && (
+              <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-[10px] text-slate-400">
+                {Object.entries(j.points).map(([id, level]) => (
+                  <span key={id}>
+                    {id} {level}
+                  </span>
+                ))}
               </div>
             )}
             {j.reason && <p className="mt-1 leading-relaxed text-slate-300">{j.reason}</p>}
