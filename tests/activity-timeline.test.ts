@@ -13,18 +13,22 @@ import {
   OTHER_LANE,
   buildLanes,
   buildSubLanes,
+  clampPanelHeight,
   clampWindow,
   densityBins,
   entryOf,
   filterItemsInWindow,
   formatDuration,
+  localMidnights,
   packRows,
   panWindow,
   runningNow,
   tickStep,
+  ticks,
   toEntries,
   zoomWindow,
 } from '../src/lib/timeline'
+import { ciRunTiming } from '../src/server/activity'
 import type { ActivityItem } from '../src/lib/types'
 
 const SECRET = 'TOP-SECRET-PROMPT-TEXT'
@@ -331,4 +335,58 @@ describe('window math', () => {
     expect(formatDuration(125 * 60_000)).toBe('2h 5m')
     expect(formatDuration(3 * DAY_MS + 4 * HOUR_MS)).toBe('3d 4h')
   })
+})
+
+describe('local time across a DST change', () => {
+  const origTz = process.env.TZ
+  // Europe/Berlin falls back on 2026-10-25 (that Sunday has 25 hours)
+  const withBerlin = (fn: () => void) => {
+    process.env.TZ = 'Europe/Berlin'
+    try {
+      fn()
+    } finally {
+      if (origTz === undefined) delete process.env.TZ
+      else process.env.TZ = origTz
+    }
+  }
+  const range = { start: Date.parse('2026-10-23T12:00:00Z'), end: Date.parse('2026-10-28T12:00:00Z') }
+
+  test('one midnight per calendar day', () => {
+    withBerlin(() => {
+      const days = localMidnights(range).map((t) => {
+        const d = new Date(t)
+        return `${d.getDate()} ${d.getHours()}:${d.getMinutes()}`
+      })
+      expect(days).toEqual(['24 0:0', '25 0:0', '26 0:0', '27 0:0', '28 0:0'])
+    })
+  })
+
+  test('6-hour ticks stay on 00/06/12/18 wall-clock time', () => {
+    withBerlin(() => {
+      const ts = ticks(range, 25)
+      expect(tickStep(range.end - range.start, 25)).toBe(6 * HOUR_MS)
+      expect(new Set(ts.map((t) => new Date(t).getHours()))).toEqual(new Set([0, 6, 12, 18]))
+      expect(ts.every((t) => t >= range.start && t <= range.end)).toBe(true)
+      // strictly increasing, no duplicates
+      expect(ts.every((t, i) => i === 0 || t > ts[i - 1]!)).toBe(true)
+    })
+  })
+})
+
+test('clampPanelHeight keeps room for the list', () => {
+  expect(clampPanelHeight(700, 600)).toBe(530)
+  expect(clampPanelHeight(300, 600)).toBe(300)
+  expect(clampPanelHeight(100, 600)).toBe(150)
+  expect(clampPanelHeight(700, 100)).toBe(150)
+})
+
+test('ciRunTiming: active statuses of GitHub, GitLab and Gitea runs', () => {
+  const base = { conclusion: null, startedAt: '2026-12-15T10:00:00Z', updatedAt: '2026-12-15T10:05:00Z', completedAt: null }
+  expect(ciRunTiming({ ...base, status: 'IN_PROGRESS' }).status).toBe('running')
+  expect(ciRunTiming({ ...base, status: 'running' }).status).toBe('running')
+  expect(ciRunTiming({ ...base, status: 'created' }).status).toBe('queued')
+  expect(ciRunTiming({ ...base, status: 'preparing' }).status).toBe('queued')
+  expect(ciRunTiming({ ...base, status: 'queued' }).endTimestamp).toBeNull()
+  const done = ciRunTiming({ ...base, status: 'COMPLETED', conclusion: 'FAILURE' })
+  expect([done.status, done.tone, done.endTimestamp]).toEqual(['done', 'danger', '2026-12-15T10:05:00Z'])
 })

@@ -800,6 +800,7 @@ function DashboardPage() {
             snapshot={activitySnapshot}
             isLoading={activityQuery.isLoading}
             isServerMirror={isServerMirror}
+            mirrorKnown={Boolean(snapshot)}
             showBots={showBots}
             onToggleBots={() => updateSearch({ bots: !showBots || undefined })}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}

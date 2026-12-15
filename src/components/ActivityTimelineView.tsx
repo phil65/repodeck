@@ -33,6 +33,7 @@ import {
   OTHER_LANE,
   RANGE_MS,
   buildLanes,
+  clampPanelHeight,
   filterItemsInWindow,
   formatDuration,
   runningNow,
@@ -56,6 +57,8 @@ interface ActivityTimelineViewProps {
   snapshot: ActivitySnapshot | undefined
   isLoading: boolean
   isServerMirror: boolean
+  /** False until the dashboard snapshot says whether this is a mirror */
+  mirrorKnown: boolean
   showBots: boolean
   onToggleBots: () => void
   onSelectRepo: (repoKey: string) => void
@@ -444,6 +447,7 @@ export function ActivityTimelineView({
   snapshot,
   isLoading,
   isServerMirror,
+  mirrorKnown,
   showBots,
   onToggleBots,
   onSelectRepo,
@@ -479,7 +483,10 @@ export function ActivityTimelineView({
   // Linking state
   const [hovered, setHovered] = useState<{ id: string; from: 'timeline' | 'list' } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [focusId, setFocusId] = useState<string | null>(null)
+  /** Scroll requests: `seq` makes a repeated request for the same item count again */
+  const [focus, setFocus] = useState<{ id: string; seq: number } | null>(null)
+  const [reveal, setReveal] = useState<{ id: string; seq: number } | null>(null)
+  const seq = useRef(0)
   const [popover, setPopover] = useState<{ item: ActivityItem; x: number; y: number } | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
 
@@ -509,15 +516,28 @@ export function ActivityTimelineView({
   }, [])
   const labelWidth = rootWidth < 720 ? 104 : rootWidth < 1100 ? 140 : 176
 
+  // Room for timeline + list below the panel's top (minus the handle): a saved height from a
+  // taller window must not crush the list
+  const [panelRoom, setPanelRoom] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const root = rootRef.current?.getBoundingClientRect()
+    const panel = panelRef.current?.getBoundingClientRect()
+    if (!root || !panel) return
+    const room = Math.round(root.bottom - panel.top - 20)
+    if (panelRoom === null || Math.abs(room - panelRoom) > 1) setPanelRoom(room)
+  })
+  const panelHeight =
+    tlHeight === null ? null : panelRoom === null ? tlHeight : clampPanelHeight(tlHeight, panelRoom)
+
   // Local sources (sessions, worktrees, evals): local instance only
   const localQuery = useQuery({
     queryKey: ['activity-local'],
     queryFn: () => getLocalActivity(),
-    enabled: !isServerMirror,
+    enabled: mirrorKnown && !isServerMirror,
     refetchInterval: following ? 20_000 : 60_000,
     staleTime: 10_000,
   })
-  const local = isServerMirror ? undefined : localQuery.data
+  const local = mirrorKnown && !isServerMirror ? localQuery.data : undefined
 
   const filteredRepoKeySet = useMemo(() => new Set(repos.map((r) => r.key)), [repos])
   const allRepoByKey = useMemo(() => new Map(allRepos.map((r) => [r.key, r])), [allRepos])
@@ -630,24 +650,34 @@ export function ActivityTimelineView({
     scrollChildIntoView(listRef.current, row ?? null)
   }, [hovered, listCollapsed])
 
-  const revealInList = (id: string) => {
-    const idx = windowEvents.findIndex((e) => e.id === id)
-    if (idx >= visibleLimit) setVisibleLimit(idx + 20)
-    requestAnimationFrame(() => {
-      const row = listRef.current?.querySelector(`[data-row-id="${CSS.escape(id)}"]`)
-      scrollChildIntoView(listRef.current, row ?? null, 60)
-    })
-  }
+  const revealInList = (id: string) => setReveal({ id, seq: ++seq.current })
+
+  // Runs after the commit that applied the new window / filter: the row exists by then, or the
+  // list grows to it first and this runs again
+  useEffect(() => {
+    if (!reveal || listCollapsed) return
+    const idx = windowEvents.findIndex((e) => e.id === reveal.id)
+    if (idx === -1) return
+    if (idx >= visibleLimit) {
+      setVisibleLimit(idx + 20)
+      return
+    }
+    const row = listRef.current?.querySelector(`[data-row-id="${CSS.escape(reveal.id)}"]`)
+    if (!row) return
+    scrollChildIntoView(listRef.current, row, 60)
+    setReveal(null)
+  }, [reveal, windowEvents, visibleLimit, listCollapsed])
 
   const focusItem = (item: ActivityItem) => {
     const start = item.startTimestamp ? Date.parse(item.startTimestamp) : Date.parse(item.timestamp)
     const span = win.end - win.start
     const needed = Math.min(RANGE_MS, Math.max(span, (now - start) * 1.2))
+    // A kind filter that hides the item would leave nothing to show
+    if (selectedKind !== 'all' && selectedKind !== item.kind) setSelectedKind('all')
     setFollowing(true)
     setWin(followWindow(needed, now))
     setSelectedId(item.id)
-    setFocusId(null)
-    requestAnimationFrame(() => setFocusId(item.id))
+    setFocus({ id: item.id, seq: ++seq.current })
     revealInList(item.id)
   }
 
@@ -656,7 +686,7 @@ export function ActivityTimelineView({
     try {
       const fresh = await getActivitySnapshot({ data: { force: true } })
       queryClient.setQueryData(['activity-snapshot'], fresh)
-      if (!isServerMirror) await localQuery.refetch()
+      if (mirrorKnown && !isServerMirror) await localQuery.refetch()
     } finally {
       setIsRefreshing(false)
     }
@@ -685,7 +715,8 @@ export function ActivityTimelineView({
     if (!panel || !root) return
     const startY = e.clientY
     const startH = panel.getBoundingClientRect().height
-    const maxH = root.getBoundingClientRect().bottom - panel.getBoundingClientRect().top - 12
+    // Same room as `panelRoom`
+    const maxH = root.getBoundingClientRect().bottom - panel.getBoundingClientRect().top - 20
     const target = e.currentTarget as HTMLElement
     target.setPointerCapture(e.pointerId)
     const move = (ev: PointerEvent) => {
@@ -870,7 +901,7 @@ export function ActivityTimelineView({
           <span className="truncate">GitHub feed warning (showing cached data): {snapshot.githubError}</span>
         </div>
       )}
-      {localQuery.error && !isServerMirror && (
+      {localQuery.error && mirrorKnown && !isServerMirror && (
         <div className="flex shrink-0 items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-200">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
           <span className="truncate">Local activity failed: {String((localQuery.error as Error).message ?? localQuery.error)}</span>
@@ -884,7 +915,7 @@ export function ActivityTimelineView({
           'flex min-h-[150px] flex-col overflow-hidden rounded-xl border border-white/8 bg-[#111622]',
           listCollapsed ? 'flex-1' : 'shrink-0',
         )}
-        style={listCollapsed ? undefined : { height: tlHeight ?? '42%' }}
+        style={listCollapsed ? undefined : { height: panelHeight ?? '42%' }}
       >
         <div className="flex h-7 shrink-0 items-center gap-1 border-b border-white/8 px-2 text-[11px]">
           {PRESETS.map((p) => (
@@ -955,7 +986,7 @@ export function ActivityTimelineView({
             labelWidth={labelWidth}
             expanded={expanded}
             highlightIds={highlightIds}
-            focusId={focusId}
+            focus={focus}
             labelOf={labelOf}
             onToggleLane={(key) =>
               setExpanded((prev) => {

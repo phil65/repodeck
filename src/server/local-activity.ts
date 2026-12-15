@@ -11,6 +11,7 @@ import {
   shortenHome,
 } from '../lib/session-meta'
 import { listEvalJobs } from './eval-editor'
+import { runPool } from './workspace'
 import { getEnabledWorkspaceRoots, isServerMirrorMode, listLocalRepoPaths } from './workspaces'
 import type { SessionMeta } from '../lib/session-meta'
 import type { ActivityItem, LocalActivitySnapshot, LocalWorktreeInfo } from '../lib/types'
@@ -50,6 +51,8 @@ interface HeadCacheEntry {
   meta: SessionMeta | null
   /** File size when `meta` was null: read again once it grew */
   size: number
+  /** No metadata in the first HEAD_MAX_BYTES: the head can't change any more, never read again */
+  final: boolean
 }
 const headCache: Map<string, HeadCacheEntry> = ((
   globalThis as { __repodeckSessionHeads?: Map<string, HeadCacheEntry> }
@@ -69,14 +72,16 @@ async function readHead(file: string, bytes: number): Promise<{ text: string; co
 
 async function sessionMeta(file: string, size: number): Promise<SessionMeta | null> {
   const cached = headCache.get(file)
-  if (cached && (cached.meta || cached.size === size)) return cached.meta
+  if (cached && (cached.meta || cached.final || cached.size === size)) return cached.meta
   let meta: SessionMeta | null = null
+  let final = false
   for (const bytes of [HEAD_BYTES, HEAD_MAX_BYTES]) {
     const head = await readHead(file, bytes)
     meta = parseSessionHead(head.text, head.complete)
     if (meta || head.complete) break
+    if (bytes === HEAD_MAX_BYTES) final = true
   }
-  headCache.set(file, { meta, size })
+  headCache.set(file, { meta, size, final })
   return meta
 }
 
@@ -94,35 +99,32 @@ async function listRecentSessionFiles(now: number): Promise<SessionFile[]> {
   } catch {
     return []
   }
-  const out: SessionFile[] = []
-  await Promise.all(
-    dirs.map(async (d) => {
-      const dir = path.join(root, d)
-      let names: string[]
+  const lists = await runPool(dirs, 8, async (d): Promise<SessionFile[]> => {
+    const dir = path.join(root, d)
+    let names: string[]
+    try {
+      names = await fs.readdir(dir)
+    } catch {
+      return []
+    }
+    // Only the top level: sub-agent transcripts live in `<session>/subagents/`
+    const found: SessionFile[] = []
+    for (const n of names) {
+      if (!n.endsWith('.jsonl')) continue
+      const file = path.join(dir, n)
       try {
-        names = await fs.readdir(dir)
+        const st = await fs.stat(file)
+        if (st.isFile() && now - st.mtimeMs <= RANGE_MS) {
+          found.push({ file, size: st.size, mtimeMs: st.mtimeMs })
+        }
       } catch {
-        return
+        // gone meanwhile
       }
-      // Only the top level: sub-agent transcripts live in `<session>/subagents/`
-      await Promise.all(
-        names
-          .filter((n) => n.endsWith('.jsonl'))
-          .map(async (n) => {
-            const file = path.join(dir, n)
-            try {
-              const st = await fs.stat(file)
-              if (st.isFile() && now - st.mtimeMs <= RANGE_MS) {
-                out.push({ file, size: st.size, mtimeMs: st.mtimeMs })
-              }
-            } catch {
-              // gone meanwhile
-            }
-          }),
-      )
-    }),
-  )
-  return out
+    }
+    return found
+  })
+  // Newest first: a session resumed elsewhere is in two files, the newest one counts
+  return lists.flat().sort((a, b) => b.mtimeMs - a.mtimeMs)
 }
 
 function formatSpan(ms: number): string {
@@ -177,42 +179,48 @@ async function worktreeLastChanged(worktreePath: string): Promise<string | null>
   }
 }
 
-async function listWorktrees(repos: { repoKey: string; path: string }[]): Promise<WorktreeRecord[]> {
+async function listWorktrees(
+  repos: { repoKey: string; path: string }[],
+): Promise<{ list: WorktreeRecord[]; failed: number }> {
   const key = repos.map((r) => r.path).join('|')
   if (worktreeCache && worktreeCache.key === key && worktreeCache.expiresAt > Date.now()) {
-    return worktreeCache.list
+    return { list: worktreeCache.list, failed: 0 }
   }
   const home = os.homedir()
-  const lists = await Promise.all(
-    repos.map(async (r) => {
-      try {
-        const { stdout } = await execFileAsync('git', ['-C', r.path, 'worktree', 'list', '--porcelain'], {
-          timeout: 5_000,
-          maxBuffer: 1024 * 1024,
-        })
-        // The first entry is the main working tree
-        const extra = parseWorktreePorcelain(stdout)
-          .slice(1)
-          .filter((w) => !w.bare && !w.prunable)
-        return Promise.all(
-          extra.map(async (w): Promise<WorktreeRecord> => ({
-            repoKey: r.repoKey,
-            name: path.basename(w.path),
-            path: shortenHome(w.path, home),
-            absPath: w.path,
-            branch: w.branch,
-            head: w.head ? w.head.slice(0, 7) : null,
-            lastChangedAt: await worktreeLastChanged(w.path),
-          })),
-        )
-      } catch {
-        return []
-      }
-    }),
-  )
+  let failed = 0
+  const lists = await runPool(repos, 6, async (r): Promise<WorktreeRecord[]> => {
+    let stdout: string
+    try {
+      ;({ stdout } = await execFileAsync('git', ['-C', r.path, 'worktree', 'list', '--porcelain'], {
+        timeout: 5_000,
+        maxBuffer: 1024 * 1024,
+      }))
+    } catch {
+      failed++
+      return []
+    }
+    // The first entry is the main working tree
+    const extra = parseWorktreePorcelain(stdout)
+      .slice(1)
+      .filter((w) => !w.bare && !w.prunable)
+    const out: WorktreeRecord[] = []
+    for (const w of extra) {
+      out.push({
+        repoKey: r.repoKey,
+        name: path.basename(w.path),
+        path: shortenHome(w.path, home),
+        absPath: w.path,
+        branch: w.branch,
+        head: w.head ? w.head.slice(0, 7) : null,
+        lastChangedAt: await worktreeLastChanged(w.path),
+      })
+    }
+    return out
+  })
   const list = lists.flat()
-  worktreeCache = { expiresAt: Date.now() + WORKTREE_TTL_MS, key, list }
-  return list
+  // A listing with failures is used once but not kept: the next poll tries again
+  if (failed === 0) worktreeCache = { expiresAt: Date.now() + WORKTREE_TTL_MS, key, list }
+  return { list, failed }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -226,27 +234,31 @@ export async function collectLocalActivity(): Promise<LocalActivitySnapshot> {
   const [repos, roots] = await Promise.all([listLocalRepoPaths(), getEnabledWorkspaceRoots()])
   const worktreeRoots = worktreeRootsFor(roots)
 
-  const [worktrees, sessionFiles] = await Promise.all([
+  const [listing, sessionFiles] = await Promise.all([
     listWorktrees(repos).catch((err) => {
       errors.push(`worktrees: ${err instanceof Error ? err.message : String(err)}`)
-      return [] as WorktreeRecord[]
+      return { list: [] as WorktreeRecord[], failed: 0 }
     }),
     listRecentSessionFiles(now),
   ])
+  const worktrees = listing.list
+  if (listing.failed > 0) errors.push(`git worktree list failed in ${listing.failed} repo(s)`)
+
+  // Forget files that left the 7 days (or were deleted)
+  const current = new Set(sessionFiles.map((f) => f.file))
+  for (const file of headCache.keys()) if (!current.has(file)) headCache.delete(file)
   const worktreePaths = worktrees.map((w) => ({ repoKey: w.repoKey, path: w.absPath, name: w.name }))
 
   const items: ActivityItem[] = []
 
   // Claude Code sessions
-  const metas = await Promise.all(
-    sessionFiles.map(async (f) => {
-      try {
-        return { f, meta: await sessionMeta(f.file, f.size) }
-      } catch {
-        return { f, meta: null }
-      }
-    }),
-  )
+  const metas = await runPool(sessionFiles, 8, async (f) => {
+    try {
+      return { f, meta: await sessionMeta(f.file, f.size) }
+    } catch {
+      return { f, meta: null }
+    }
+  })
   const seenSessions = new Set<string>()
   for (const { f, meta } of metas) {
     if (!meta) continue

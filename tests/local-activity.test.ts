@@ -58,6 +58,13 @@ beforeEach(async () => {
   await fs.writeFile(old, lines(repo, 'sess-old'))
   const past = new Date(Date.now() - 9 * 24 * 3600_000)
   await fs.utimes(old, past, past)
+  // The same session resumed earlier from the main checkout: older file, must not win
+  const proj2 = path.join(tmp, 'claude', '-x-app-main')
+  await fs.mkdir(proj2, { recursive: true })
+  const resumed = path.join(proj2, 'sess-a.jsonl')
+  await fs.writeFile(resumed, lines(repo, 'sess-a'))
+  const earlier = new Date(Date.now() - 3 * 3600_000)
+  await fs.utimes(resumed, earlier, earlier)
   // Sub-agent transcripts are not sessions
   await fs.writeFile(path.join(proj, 'sess-a', 'subagents', 'agent-1.jsonl'), lines(repo, 'sub'))
 })

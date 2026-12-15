@@ -302,14 +302,51 @@ export function tickStep(span: number, maxTicks: number): number {
   return DAY_MS
 }
 
-/** Tick times in `win`, aligned to local time (`tzOffsetMin` as from `Date#getTimezoneOffset`). */
-export function ticks(win: TimeWindow, maxTicks: number, tzOffsetMin = 0): number[] {
+/**
+ * Tick times in `win` on local wall-clock times (every 6 h: 00, 06, 12, 18), counted per day so
+ * that a DST change doesn't shift them. All steps divide a day.
+ */
+export function ticks(win: TimeWindow, maxTicks: number): number[] {
   const step = tickStep(win.end - win.start, maxTicks)
-  const off = -tzOffsetMin * MINUTE_MS
-  const first = Math.ceil((win.start + off) / step) * step - off
+  if (step >= DAY_MS) return localMidnights(win)
+  const stepMin = step / MINUTE_MS
   const out: number[] = []
-  for (let t = first; t <= win.end; t += step) out.push(t)
+  const day = new Date(win.start)
+  day.setHours(0, 0, 0, 0)
+  // Start a day early: the window may begin in the last hour of a day
+  day.setDate(day.getDate() - 1)
+  for (let guard = 0; guard < 20 && day.getTime() <= win.end; guard++) {
+    for (let m = 0; m < 24 * 60; m += stepMin) {
+      const d = new Date(day)
+      d.setHours(0, m, 0, 0)
+      const t = d.getTime()
+      // Keep each wall-clock time once (a DST change can map two of them to one instant)
+      if (t >= win.start && t <= win.end && out[out.length - 1] !== t) out.push(t)
+    }
+    day.setDate(day.getDate() + 1)
+  }
   return out
+}
+
+/** Local midnights in `range`, by calendar day (a DST day has 23 or 25 hours). */
+export function localMidnights(range: TimeWindow): number[] {
+  const d = new Date(range.start)
+  d.setHours(0, 0, 0, 0)
+  if (d.getTime() < range.start) d.setDate(d.getDate() + 1)
+  const out: number[] = []
+  for (let guard = 0; guard < 400 && d.getTime() <= range.end; guard++) {
+    out.push(d.getTime())
+    d.setDate(d.getDate() + 1)
+  }
+  return out
+}
+
+/**
+ * Height of the timeline panel: what the user dragged to, but never so tall that the list below
+ * gets less than `minList` px, and never under `min`.
+ */
+export function clampPanelHeight(height: number, available: number, min = 150, minList = 70): number {
+  return Math.max(min, Math.min(height, available - minList))
 }
 
 /** `45s`, `14m`, `2h 5m`, `3d 4h` */

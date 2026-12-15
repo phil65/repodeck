@@ -3,6 +3,7 @@ import { readCache, writeCache } from './cache'
 import { collectDashboardSnapshot } from './collector'
 import { getGithubToken } from './github'
 import { loadAgentRuns } from './runners'
+import { runPool } from './workspace'
 import type {
   ActivityCommitItem,
   ActivityItem,
@@ -162,7 +163,21 @@ async function fetchGithubWorkflowRuns(
   }
 }
 
-const ACTIVE_CI_STATUSES = new Set(['in_progress', 'queued', 'waiting', 'requested', 'pending'])
+/** Statuses of a run that is not finished: GitHub Actions, GitLab, Gitea / Forgejo */
+const ACTIVE_CI_STATUSES = new Set([
+  'in_progress',
+  'running',
+  'queued',
+  'waiting',
+  'requested',
+  'pending',
+  'created',
+  'preparing',
+  'waiting_for_resource',
+  'scheduled',
+  'blocked',
+])
+const QUEUED_CI_STATUSES = new Set(['queued', 'waiting', 'requested', 'pending', 'created', 'preparing', 'waiting_for_resource', 'scheduled', 'blocked'])
 
 /** Tone, status and duration of a CI run from its status/conclusion and times. */
 export function ciRunTiming(input: {
@@ -186,7 +201,7 @@ export function ciRunTiming(input: {
   return {
     tone,
     action: conclusion ? `workflow ${conclusion}` : `workflow ${status}`,
-    status: active ? (status === 'in_progress' ? 'running' : 'queued') : 'done',
+    status: active ? (QUEUED_CI_STATUSES.has(status) ? 'queued' : 'running') : 'done',
     startTimestamp: input.startedAt || null,
     endTimestamp: active ? null : input.completedAt || input.updatedAt,
   }
@@ -625,18 +640,11 @@ export async function collectActivitySnapshot(opts?: {
     .sort((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''))
     .slice(0, MAX_RUN_REPOS)
   // A few at a time: many parallel requests time out on a busy machine
-  const runResults: Array<{ r: RepoRecord; runs: RawWorkflowRun[] | null; error: string | null }> = []
-  let nextRepo = 0
-  await Promise.all(
-    Array.from({ length: Math.min(6, runRepos.length) }, async () => {
-      while (nextRepo < runRepos.length) {
-        const r = runRepos[nextRepo++]!
-        const acc = accounts.find((a) => a.id === r.accountId)
-        const token = resolveAccountToken(acc?.tokenEnv) ?? defaultGithubToken
-        runResults.push({ r, ...(await fetchGithubWorkflowRuns(r.fullName, token, force)) })
-      }
-    }),
-  )
+  const runResults = await runPool(runRepos, 6, async (r) => {
+    const acc = accounts.find((a) => a.id === r.accountId)
+    const token = resolveAccountToken(acc?.tokenEnv) ?? defaultGithubToken
+    return { r, ...(await fetchGithubWorkflowRuns(r.fullName, token, force)) }
+  })
   for (const { r, runs, error } of runResults) {
     if (error) errors.push(error)
     for (const run of runs ?? []) {

@@ -5,6 +5,7 @@ import {
   RANGE_MS,
   densityBins,
   formatDuration,
+  localMidnights,
   packRows,
   panWindow,
   ticks,
@@ -282,7 +283,8 @@ export interface TimelineLanesProps {
   labelWidth: number
   expanded: ReadonlySet<string>
   highlightIds: Set<string>
-  focusId: string | null
+  /** Scroll this item's mark into view; a new `seq` asks again */
+  focus: { id: string; seq: number } | null
   labelOf: (repoKey: string) => string
   onToggleLane: (key: string) => void
   onWindowChange: (win: TimeWindow) => void
@@ -302,7 +304,7 @@ export function TimelineLanes(props: TimelineLanesProps) {
     labelWidth,
     expanded,
     highlightIds,
-    focusId,
+    focus,
     labelOf,
     onToggleLane,
     onWindowChange,
@@ -316,6 +318,7 @@ export function TimelineLanes(props: TimelineLanesProps) {
   const [showQuiet, setShowQuiet] = useState(false)
   const drag = useRef<{ x0: number; win0: TimeWindow; moved: boolean; id: number } | null>(null)
   const justDragged = useRef(false)
+  const [dragging, setDragging] = useState(false)
 
   // Latest values for the native wheel listener
   const live = useRef({ win, bounds, now, following, onWindowChange })
@@ -344,24 +347,22 @@ export function TimelineLanes(props: TimelineLanesProps) {
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
-  // Bring a focused item's lane into view, once per focus
-  const scrolledFocus = useRef<string | null>(null)
+  // Bring a focused item's lane into view, once per focus request (after the commit that renders it)
+  const scrolledFocus = useRef<number | null>(null)
   useEffect(() => {
-    if (!focusId) {
-      scrolledFocus.current = null
-      return
-    }
-    if (scrolledFocus.current === focusId) return
-    const el = scrollRef.current?.querySelector(`[data-entry-id="${CSS.escape(focusId)}"]`)
+    if (!focus || scrolledFocus.current === focus.seq) return
+    const el = scrollRef.current?.querySelector(`[data-entry-id="${CSS.escape(focus.id)}"]`)
     if (!el) return
-    scrolledFocus.current = focusId
+    scrolledFocus.current = focus.seq
     scrollChildIntoView(scrollRef.current, el)
-  }, [focusId, lanes])
+  }, [focus, lanes])
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return
     const plot = axisPlotRef.current?.getBoundingClientRect()
     if (!plot || e.clientX < plot.left) return
+    // A new gesture: whatever the last one left behind no longer applies
+    justDragged.current = false
     drag.current = { x0: e.clientX, win0: win, moved: false, id: e.pointerId }
   }
   const onPointerMove = (e: React.PointerEvent) => {
@@ -373,7 +374,9 @@ export function TimelineLanes(props: TimelineLanesProps) {
     if (!d.moved) {
       if (Math.abs(dx) < 4) return
       d.moved = true
+      setDragging(true)
       setTip(null)
+      onHoverItem(null)
       ;(e.currentTarget as HTMLElement).setPointerCapture(d.id)
     }
     const span = d.win0.end - d.win0.start
@@ -383,8 +386,14 @@ export function TimelineLanes(props: TimelineLanesProps) {
     const d = drag.current
     drag.current = null
     if (d?.moved) {
-      justDragged.current = true
+      setDragging(false)
       ;(e.currentTarget as HTMLElement).releasePointerCapture?.(d.id)
+      // Swallow only the click this release produces (it fires before the timeout); a release
+      // outside the container or a pointercancel produces none
+      justDragged.current = e.type === 'pointerup'
+      setTimeout(() => {
+        justDragged.current = false
+      }, 0)
     }
   }
   const onBackgroundClick = () => {
@@ -416,22 +425,15 @@ export function TimelineLanes(props: TimelineLanesProps) {
   const span = win.end - win.start
   const plotWidth = axisPlotRef.current?.clientWidth ?? 800
   const maxTicks = Math.max(2, Math.floor(plotWidth / 90))
-  const tz = new Date(win.end).getTimezoneOffset()
-  const tickTimes = ticks(win, maxTicks, tz)
+  const tickTimes = ticks(win, maxTicks)
   const step = tickStep(span, maxTicks)
   const nowX = ((now - win.start) / span) * 100
-  const dayLines = useMemo(() => {
-    if (step >= DAY_MS) return []
-    return ticks(win, 400, tz).filter((t) => {
-      const d = new Date(t)
-      return d.getHours() === 0 && d.getMinutes() === 0
-    })
-  }, [win, step, tz])
+  const dayLines = useMemo(() => (step >= DAY_MS ? [] : localMidnights(win)), [win, step])
 
   return (
     <div
       ref={scrollRef}
-      className={cn('relative min-h-0 flex-1 overflow-y-auto overscroll-contain select-none', drag.current?.moved ? 'cursor-grabbing' : 'cursor-grab')}
+      className={cn('relative min-h-0 flex-1 overflow-y-auto overscroll-contain select-none', dragging ? 'cursor-grabbing' : 'cursor-grab')}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -592,13 +594,7 @@ export function TimelineOverview({
   const pct = (t: number) => ((t - range.start) / total) * 100
   const drag = useRef<{ mode: 'move' | 'left' | 'right'; x0: number; win0: TimeWindow } | null>(null)
 
-  const days = useMemo(() => {
-    const out: number[] = []
-    const d = new Date(range.start)
-    d.setHours(24, 0, 0, 0)
-    for (let t = d.getTime(); t < range.end; t += DAY_MS) out.push(t)
-    return out
-  }, [range])
+  const days = useMemo(() => localMidnights(range), [range])
 
   const startDrag = (mode: 'move' | 'left' | 'right') => (e: React.PointerEvent) => {
     if (e.button !== 0) return

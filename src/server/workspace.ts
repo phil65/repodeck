@@ -306,7 +306,8 @@ async function inspectLocalGit(repoPath: string, folderName: string): Promise<Lo
   }
 }
 
-async function runPool<T, R>(
+/** Runs `worker` over `items`, at most `concurrency` at a time; results in input order. */
+export async function runPool<T, R>(
   items: T[],
   concurrency: number,
   worker: (item: T) => Promise<R>,
