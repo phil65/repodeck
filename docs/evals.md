@@ -65,6 +65,34 @@ In the command and arguments of servers and agents, `./` and `../` are relative 
 `{ id: local, command: bun, args: [../dist/cli.js, mcp] }` tests a local build. Give every build its
 own `id`.
 
+**Overrides** ([schema](../schema/eval-overrides.schema.json)): would other tool texts help? A server
+entry with `overrides: <file>` (relative to the experiment) gives the agent the same server with
+changed texts, without a new build:
+
+```yaml
+servers:
+  - { id: "0.34.0", command: npx, args: [-y, formcad@0.34.0, mcp] }
+  - { id: "0.34.0-texts", command: npx, args: [-y, formcad@0.34.0, mcp], overrides: ./texts.yaml }
+```
+
+```yaml
+# texts.yaml, every field optional
+instructions: "..."          # replaces the server's instructions (initialize)
+tools:
+  build_recipe:
+    description: "..."       # replaces the tool's description
+    params:                  # replace descriptions of top-level inputSchema properties
+      recipe: "..."
+```
+
+The agent starts `scripts/mcp-overrides.ts <file> -- <command> <args>`, a proxy that passes every
+message through and changes only the answers to `initialize` and `tools/list`. A tool or parameter
+the server doesn't have is an error that names it: the server check reports the server as broken
+before any model runs. It changes only these texts: not what a tool returns (a manual a tool hands
+out stays the server's), not nested parameters, not names, schemas or behaviour. Changed texts are
+another experiment (`run` refuses to mix them); a new comment in the file is not. Try a file by hand
+with `bun scripts/mcp-overrides.ts texts.yaml -- <command> <args>` as the MCP server of any client.
+
 **Run** (`run.json`, [schema](../schema/eval-run.schema.json)): versions, answers, tool calls, tokens,
 cost and checks. Beside it are `log.jsonl` with every update and `work/`, the agent's folder.
 

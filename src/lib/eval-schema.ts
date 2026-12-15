@@ -60,6 +60,34 @@ export const evalServerSchema = z.strictObject({
   command: z.string().min(1),
   args: z.array(z.string()).default([]),
   env: z.record(z.string(), z.string()).default({}),
+  overrides: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Overrides file (relative to the experiment): the agent gets the server through a proxy that replaces its instructions and tool descriptions',
+    ),
+})
+
+/**
+ * Texts of an MCP server that an eval replaces without changing the server: its `initialize`
+ * instructions, tool descriptions and descriptions of a tool's top-level parameters.
+ */
+export const evalOverridesSchema = z.strictObject({
+  instructions: z.string().optional().describe("Replaces the server's instructions (initialize)"),
+  tools: z
+    .record(
+      z.string().min(1),
+      z.strictObject({
+        description: z.string().optional().describe("Replaces the tool's description"),
+        params: z
+          .record(z.string().min(1), z.string())
+          .default({})
+          .describe("Replace descriptions of the tool's top-level parameters (inputSchema properties)"),
+      }),
+    )
+    .default({})
+    .describe('By tool name. A tool or parameter the server lacks is an error'),
 })
 
 const agentOptions = {
@@ -180,6 +208,7 @@ export const evalRunSchema = z.object({
 export type EvalCriterion = z.infer<typeof evalCriterionSchema>
 export type EvalTask = z.infer<typeof evalTaskSchema>
 export type EvalServer = z.infer<typeof evalServerSchema>
+export type EvalOverrides = z.infer<typeof evalOverridesSchema>
 export type EvalAgent = z.infer<typeof evalAgentSchema>
 export type EvalExperiment = z.infer<typeof evalExperimentSchema>
 export type EvalCheck = z.infer<typeof evalCheckSchema>

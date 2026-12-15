@@ -11,6 +11,22 @@ export interface ProbedServer {
   tools_hash: string
 }
 
+/** A tool as `tools/list` gives it. */
+export interface McpTool {
+  name: string
+  description?: string
+  inputSchema?: Record<string, unknown>
+  [key: string]: unknown
+}
+
+/** What an agent reads of a server: the texts an overrides file can change, and the rest of the tools. */
+export interface McpServerTexts {
+  name?: string
+  version?: string
+  instructions?: string
+  tools: McpTool[]
+}
+
 type Reply = { id?: unknown; result?: Record<string, unknown>; error?: { message?: string } }
 
 /**
@@ -24,6 +40,21 @@ export async function probeMcpServer(
   signal?: AbortSignal,
   timeoutMs = 180_000,
 ): Promise<ProbedServer> {
+  const { name, version, tools } = await readMcpServer(server, cwd, signal, timeoutMs)
+  return { name, version, tools: tools.map((t) => t.name), tools_hash: hashOf(tools) }
+}
+
+/**
+ * Starts the MCP server once and reads its instructions and full tools (name, description,
+ * inputSchema, ...): the texts to start from when writing an overrides file. Give it the server
+ * as the experiment names it, `./` resolved (`resolveCommand`), not behind the proxy of a plan.
+ */
+export async function readMcpServer(
+  server: EvalServer,
+  cwd: string,
+  signal?: AbortSignal,
+  timeoutMs = 180_000,
+): Promise<McpServerTexts> {
   const child = spawn(server.command, server.args, {
     cwd,
     env: { ...process.env, ...server.env },
@@ -81,19 +112,19 @@ export async function probeMcpServer(
       clientInfo: { name: 'repodeck-evals', version: '1' },
     })
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
-    const tools: { name: string }[] = []
+    const tools: McpTool[] = []
     let cursor: unknown
     do {
       const page = await request('tools/list', cursor ? { cursor } : {})
-      tools.push(...((page.tools as { name: string }[] | undefined) ?? []))
+      tools.push(...((page.tools as McpTool[] | undefined) ?? []))
       cursor = page.nextCursor
     } while (cursor)
     const info = init.serverInfo as { name?: string; version?: string } | undefined
     return {
       name: info?.name,
       version: info?.version,
-      tools: tools.map((t) => t.name),
-      tools_hash: hashOf(tools),
+      instructions: typeof init.instructions === 'string' ? init.instructions : undefined,
+      tools,
     }
   } finally {
     clearTimeout(timer)

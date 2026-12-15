@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 import type { z } from 'zod'
 import {
@@ -9,6 +10,7 @@ import {
   type EvalServer,
   type EvalTask,
   evalExperimentSchema,
+  evalOverridesSchema,
   evalTaskSchema,
 } from '../../lib/eval-schema'
 
@@ -38,7 +40,7 @@ export interface EvalPlan {
   runs: PlannedRun[]
 }
 
-async function readYaml<T extends z.ZodType>(file: string, schema: T): Promise<z.output<T>> {
+export async function readYaml<T extends z.ZodType>(file: string, schema: T): Promise<z.output<T>> {
   let raw: unknown
   try {
     raw = parseYaml(await fs.readFile(file, 'utf8'))
@@ -108,7 +110,7 @@ export async function loadTask(dir: string): Promise<LoadedTask> {
  * Agents and servers start in the run's folder, but `./` and `../` in their command mean files next
  * to the experiment (a local build, an agentpool manifest).
  */
-function resolveCommand<T extends { command: string; args: string[] }>(spec: T, baseDir: string): T {
+export function resolveCommand<T extends { command: string; args: string[] }>(spec: T, baseDir: string): T {
   const full = (s: string) => (/^\.\.?\//.test(s) ? path.resolve(baseDir, s) : s)
   return { ...spec, command: full(spec.command), args: spec.args.map(full) }
 }
@@ -127,6 +129,47 @@ async function fileHashes(
   return contents.flatMap((c) => (c ? [crypto.createHash('sha256').update(c).digest('hex')] : []))
 }
 
+/** `scripts/mcp-overrides.ts`, found upwards from here (this file may be bundled elsewhere). */
+async function overridesProxy(): Promise<string> {
+  let dir = path.dirname(fileURLToPath(import.meta.url))
+  for (;;) {
+    const script = path.join(dir, 'scripts', 'mcp-overrides.ts')
+    if (await fs.stat(script).then(() => true, () => false)) return script
+    const parent = path.dirname(dir)
+    if (parent === dir) throw new Error("can't find RepoDeck's scripts/mcp-overrides.ts")
+    dir = parent
+  }
+}
+
+/**
+ * A server as the agent gets it: with `overrides`, behind the proxy that changes its texts. `hashed`
+ * is what of it goes into the run hash; a server without `overrides` hashes as it always did.
+ */
+async function planServer(server: EvalServer, baseDir: string, experimentFile: string) {
+  const resolved = resolveCommand(server, baseDir)
+  const hashed: unknown[] = [server, ...(await fileHashes(server, baseDir))]
+  if (server.overrides === undefined) return { server: resolved, hashed }
+  const file = path.resolve(baseDir, server.overrides)
+  try {
+    await fs.access(file)
+  } catch {
+    throw new Error(`${experimentFile}: server "${server.id}": no overrides file ${file}`)
+  }
+  // Parsed, so a typo in the format shows now, and a comment or new order is no other experiment
+  hashed.push(await readYaml(file, evalOverridesSchema))
+  // Bun runs the TypeScript proxy; under Node (vite dev) `bun` is on the PATH
+  const runtime = process.versions.bun ? process.execPath : 'bun'
+  return {
+    server: {
+      ...resolved,
+      overrides: file,
+      command: runtime,
+      args: [await overridesProxy(), file, '--', resolved.command, ...resolved.args],
+    },
+    hashed,
+  }
+}
+
 /** Reads an experiment and its tasks, and lists its runs: repeats last, so a first answer comes early. */
 export async function planExperiment(file: string): Promise<EvalPlan> {
   const baseDir = path.dirname(path.resolve(file))
@@ -143,12 +186,7 @@ export async function planExperiment(file: string): Promise<EvalPlan> {
       hash: hashOf(agent, ...(agent.type === 'acp' ? await fileHashes(agent, baseDir) : [])),
     })),
   )
-  const servers = await Promise.all(
-    experiment.servers.map(async (server) => ({
-      server: resolveCommand(server, baseDir),
-      hashed: [server, ...(await fileHashes(server, baseDir))],
-    })),
-  )
+  const servers = await Promise.all(experiment.servers.map((server) => planServer(server, baseDir, file)))
   const runs: PlannedRun[] = []
   for (let repeat = 1; repeat <= experiment.repeats; repeat++) {
     for (const task of tasks) {

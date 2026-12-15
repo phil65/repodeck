@@ -204,6 +204,89 @@ describe('starting an experiment again', () => {
   })
 })
 
+describe('overrides of tool texts', () => {
+  const overrides = (content: unknown) => fs.writeFile(path.join(dir, 'texts.yaml'), stringify(content))
+  const servers = [{ id: 'v1', ...SERVER, overrides: './texts.yaml' }]
+
+  test('the agent gets the server behind the proxy', async () => {
+    await write({})
+    const [plain] = await run()
+    await fs.rm(path.join(dir, 'results'), { recursive: true })
+    await overrides({ instructions: 'Use sub.', tools: { add: { description: 'Sums', params: { a: 'first' } } } })
+    await write({}, { servers })
+    const [r] = await run()
+    expect(r).toMatchObject({ status: 'passed', server: { name: 'fake', tools: ['add', 'sub'] } })
+    expect(r!.server.tools_hash).not.toBe(plain!.server.tools_hash)
+    expect(r!.run_hash).not.toBe(plain!.run_hash)
+    const work = path.join(dir, 'results/e/t/v1/a/1/work')
+    const { params } = JSON.parse(await fs.readFile(path.join(work, 'session.json'), 'utf8'))
+    expect(params.mcpServers[0].args).toEqual([
+      path.resolve(import.meta.dir, '../scripts/mcp-overrides.ts'),
+      path.join(dir, 'texts.yaml'),
+      '--',
+      SERVER.command,
+      ...SERVER.args,
+    ])
+  })
+
+  test('an unknown tool or parameter breaks the server before any agent starts', async () => {
+    for (const [texts, name] of [
+      [{ tools: { ad: { description: 'x' } } }, '"ad"'],
+      [{ tools: { sub: { params: { c: 'x' } } } }, 'tool "sub" has no parameter "c"'],
+    ] as const) {
+      await fs.rm(path.join(dir, 'results'), { recursive: true, force: true })
+      await overrides(texts)
+      await write({}, { servers })
+      const [r] = await run()
+      expect(r).toMatchObject({ status: 'error', stopped: 'error' })
+      expect(r!.error).toContain(name)
+      expect(await fs.readdir(path.join(dir, 'results/e/t/v1/a/1'))).toEqual(['run.json'])
+    }
+  })
+
+  test('changed texts are another experiment, a comment is not', async () => {
+    await overrides({ tools: { add: { description: 'Sums' } } })
+    await write({}, { servers })
+    await run()
+    await fs.appendFile(path.join(dir, 'texts.yaml'), '# a note\n')
+    expect(await run()).toHaveLength(0)
+    await overrides({ tools: { add: { description: 'Adds' } } })
+    await expect(run()).rejects.toThrow('another prompt, limit, server or agent')
+  })
+
+  test('a missing file or a typo in it is named before anything runs', async () => {
+    await write({}, { servers })
+    await expect(planExperiment(file)).rejects.toThrow('no overrides file')
+    await overrides({ tools: { add: { descripton: 'x' } } })
+    await expect(planExperiment(file)).rejects.toThrow(/texts\.yaml.*descripton/s)
+  })
+})
+
+test('the run hash of an experiment without overrides stays as it was', async () => {
+  // Hashes of runs made before overrides existed: they must still count as done
+  await write(
+    {},
+    {
+      servers: [{ id: 'v1', command: 'npx', args: ['-y', 'some-server@1.0', 'mcp'], env: { A: 'b' } }],
+      variants: [
+        { variant_id: 'a', agent: { type: 'claude-code', model: 'haiku' } },
+        { variant_id: 'b', agent: { type: 'acp', command: 'agent', args: ['serve'] } },
+      ],
+    },
+  )
+  await fs.writeFile(
+    path.join(dir, 't', 'task.yaml'),
+    stringify({
+      task_id: 't',
+      description: 'd',
+      initial_prompt: 'one',
+      success_criteria: [{ type: 'run_command', command: 'true', description: 'c' }],
+    }),
+  )
+  const plan = await planExperiment(file)
+  expect(plan.runs.map((r) => r.runHash)).toEqual(['921cfd786ffbffaa', '0a3e2162d5461324'])
+})
+
 test('a typo in a file is named', async () => {
   await write({ run_limits: { max_tool_call: 3 } })
   await expect(planExperiment(file)).rejects.toThrow(/run_limits.*max_tool_call/s)

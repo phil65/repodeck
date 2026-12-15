@@ -1,0 +1,45 @@
+{
+  "$id": "https://raw.githubusercontent.com/phil65/repodeck/main/schema/eval-overrides.schema.json",
+  "title": "MCP server eval: overrides",
+  "description": "Texts of an MCP server that an eval replaces: its instructions, tool and parameter descriptions.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "instructions": {
+      "description": "Replaces the server's instructions (initialize)",
+      "type": "string"
+    },
+    "tools": {
+      "default": {},
+      "description": "By tool name. A tool or parameter the server lacks is an error",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "description": "Replaces the tool's description",
+            "type": "string"
+          },
+          "params": {
+            "default": {},
+            "description": "Replace descriptions of the tool's top-level parameters (inputSchema properties)",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

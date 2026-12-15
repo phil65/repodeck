@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { evalExperimentSchema, evalRunSchema, evalTaskSchema } from '../src/lib/eval-schema'
+import { evalExperimentSchema, evalOverridesSchema, evalRunSchema, evalTaskSchema } from '../src/lib/eval-schema'
 import { repodeckManifestSchema } from '../src/lib/manifest-schema'
 
 const SCHEMAS = [
@@ -26,6 +26,13 @@ const SCHEMAS = [
     title: 'MCP server eval: experiment',
     description: 'Which server versions and agents do which tasks, and how often.',
     schema: evalExperimentSchema,
+    io: 'input',
+  },
+  {
+    file: 'eval-overrides.schema.json',
+    title: 'MCP server eval: overrides',
+    description: "Texts of an MCP server that an eval replaces: its instructions, tool and parameter descriptions.",
+    schema: evalOverridesSchema,
     io: 'input',
   },
   {

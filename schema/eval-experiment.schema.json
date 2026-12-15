@@ -63,6 +63,11 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "overrides": {
+            "description": "Overrides file (relative to the experiment): the agent gets the server through a proxy that replaces its instructions and tool descriptions",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
