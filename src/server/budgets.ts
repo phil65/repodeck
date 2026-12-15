@@ -23,6 +23,7 @@ import {
   BudgetHttpError,
   errorMessageFromBody,
   findBudgetProvider,
+  findBudgetProviderByName,
   scrubSecrets,
   type BudgetProvider,
   type JsonGet,
@@ -85,7 +86,10 @@ export async function saveManualBudgetEntry(
   input: ManualBudgetInput,
   now: Date = new Date(),
 ): Promise<ManualBudgetEntry> {
-  const id = (input.id?.trim() || budgetSlug(input.label ?? '')).slice(0, 60)
+  // A name typed in "Add provider" may be a registry provider ("Black Forest Labs" is `bfl`):
+  // that edits its entry instead of adding a second row that would count twice.
+  const byName = input.id?.trim() ? undefined : findBudgetProviderByName(input.label ?? '')
+  const id = (input.id?.trim() || byName?.id || budgetSlug(input.label ?? '')).slice(0, 60)
   if (!id) throw new Error('A provider needs a name')
   const registry = findBudgetProvider(id)
   if (!registry && !input.label?.trim()) throw new Error('A new provider needs a name')
@@ -210,9 +214,6 @@ export async function getProviderBudgets(opts: BudgetOverviewOptions = {}): Prom
   }
   const env = opts.env ?? process.env
   const now = opts.now ?? new Date()
-  const manual = await listManualBudgetEntries()
-  const manualById = new Map(manual.map((e) => [e.id, e]))
-
   // Which API providers to read, and with which key
   const wanted = new Map<string, string>()
   for (const p of BUDGET_PROVIDERS) {
@@ -221,11 +222,14 @@ export async function getProviderBudgets(opts: BudgetOverviewOptions = {}): Prom
     if (keyEnv) wanted.set(p.id, keyEnv)
   }
 
-  const cached = await readCache<BudgetCache>(CACHE_KEY, BUDGET_TTL_MS)
+  // Freshness per reading (not per cache file): rewriting the file for one new key must not
+  // extend the life of the others.
+  const cached = await readCache<BudgetCache>(CACHE_KEY)
   const fresh = new Map<string, CachedReading>()
-  if (cached?.isFresh && !opts.refresh) {
+  if (cached && !opts.refresh) {
     for (const r of cached.data.readings ?? []) {
-      if (wanted.get(r.providerId) === r.keyEnv) fresh.set(r.providerId, r)
+      const age = now.getTime() - Date.parse(r.checkedAt)
+      if (wanted.get(r.providerId) === r.keyEnv && age >= 0 && age <= BUDGET_TTL_MS) fresh.set(r.providerId, r)
     }
   }
   const toCheck = [...wanted].filter(([id]) => !fresh.has(id))
@@ -236,6 +240,10 @@ export async function getProviderBudgets(opts: BudgetOverviewOptions = {}): Prom
     for (const r of results) fresh.set(r.providerId, r)
     await writeCache<BudgetCache>(CACHE_KEY, { readings: [...fresh.values()] })
   }
+
+  // Read after the provider calls: an entry saved while they ran must not come back stale.
+  const manual = await listManualBudgetEntries()
+  const manualById = new Map(manual.map((e) => [e.id, e]))
 
   const rows: ProviderBudgetRow[] = []
   const knownProviders: ProviderBudgetsResponse['knownProviders'] = []

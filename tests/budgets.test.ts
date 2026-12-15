@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import {
   effectiveBalance,
   formatBudgetAmount,
+  parseAmountInput,
   resolveLowThreshold,
   totalsByCurrency,
 } from '../src/lib/budget-types'
@@ -12,6 +13,8 @@ import {
   BudgetHttpError,
   errorMessageFromBody,
   findBudgetProvider,
+  findBudgetProviderByName,
+  getPages,
   monthStart,
   parseAnthropicCostReport,
   parseBflCredits,
@@ -122,6 +125,22 @@ describe('parsers', () => {
     expect(r).toMatchObject({ currency: 'USD', balance: 200 })
   })
 
+  test('Deepgram: no project or a balance without amount is an error, not $0', () => {
+    expect(() => parseDeepgramBalances([])).toThrow('no project')
+    expect(() => parseDeepgramBalances([{ balances: [{ balance_id: 'a', amt: 5, units: 'usd' }] }])).toThrow()
+    expect(parseDeepgramBalances([{ balances: [] }]).balance).toBe(0)
+  })
+
+  test('cost report paging stops at a bound and says so', async () => {
+    let n = 0
+    const get: JsonGet = async () => ({ data: [], has_more: true, next_page: `p${++n}` })
+    const res = await getPages(get, 'https://x/first', {}, (p) => `https://x/${p}`, 3)
+    expect(res).toMatchObject({ truncated: true })
+    expect(res.pages).toHaveLength(3)
+    const done = await getPages(async () => ({ data: [], has_more: false }), 'https://x', {}, (p) => p)
+    expect(done).toMatchObject({ truncated: false })
+  })
+
   test('fal billing credits; missing block is an error', () => {
     expect(parseFalBilling({ credits: { current_balance: '12.5', currency: 'usd' } })).toMatchObject({
       currency: 'USD',
@@ -186,6 +205,31 @@ describe('secret scrubbing', () => {
     expect(scrubSecrets('bad token tvly-dev-AbCdEf123456789', [])).not.toContain('AbCdEf123456789')
   })
 
+  test('a key across the length cap of a plain-text body never survives, not even in part', async () => {
+    const key = 'dg0123456789abcdef0123456789abcdef01234567'
+    const body = `${'x'.repeat(175)} invalid credentials ${key} ${'y'.repeat(40)}`
+    const get: JsonGet = async () => {
+      throw new BudgetHttpError(401, `HTTP 401: ${errorMessageFromBody(body)}`)
+    }
+    const r = await checkProvider(findBudgetProvider('deepgram')!, 'DEEPGRAM_API_KEY', { DEEPGRAM_API_KEY: key }, get, NOW)
+    for (let i = 0; i + 8 <= key.length; i++) expect(r.error).not.toContain(key.slice(i, i + 8))
+  })
+
+  test('a fragment of a known key (provider cut its own echo) is removed', () => {
+    const out = scrubSecrets(`bad key: ${SECRET.slice(0, 20)}`, [SECRET])
+    expect(out).not.toContain(SECRET.slice(0, 12))
+  })
+
+  test('unknown hex / UUID keys and lowercase bearer are scrubbed', () => {
+    const hex = '0123456789abcdef0123456789abcdef01234567'
+    const uuid = '3f2504e0-4f89-11d3-9a0c-0305e82c3301'
+    const out = scrubSecrets(`key ${hex} id ${uuid} header bearer abc123def456ghi`, [])
+    expect(out).not.toContain(hex)
+    expect(out).not.toContain(uuid)
+    expect(out).not.toContain('abc123def456ghi')
+    expect(scrubSecrets('Invalid API key provided', [])).toBe('Invalid API key provided')
+  })
+
   test('caps the length', () => {
     expect(scrubSecrets('x'.repeat(1000), []).length).toBeLessThanOrEqual(240)
   })
@@ -241,10 +285,23 @@ describe('pure budget logic', () => {
   })
 
   test('low threshold: default for money, none for credits, own value wins', () => {
-    expect(resolveLowThreshold(null, { amount: 1, currency: 'USD', source: 'api' })).toBe(5)
+    expect(resolveLowThreshold(null, { amount: 1, currency: 'USD', source: 'api' })).toBe(2)
     expect(resolveLowThreshold(null, { amount: 1, currency: 'credits', source: 'api' })).toBeNull()
     const manual = { id: 'x', amount: null, currency: 'USD', lowThreshold: 50, enteredAt: '' }
     expect(resolveLowThreshold(manual, null)).toBe(50)
+  })
+
+  test('amount input: thousands separators, decimal comma, ambiguous input rejected', () => {
+    expect(parseAmountInput('')).toEqual({ ok: true, value: null })
+    expect(parseAmountInput('1500')).toEqual({ ok: true, value: 1500 })
+    expect(parseAmountInput('1,500')).toEqual({ ok: true, value: 1500 })
+    expect(parseAmountInput('1,250.50')).toEqual({ ok: true, value: 1250.5 })
+    expect(parseAmountInput('1.250,50')).toEqual({ ok: true, value: 1250.5 })
+    expect(parseAmountInput('12,5')).toEqual({ ok: true, value: 12.5 })
+    expect(parseAmountInput('$10')).toEqual({ ok: true, value: 10 })
+    expect(parseAmountInput('20 EUR')).toEqual({ ok: true, value: 20 })
+    expect(parseAmountInput('1,5,0')).toEqual({ ok: false })
+    expect(parseAmountInput('ten')).toEqual({ ok: false })
   })
 
   test('formatting', () => {
@@ -279,6 +336,15 @@ describe('manual entries', () => {
     expect(await removeManualBudgetEntry('mistral')).toBe(false)
   })
 
+  test('a registry provider typed by its display name edits that provider, no duplicate row', async () => {
+    expect(findBudgetProviderByName('Black Forest Labs')?.id).toBe('bfl')
+    expect(findBudgetProviderByName('google ai studio')?.id).toBe('gemini')
+    expect(findBudgetProviderByName('bfl')?.id).toBe('bfl')
+    const entry = await saveManualBudgetEntry({ label: 'Black Forest Labs', amount: 10, currency: 'USD' }, NOW)
+    expect(entry).toMatchObject({ id: 'bfl', label: null })
+    expect((await listManualBudgetEntries()).map((e) => e.id)).toEqual(['bfl'])
+  })
+
   test('rejects a non-http billing link and a nameless provider', async () => {
     await expect(
       saveManualBudgetEntry({ label: 'X', billingUrl: 'javascript:alert(1)', amount: 1, currency: 'USD' }),
@@ -298,7 +364,7 @@ describe('overview', () => {
   function fakeGet(calls: string[]): JsonGet {
     return async (url) => {
       calls.push(url)
-      if (url.includes('openrouter.ai')) return { data: { total_credits: 10, total_usage: 7 } }
+      if (url.includes('openrouter.ai')) return { data: { total_credits: 10, total_usage: 8.5 } }
       if (url.includes('deepseek')) throw new BudgetHttpError(401, `HTTP 401: Authentication Fails (${env.DEEPSEEK_API_KEY})`)
       throw new Error(`unexpected ${url}`)
     }
@@ -314,8 +380,8 @@ describe('overview', () => {
     expect(calls).toHaveLength(2)
     const byId = Object.fromEntries(res.rows.map((r) => [r.providerId, r]))
 
-    expect(byId.openrouter).toMatchObject({ status: 'ok', low: true, lowThreshold: 5 })
-    expect(byId.openrouter!.effective).toEqual({ amount: 3, currency: 'USD', source: 'api' })
+    expect(byId.openrouter).toMatchObject({ status: 'ok', low: true, lowThreshold: 2 })
+    expect(byId.openrouter!.effective).toEqual({ amount: 1.5, currency: 'USD', source: 'api' })
     expect(byId.deepseek!.status).toBe('error')
     expect(byId.deepseek!.effective?.source).toBe('manual')
     expect(byId.openai).toMatchObject({ status: 'admin_key_needed', keyEnvVars: ['OPENAI_ADMIN_KEY'] })
@@ -324,7 +390,7 @@ describe('overview', () => {
     expect(byId.anthropic).toBeUndefined()
     expect(res.knownProviders.some((p) => p.id === 'anthropic')).toBe(true)
     expect(res.totals).toEqual([
-      { currency: 'USD', amount: 65, providers: 3 },
+      { currency: 'USD', amount: 63.5, providers: 3 },
       { currency: 'EUR', amount: 20, providers: 1 },
     ])
 
@@ -345,6 +411,26 @@ describe('overview', () => {
     await getProviderBudgets({ env, get: fakeGet(calls), now: NOW })
     expect(calls).toHaveLength(2)
     expect(calls[1]).toContain('deepseek')
+  })
+
+  test('cache freshness is per reading: a new key does not extend older readings', async () => {
+    const calls: string[] = []
+    await getProviderBudgets({ env: { OPENROUTER_API_KEY: SECRET }, get: fakeGet(calls), now: NOW })
+    const at25 = new Date(NOW.getTime() + 25 * 60_000)
+    await getProviderBudgets({ env, get: fakeGet(calls), now: at25 })
+    expect(calls).toHaveLength(2) // only DeepSeek was new
+    const at50 = new Date(NOW.getTime() + 50 * 60_000)
+    await getProviderBudgets({ env, get: fakeGet(calls), now: at50 })
+    expect(calls.slice(2)).toEqual([expect.stringContaining('openrouter.ai')])
+  })
+
+  test('an entry saved while the providers are read is in the answer', async () => {
+    const get: JsonGet = async (url) => {
+      await saveManualBudgetEntry({ id: 'mistral', amount: 15, currency: 'EUR' }, NOW)
+      return fakeGet([])(url)
+    }
+    const res = await getProviderBudgets({ env: { OPENROUTER_API_KEY: SECRET }, get, now: NOW })
+    expect(res.rows.find((r) => r.providerId === 'mistral')?.manual?.amount).toBe(15)
   })
 
   test('server mirror: local only, no calls', async () => {

@@ -18,6 +18,8 @@ export interface BudgetReading {
   meaning: string
   /** End of the billing period the numbers belong to, when the API says. */
   periodEnd?: string | null
+  /** Not every page of a cost report was read: `used` is a lower bound. */
+  partial?: boolean
 }
 
 /**
@@ -88,7 +90,7 @@ export interface ProviderBudgetsResponse {
   knownProviders: Array<{ id: string; label: string; billingUrl: string | null }>
 }
 
-export const DEFAULT_LOW_THRESHOLD = 5
+export const DEFAULT_LOW_THRESHOLD = 2
 
 /** ISO 4217 codes are summable; provider units ("credits") are not. */
 export function isMoneyCurrency(currency: string): boolean {
@@ -109,7 +111,7 @@ export function effectiveBalance(
   return null
 }
 
-/** Default threshold: $5-ish for money, none for provider units. */
+/** Default threshold: $2 (owner, 2026-12-15) for money, none for provider units. */
 export function resolveLowThreshold(
   manual: ManualBudgetEntry | null,
   effective: ProviderBudgetRow['effective'],
@@ -159,4 +161,23 @@ export function budgetSlug(name: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 60)
+}
+
+/**
+ * Reads an amount typed by the owner: "1500", "1,500", "1,250.50", "12,5" (decimal comma),
+ * "1.250,50", optional currency sign or code around it. Empty is `null`. Anything else,
+ * or an ambiguous mix, is an error rather than a silent guess.
+ */
+export function parseAmountInput(text: string): { ok: true; value: number | null } | { ok: false } {
+  let t = text.trim().replace(/^[$€£¥]|[$€£¥]$/g, '').replace(/^[A-Za-z]{3}\s+|\s+[A-Za-z]{3}$/g, '')
+  t = t.replace(/[\s\u00a0']/g, '')
+  if (t === '') return { ok: true, value: null }
+  let normalized: string
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) normalized = t.replace(/,/g, '') // 1,500 / 1,250.50
+  else if (/^-?\d{1,3}(\.\d{3})+,\d+$/.test(t)) normalized = t.replace(/\./g, '').replace(',', '.') // 1.250,50
+  else if (/^-?\d+,\d{1,2}$/.test(t)) normalized = t.replace(',', '.') // 12,5 / 12,50
+  else if (/^-?\d+(\.\d+)?$/.test(t)) normalized = t
+  else return { ok: false }
+  const value = Number(normalized)
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false }
 }

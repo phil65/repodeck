@@ -12,12 +12,16 @@ function localOnly() {
   if (isServerMirrorMode()) throw new Error('Provider budgets live on a local RepoDeck only')
 }
 
-/** Reads are allowed on a mirror (the answer says `localOnly`); writes are not. */
-export const getProviderBudgetsFn = createServerFn({ method: 'GET' })
-  .validator(z.object({ refresh: z.boolean().optional() }).optional())
-  .handler(async ({ data }): Promise<ProviderBudgetsResponse> => {
-    return getProviderBudgets({ refresh: Boolean(data?.refresh) })
-  })
+/**
+ * Reads are allowed on a mirror (the answer says `localOnly`); writes are not. GET never
+ * refreshes (cached readings, or a first read of a provider not cached yet): only the POST
+ * below calls every provider again.
+ */
+export const getProviderBudgetsFn = createServerFn({ method: 'GET' }).handler(
+  async (): Promise<ProviderBudgetsResponse> => {
+    return getProviderBudgets({ refresh: false })
+  },
+)
 
 /** POST: it calls every provider's API, so no plain link may trigger it. */
 export const refreshProviderBudgetsFn = createServerFn({ method: 'POST' }).handler(

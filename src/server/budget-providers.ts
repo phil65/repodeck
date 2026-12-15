@@ -5,7 +5,7 @@
  * provider's docs and with one live read-only GET; the parsers below are pure (tested with
  * sample responses). Entries without `api` are manual: the owner types the balance.
  */
-import type { BudgetReading } from '../lib/budget-types'
+import { budgetSlug, type BudgetReading } from '../lib/budget-types'
 
 export class BudgetHttpError extends Error {
   constructor(
@@ -170,13 +170,15 @@ export function parseBflCredits(json: unknown): BudgetReading {
 
 /** Deepgram `GET /v1/projects/{id}/balances`: `{ balances: [{ balance_id, amount, units }] }`. */
 export function parseDeepgramBalances(jsons: unknown[]): BudgetReading {
+  if (jsons.length === 0) throw new Error('Deepgram: the key sees no project')
   const byUnit = new Map<string, number>()
   for (const json of jsons) {
     const balances = obj(json).balances
     if (!Array.isArray(balances)) throw unexpected('Deepgram')
     for (const b of balances.map(obj)) {
       const amount = num(b.amount)
-      if (amount == null) continue
+      // A balance without an amount is a changed shape, not $0.
+      if (amount == null) throw unexpected('Deepgram')
       const unit = (str(b.units) ?? 'usd').toLowerCase()
       byUnit.set(unit, (byUnit.get(unit) ?? 0) + amount)
     }
@@ -282,21 +284,37 @@ export function parseExaCredits(json: unknown): BudgetReading {
 // ---------------------------------------------------------------------------
 // Paging for the cost reports (a month has at most 31 daily buckets: one page, rarely two)
 
-async function getPages(
+const MAX_COST_PAGES = 6
+
+export interface CostPages {
+  pages: unknown[]
+  /** More pages were left unread: the sum is a lower bound. */
+  truncated: boolean
+}
+
+export async function getPages(
   get: JsonGet,
   firstUrl: string,
   headers: Record<string, string>,
   nextUrl: (page: string) => string,
-): Promise<unknown[]> {
+  maxPages = MAX_COST_PAGES,
+): Promise<CostPages> {
   const pages: unknown[] = []
   let url: string | null = firstUrl
-  for (let i = 0; url && i < 4; i++) {
+  while (url) {
+    if (pages.length >= maxPages) return { pages, truncated: true }
     const page = await get(url, headers)
     pages.push(page)
     const next = obj(page)
     url = next.has_more === true && str(next.next_page) ? nextUrl(next.next_page as string) : null
   }
-  return pages
+  return { pages, truncated: false }
+}
+
+function markPartial(reading: BudgetReading, truncated: boolean): BudgetReading {
+  return truncated
+    ? { ...reading, partial: true, meaning: `${reading.meaning}; at least: more pages than read` }
+    : reading
 }
 
 // ---------------------------------------------------------------------------
@@ -382,6 +400,7 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
         const projects = obj(await get('https://api.deepgram.com/v1/projects', headers)).projects
         if (!Array.isArray(projects)) throw unexpected('Deepgram')
         const ids = projects.map((p) => str(obj(p).project_id)).filter((id): id is string => !!id)
+        if (ids.length === 0) throw new Error('Deepgram: the key sees no project')
         const pages = await Promise.all(
           ids.map((id) =>
             get(`https://api.deepgram.com/v1/projects/${encodeURIComponent(id)}/balances`, headers),
@@ -430,8 +449,8 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
       run: async (key, get, now) => {
         const start = Math.floor(monthStart(now).getTime() / 1000)
         const base = `https://api.openai.com/v1/organization/costs?start_time=${start}&bucket_width=1d&limit=31`
-        const pages = await getPages(get, base, bearer(key), (p) => `${base}&page=${encodeURIComponent(p)}`)
-        return parseOpenAICosts(pages)
+        const { pages, truncated } = await getPages(get, base, bearer(key), (p) => `${base}&page=${encodeURIComponent(p)}`)
+        return markPartial(parseOpenAICosts(pages), truncated)
       },
     },
   },
@@ -447,8 +466,8 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
         const start = encodeURIComponent(monthStart(now).toISOString())
         const base = `https://api.anthropic.com/v1/organizations/cost_report?starting_at=${start}&bucket_width=1d&limit=31`
         const headers = { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
-        const pages = await getPages(get, base, headers, (p) => `${base}&page=${encodeURIComponent(p)}`)
-        return parseAnthropicCostReport(pages)
+        const { pages, truncated } = await getPages(get, base, headers, (p) => `${base}&page=${encodeURIComponent(p)}`)
+        return markPartial(parseAnthropicCostReport(pages), truncated)
       },
     },
   },
@@ -488,26 +507,52 @@ export function findBudgetProvider(id: string): BudgetProvider | undefined {
   return BUDGET_PROVIDERS.find((p) => p.id === id)
 }
 
+/** A registry provider by id or display name ("bfl", "Black Forest Labs", "black-forest-labs"). */
+export function findBudgetProviderByName(name: string): BudgetProvider | undefined {
+  const slug = budgetSlug(name)
+  if (!slug) return undefined
+  return BUDGET_PROVIDERS.find((p) => p.id === slug || budgetSlug(p.label) === slug)
+}
+
 // ---------------------------------------------------------------------------
 // Secret scrubbing: provider errors can echo the key
 
-const TOKEN_PATTERNS: RegExp[] = [
-  /\b(Bearer|Token|Key)\s+[A-Za-z0-9._~+/=-]{8,}/g,
-  /\b(sk|rk|pk|sess|xai|gsk|fc|tvly|jina|csk|key|hf|r8|fal)[-_][A-Za-z0-9_-]{12,}/gi,
-  /([?&](?:api_?key|key|token)=)[^&\s"']+/gi,
+/** Token-looking text, replaced even when the exact key is unknown. */
+const TOKEN_PATTERNS: Array<[RegExp, string]> = [
+  // "Bearer x", "token: x", "key=x" (case-insensitive; the value must contain a digit)
+  [/\b(bearer|token|key)(\s*[:=]\s*|\s+)(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,}/gi, '$1$2***'],
+  // Prefixed keys: sk-..., tvly-..., fal_...
+  [/\b(sk|rk|pk|sess|xai|gsk|fc|tvly|jina|csk|key|hf|r8|fal)[-_][A-Za-z0-9_-]{12,}/gi, '***'],
+  // Query parameters
+  [/([?&](?:api_?key|key|token)=)[^&\s"']+/gi, '$1***'],
+  // UUIDs (BFL, Exa keys) and long hex (Deepgram keys)
+  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '***'],
+  [/\b[0-9a-f]{32,}\b/gi, '***'],
+  // Any long run of letters and digits mixed
+  [/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g, '***'],
 ]
 
-/** Removes every known secret value and anything that looks like a token; caps the length. */
+/** Shortest key fragment that counts as a leak when a provider cut its own echo of the key. */
+const MIN_FRAGMENT = 10
+
+/**
+ * Removes every known secret value (also a leading or trailing fragment of one, for a body the
+ * provider cut short) and anything that looks like a token, then caps the length. Scrubbing runs
+ * on the whole text before the cut, so the cut can't split a key.
+ */
 export function scrubSecrets(text: string, secrets: Iterable<string | undefined>, maxLength = 240): string {
   let out = text
   for (const secret of secrets) {
     if (!secret || secret.length < 6) continue
     out = out.split(secret).join('***')
+    for (let len = secret.length - 1; len >= MIN_FRAGMENT; len--) {
+      const head = secret.slice(0, len)
+      const tail = secret.slice(secret.length - len)
+      if (out.includes(head)) out = out.split(head).join('***')
+      if (out.includes(tail)) out = out.split(tail).join('***')
+    }
   }
-  out = out
-    .replace(TOKEN_PATTERNS[0]!, '$1 ***')
-    .replace(TOKEN_PATTERNS[1]!, '***')
-    .replace(TOKEN_PATTERNS[2]!, '$1***')
+  for (const [pattern, replacement] of TOKEN_PATTERNS) out = out.replace(pattern, replacement)
   return out.length > maxLength ? `${out.slice(0, maxLength - 1)}…` : out
 }
 
@@ -522,5 +567,6 @@ export function errorMessageFromBody(body: string): string {
   } catch {
     // not JSON
   }
-  return body.replace(/\s+/g, ' ').trim().slice(0, 200)
+  // Not cut here: scrubSecrets cuts after scrubbing.
+  return body.replace(/\s+/g, ' ').trim()
 }

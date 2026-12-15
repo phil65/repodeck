@@ -20,6 +20,7 @@ import {
 } from '../functions/budgets'
 import {
   formatBudgetAmount,
+  parseAmountInput,
   type BudgetStatus,
   type ProviderBudgetRow,
   type ProviderBudgetsResponse,
@@ -27,6 +28,10 @@ import {
 import { cn, formatRelativeTime } from '../lib/utils'
 
 const QUERY_KEY = ['provider-budgets']
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
 
 const STATUS_META: Record<BudgetStatus, { label: string; className: string }> = {
   ok: { label: 'API', className: 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/25' },
@@ -73,13 +78,6 @@ const EMPTY_DRAFT: EntryDraft = {
   lowThreshold: '',
   note: '',
   isRegistry: false,
-}
-
-function parseOptionalNumber(text: string): number | null {
-  const trimmed = text.trim().replace(',', '.')
-  if (!trimmed) return null
-  const n = Number(trimmed)
-  return Number.isFinite(n) ? n : null
 }
 
 const inputClass =
@@ -177,7 +175,7 @@ function EntryForm({
             inputMode="decimal"
             value={draft.lowThreshold}
             onChange={(e) => onChange({ ...draft, lowThreshold: e.target.value })}
-            placeholder="5"
+            placeholder="2"
             className={cn(inputClass, 'font-mono')}
           />
         </label>
@@ -235,7 +233,12 @@ function BalanceCell({ row }: { row: ProviderBudgetRow }) {
       </div>
       {reading && (reading.used != null || reading.limit != null) && (
         <div className="font-mono text-[11px] text-slate-400">
-          {reading.used != null && <>used {formatBudgetAmount(reading.used, reading.currency)}</>}
+          {reading.used != null && (
+            <>
+              used {reading.partial ? 'at least ' : ''}
+              {formatBudgetAmount(reading.used, reading.currency)}
+            </>
+          )}
           {reading.limit != null && (reading.used != null ? ' of ' : 'of ')}
           {reading.limit != null && formatBudgetAmount(reading.limit, reading.currency)}
         </div>
@@ -283,29 +286,31 @@ export function ProviderBudgetsSection() {
   const queryClient = useQueryClient()
   const budgetsQuery = useQuery({
     queryKey: QUERY_KEY,
-    queryFn: () => getProviderBudgetsFn({ data: { refresh: false } }),
+    queryFn: () => getProviderBudgetsFn(),
     staleTime: 5 * 60_000,
   })
   const data = budgetsQuery.data
   const [draft, setDraft] = useState<EntryDraft | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
 
+  // Refresh refills the server cache, then the list is fetched again (GET reads the manual
+  // entries as they are now): a slow refresh can't put back an entry edited meanwhile.
   const refreshMutation = useMutation({
     mutationFn: () => refreshProviderBudgetsFn(),
-    onSuccess: (next) => queryClient.setQueryData(QUERY_KEY, next),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
   })
 
   const saveMutation = useMutation({
-    mutationFn: (d: EntryDraft) =>
+    mutationFn: ({ d, amount, lowThreshold }: { d: EntryDraft; amount: number | null; lowThreshold: number | null }) =>
       saveBudgetEntryFn({
         data: {
           id: d.id,
           label: d.isRegistry ? null : d.label.trim(),
           billingUrl: d.isRegistry ? null : d.billingUrl.trim() || null,
-          amount: parseOptionalNumber(d.amount),
+          amount,
           currency: d.currency.trim() || 'USD',
           note: d.note.trim() || null,
-          lowThreshold: parseOptionalNumber(d.lowThreshold),
+          lowThreshold,
         },
       }),
     onSuccess: () => {
@@ -328,13 +333,18 @@ export function ProviderBudgetsSection() {
 
   const saveDraft = () => {
     if (!draft) return
-    if (draft.amount.trim() && parseOptionalNumber(draft.amount) === null) {
-      setFormError('The balance must be a number')
+    const amount = parseAmountInput(draft.amount)
+    if (!amount.ok) {
+      setFormError('The balance must be a number, e.g. 1500, 1,500.50 or 12,50')
       return
     }
-    // Picking a registry provider by name in the add form edits that provider's entry.
-    const known = data?.knownProviders.find((p) => p.label.toLowerCase() === draft.label.trim().toLowerCase())
-    saveMutation.mutate(draft.id === null && known ? { ...draft, id: known.id, isRegistry: true } : draft)
+    const threshold = parseAmountInput(draft.lowThreshold)
+    if (!threshold.ok || (threshold.value != null && threshold.value < 0)) {
+      setFormError('"Warn below" must be a number of 0 or more (empty: default)')
+      return
+    }
+    // A registry provider's name typed in the add form edits that provider (resolved on the server).
+    saveMutation.mutate({ d: draft, amount: amount.value, lowThreshold: threshold.value })
   }
 
   // Providers with nothing to show yet (manual, no entry) go into one compact strip.
@@ -382,6 +392,26 @@ export function ProviderBudgetsSection() {
           </div>
         )}
       </div>
+
+      {(refreshMutation.isError || removeMutation.isError) && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <span>
+            {refreshMutation.isError
+              ? `Refresh failed: ${errorText(refreshMutation.error)}`
+              : `Remove failed: ${errorText(removeMutation.error)}`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              refreshMutation.reset()
+              removeMutation.reset()
+            }}
+            className="text-rose-300 hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {budgetsQuery.isLoading ? (
         <div className="flex items-center gap-2 rounded-xl border border-white/8 bg-[#111622] p-6 text-xs text-slate-400">
