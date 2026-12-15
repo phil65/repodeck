@@ -36,6 +36,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "semver": "^7.8.6",
+    "shlens": "^0.3.1",
     "smol-toml": "^1.9.1",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.1.18",

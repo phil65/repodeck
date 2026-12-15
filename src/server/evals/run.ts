@@ -2,8 +2,8 @@ import { appendFileSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { runMetrics } from '../../lib/eval-metrics'
-import { type EvalRun, evalRunSchema } from '../../lib/eval-schema'
+import { digestMetrics } from '../../lib/eval-metrics'
+import type { EvalDigest, EvalRun } from '../../lib/eval-schema'
 import {
   type AdaptiveConfig,
   type CellState,
@@ -14,41 +14,49 @@ import {
 } from '../../lib/eval-stats'
 import { type AgentOutcome, runAgent } from './agent'
 import { runCriterion } from './check'
+import {
+  compactableBytes,
+  compactRun,
+  DIGEST_FILE,
+  makeDigest,
+  readDigest,
+  readFullRun,
+  RUN_FILE,
+  writeDigest,
+} from './digest'
 import { type ProbedServer, probeMcpServer } from './mcp-probe'
 import { type EvalPlan, maxRepeats, type PlannedRun } from './plan'
 
 /** What has to happen for a planned run, given what is on disk. */
 export type RunState = 'run' | 'grade' | 'done' | 'changed'
 
-const RUN_FILE = 'run.json'
 const WORK_DIR = 'work'
 
-export async function readRun(dir: string): Promise<EvalRun | null> {
-  let text: string
-  try {
-    text = await fs.readFile(path.join(dir, RUN_FILE), 'utf8')
-  } catch {
-    return null
-  }
-  return evalRunSchema.parse(JSON.parse(text))
-}
+/** The full run file; null when not run, or compacted (then only its digest is left). */
+export const readRun = readFullRun
 
+/** The run file and its digest, which everything but grading and the conversation view reads. */
 async function writeRun(dir: string, run: EvalRun): Promise<void> {
   const file = path.join(dir, RUN_FILE)
   await fs.writeFile(`${file}.tmp`, `${JSON.stringify(run, null, 2)}\n`)
   await fs.rename(`${file}.tmp`, file)
+  await writeDigest(dir, run)
 }
+
+/** What decides a run's state: its digest has it, so does the run file. */
+type RunRecord = Pick<EvalDigest, 'stopped' | 'run_hash' | 'status' | 'check_hash'> & { compacted_at?: string }
 
 /**
  * Finished runs stay. A run the runner or agent broke is done again, one whose check changed (or
- * broke) is only graded again, and `changed` means the agent would get something else now.
+ * broke) is only graded again, and `changed` means the agent would get something else now. A
+ * compacted run has nothing left to grade: it keeps the verdict of the check it had.
  */
-export function runState(planned: PlannedRun, run: EvalRun | null): RunState {
+export function runState(planned: PlannedRun, run: RunRecord | null): RunState {
   if (!run) return 'run'
   if (run.stopped === 'error') return 'run'
   if (run.run_hash !== planned.runHash) return 'changed'
   if (run.status === 'error' || run.status === 'ungraded') return 'grade'
-  return run.check_hash === planned.task.checkHash ? 'done' : 'grade'
+  return run.check_hash === planned.task.checkHash || run.compacted_at ? 'done' : 'grade'
 }
 
 async function grade(planned: PlannedRun, run: EvalRun): Promise<EvalRun> {
@@ -83,6 +91,7 @@ async function execute(
   await fs.rm(planned.dir, { recursive: true, force: true })
   await fs.mkdir(planned.dir, { recursive: true })
   const startedAt = new Date().toISOString()
+  let workDir: string | undefined
   const record = (outcome: AgentOutcome): EvalRun => ({
     format: 1,
     experiment_id: plan.experiment.experiment_id,
@@ -94,6 +103,7 @@ async function execute(
     check_hash: task.checkHash,
     status: outcome.stopped === 'error' ? 'error' : 'ungraded',
     started_at: startedAt,
+    ...(workDir ? { work_dir: workDir } : {}),
     server: probed instanceof Error ? { tools: [], tools_hash: '' } : probed,
     checks: [],
     ...outcome,
@@ -114,7 +124,7 @@ async function execute(
   }
 
   // Outside the repo and the home folder: no AGENTS.md, task or check above it for the agent to find
-  const workDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-eval-')))
+  workDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-eval-')))
   const logFile = path.join(planned.dir, 'log.jsonl')
   try {
     if (task.task.start) await fs.cp(path.join(task.dir, task.task.start), workDir, { recursive: true })
@@ -142,17 +152,17 @@ async function execute(
   }
 }
 
-/** A planned run and what is on disk for it. */
+/** A planned run and what is on disk for it: its digest (also of a compacted run). */
 export interface RunItem {
   planned: PlannedRun
-  run: EvalRun | null
+  run: EvalDigest | null
   state: RunState
 }
 
 export async function readItems(plan: EvalPlan): Promise<RunItem[]> {
   return Promise.all(
     plan.runs.map(async (planned) => {
-      const run = await readRun(planned.dir)
+      const run = await readDigest(planned.dir)
       return { planned, run, state: runState(planned, run) }
     }),
   )
@@ -185,7 +195,7 @@ export function verdictRun({ planned, run, state }: RunItem): VerdictRun {
     variantId: planned.variantId,
     repeat: planned.repeat,
     state: finished ? run.status : 'open',
-    metrics: finished ? runMetrics(run) : null,
+    metrics: finished ? digestMetrics(run) : null,
   }
 }
 
@@ -236,6 +246,8 @@ export interface RunOptions {
   signal?: AbortSignal
   onStart?: (planned: PlannedRun, state: RunState) => void
   onDone?: (planned: PlannedRun, run: EvalRun) => void
+  /** Something the runner skipped, e.g. compacted runs `regrade` can't grade */
+  onNote?: (note: string) => void
   /** Adaptive repeats: what a round decided, before it starts its runs */
   onRound?: (decisions: RepeatDecision[]) => void
 }
@@ -248,7 +260,17 @@ export interface RunOptions {
  */
 export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): Promise<void> {
   const items = await readItems(plan)
-  if (options.regrade) for (const item of items) if (item.state === 'done') item.state = 'grade'
+  if (options.regrade) {
+    let compacted = 0
+    for (const item of items) {
+      if (item.state !== 'done') continue
+      if (item.run?.compacted_at) compacted++
+      else item.state = 'grade'
+    }
+    if (compacted) {
+      options.onNote?.(`--regrade skips ${compacted} compacted runs: their run files are gone, they keep their verdict`)
+    }
+  }
   const changed = items.filter((t) => t.state === 'changed')
   if (changed.length > 0) {
     throw new Error(
@@ -263,7 +285,13 @@ export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): P
     options.onStart?.(planned, state)
     let result: EvalRun
     if (state === 'grade' && run) {
-      result = await grade(planned, run)
+      const full = await readFullRun(planned.dir)
+      if (!full) {
+        // Compacted in the meantime: nothing to grade
+        options.onNote?.(`${planned.dir}: compacted, can't be graded again`)
+        return
+      }
+      result = await grade(planned, full)
     } else {
       const { server } = planned
       let probed = probes.get(server.id)
@@ -274,8 +302,8 @@ export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): P
       if (options.signal?.aborted) return
       result = await execute(plan, planned, probed, options.signal)
     }
-    item.run = result
-    item.state = runState(planned, result)
+    item.run = makeDigest(result)
+    item.state = runState(planned, item.run)
     options.onDone?.(planned, result)
   }
 
@@ -301,4 +329,50 @@ export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): P
       }
     }
   }
+}
+
+/** A run folder under an experiment's results: `<task>/<server>/<variant>/<repeat>`. */
+async function runDirs(resultsDir: string): Promise<string[]> {
+  const entries = await fs.readdir(resultsDir, { recursive: true, withFileTypes: true }).catch(() => [])
+  const dirs = new Set<string>()
+  for (const e of entries) {
+    if (!e.isFile() || (e.name !== RUN_FILE && e.name !== DIGEST_FILE)) continue
+    if (path.relative(resultsDir, e.parentPath).split(path.sep).length === 4) dirs.add(e.parentPath)
+  }
+  return [...dirs].sort()
+}
+
+export interface CompactCandidate {
+  dir: string
+  digest: EvalDigest
+  /** What compaction frees */
+  bytes: number
+}
+
+/**
+ * Runs whose bulk can go: graded (passed or failed), started more than `olderThanDays` ago, not
+ * compacted yet and not waiting to be graded again. Also runs no longer in the experiment (a server
+ * taken out): they are results too. Broken runs are left alone: the next `run` does them again.
+ */
+export async function compactCandidates(plan: EvalPlan, olderThanDays: number, now = Date.now()): Promise<CompactCandidate[]> {
+  const planned = new Map(plan.runs.map((p) => [path.resolve(p.dir), p]))
+  const cutoff = now - olderThanDays * 86_400_000
+  const out: CompactCandidate[] = []
+  for (const dir of await runDirs(plan.resultsDir)) {
+    const digest = await readDigest(dir).catch(() => null)
+    if (!digest || (digest.status !== 'passed' && digest.status !== 'failed') || digest.stopped === 'error') continue
+    if (Date.parse(digest.started_at) > cutoff) continue
+    const p = planned.get(path.resolve(dir))
+    if (p && runState(p, digest) === 'grade') continue
+    const bytes = await compactableBytes(dir)
+    if (bytes > 0 || !digest.compacted_at) out.push({ dir, digest, bytes })
+  }
+  return out
+}
+
+/** Compacts the candidates; the bytes freed. */
+export async function compactRuns(candidates: readonly CompactCandidate[]): Promise<number> {
+  let freed = 0
+  for (const c of candidates) freed += await compactRun(c.dir)
+  return freed
 }

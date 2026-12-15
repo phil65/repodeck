@@ -199,6 +199,7 @@ export const evalRunSchema = z.object({
   error: z.string().optional(),
   started_at: z.string(),
   duration_ms: z.number().describe("The agent's time, without setup and checks"),
+  work_dir: z.string().optional().describe('The folder the agent worked in (removed after the run; `work/` has a copy)'),
   server: z.object({
     name: z.string().optional(),
     version: z.string().optional(),
@@ -220,6 +221,8 @@ export const evalRunSchema = z.object({
       output: z.string(),
       status: z.string(),
       duration_ms: z.number().optional(),
+      kind: z.string().optional().describe('The ACP tool kind (read, edit, search, execute, ...), when the agent sent one'),
+      locations: z.array(z.string()).optional().describe('Paths the agent said the call touches (ACP locations)'),
     }),
   ),
   usage: usageSchema.nullable().describe('null: the agent reported none'),
@@ -228,6 +231,64 @@ export const evalRunSchema = z.object({
     .nullable()
     .describe('As the agent reports it (with a subscription an estimate); null: unknown, not free'),
   checks: z.array(evalCheckSchema),
+})
+
+/** What a step of a digest did to a file. */
+export const DIGEST_FILE_OPS = ['read', 'search', 'list', 'edit', 'write', 'delete'] as const
+
+const digestStepSchema = z.object({
+  turn: z.number().int(),
+  tool: z.string().describe('Without the server prefix (`build_recipe`, `Read`, `Bash`)'),
+  ok: z.boolean(),
+  error: z.string().optional().describe('First line of a failed call'),
+  code: z.string().optional().describe('Error code of a failed call (`[VALIDATION_ERROR]`), if it had one'),
+  output_chars: z.number().int(),
+  duration_ms: z.number().optional(),
+  summary: z.string().optional().describe('One line: what the call did (a shell command as shlens reads it)'),
+  shell: z.boolean().optional().describe('A shell command'),
+  files: z
+    .array(z.object({ path: z.string().describe('Relative to the run folder where possible'), op: z.enum(DIGEST_FILE_OPS) }))
+    .optional(),
+})
+
+/**
+ * What stays of a run long term (`digest.json`): who ran what, the verdict, cost, and the flow of
+ * tool calls without their inputs and outputs. Everything the results table, the metrics and the
+ * verdicts need is here, so a compacted run (without `run.json`) counts like any other.
+ */
+export const evalDigestSchema = z.object({
+  format: z.literal(1),
+  ...evalRunSchema.pick({
+    experiment_id: true,
+    task_id: true,
+    server_id: true,
+    variant_id: true,
+    repeat: true,
+    run_hash: true,
+    check_hash: true,
+    status: true,
+    stopped: true,
+    error: true,
+    started_at: true,
+    duration_ms: true,
+    agent: true,
+    usage: true,
+    cost_usd: true,
+  }).shape,
+  server: evalRunSchema.shape.server,
+  turns: z.number().int().describe('Requests the agent got an answer to'),
+  checks: z.object({
+    passed: z.number().int(),
+    total: z.number().int(),
+    failed: z
+      .array(z.object({ name: z.string(), detail: z.string().optional() }))
+      .describe('The first failed checks, with a short detail (passed + failed.length < total: more failed)'),
+  }),
+  steps: z.array(digestStepSchema),
+  compacted_at: z
+    .string()
+    .optional()
+    .describe('When run.json, log.jsonl and work/ were deleted: the run cannot be graded again'),
 })
 
 export type EvalCriterion = z.infer<typeof evalCriterionSchema>
@@ -239,3 +300,6 @@ export type EvalExperiment = z.infer<typeof evalExperimentSchema>
 export type EvalCheck = z.infer<typeof evalCheckSchema>
 export type EvalRun = z.infer<typeof evalRunSchema>
 export type EvalUsage = z.infer<typeof usageSchema>
+export type EvalDigest = z.infer<typeof evalDigestSchema>
+export type EvalDigestStep = z.infer<typeof digestStepSchema>
+export type EvalDigestFileOp = (typeof DIGEST_FILE_OPS)[number]

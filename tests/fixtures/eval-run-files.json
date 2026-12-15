@@ -1,0 +1,282 @@
+{
+ "format": 1,
+ "experiment_id": "explore",
+ "task_id": "rename-config",
+ "server_id": "1.0.0",
+ "variant_id": "sonnet",
+ "repeat": 1,
+ "run_hash": "aaaa",
+ "check_hash": "bbbb",
+ "status": "failed",
+ "stopped": "done",
+ "started_at": "2026-12-01T10:00:00.000Z",
+ "duration_ms": 84000,
+ "server": {
+  "name": "demo",
+  "version": "1.0.0",
+  "tools": [
+   "lint"
+  ],
+  "tools_hash": "cccc"
+ },
+ "agent": {
+  "type": "claude-code",
+  "name": "@agentclientprotocol/claude-agent-acp",
+  "version": "0.108.1",
+  "model": "sonnet"
+ },
+ "turns": [
+  {
+   "prompt": "Rename loadConfig to readConfig everywhere",
+   "answer": "Done.",
+   "stopped": "done"
+  },
+  {
+   "prompt": "Fix the lint errors",
+   "answer": "Fixed.",
+   "stopped": "done"
+  }
+ ],
+ "tool_calls": [
+  {
+   "turn": 0,
+   "name": "Glob",
+   "input": {
+    "pattern": "src/**/*.ts",
+    "path": "/tmp/mcp-eval-Xq7Lm2"
+   },
+   "output": "src/index.ts\nsrc/lib/config.ts\nsrc/lib/parse.ts\nsrc/cli.ts",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Read",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/package.json"
+   },
+   "output": "{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}{\"name\":\"demo\"}",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Read",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/index.ts"
+   },
+   "output": "export * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\nexport * from \"./lib/config\"\n",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Grep",
+   "input": {
+    "pattern": "loadConfig",
+    "path": "/tmp/mcp-eval-Xq7Lm2/src",
+    "output_mode": "files_with_matches"
+   },
+   "output": "src/lib/config.ts\nsrc/cli.ts",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Read",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/lib/config.ts"
+   },
+   "output": "export function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\nexport function loadConfig() {}\n",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Bash",
+   "input": {
+    "command": "cat config/default.json | jq .server",
+    "description": "Show server config"
+   },
+   "output": "{\"port\": 8080}",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Read",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/cli.ts"
+   },
+   "output": "import { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\nimport { loadConfig } from \"./lib/config\"\n",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Read",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/lib/config.ts",
+    "offset": 40,
+    "limit": 30
+   },
+   "output": "  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n  return cfg\n",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Edit",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/lib/config.ts",
+    "old_string": "loadConfig",
+    "new_string": "readConfig"
+   },
+   "output": "The file has been updated.",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Bash",
+   "input": {
+    "command": "rg -l loadConfig src | xargs sed -i 's/loadConfig/readConfig/g'",
+    "description": "Rename everywhere"
+   },
+   "output": "",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Bash",
+   "input": {
+    "command": "bun test",
+    "description": "Run tests"
+   },
+   "output": "error: Cannot find module \"./lib/old\"\n1 fail",
+   "status": "failed",
+   "duration_ms": 3400
+  },
+  {
+   "turn": 0,
+   "name": "Read",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/lib/parse.ts"
+   },
+   "output": "import { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\nimport { x } from \"./old\"\n",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Edit",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/lib/parse.ts",
+    "old_string": "./old",
+    "new_string": "./config"
+   },
+   "output": "The file has been updated.",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Write",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/docs/CHANGES.md",
+    "content": "# Changes\n- loadConfig is readConfig\n"
+   },
+   "output": "File created successfully",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 0,
+   "name": "Bash",
+   "input": {
+    "command": "rm build/*.log && mkdir -p build/out && cp src/cli.ts build/out/",
+    "description": "Clean logs"
+   },
+   "output": "",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 1,
+   "name": "mcp__demo__lint",
+   "input": {
+    "files": [
+     "src/lib/config.ts",
+     "src/cli.ts"
+    ],
+    "fix": true
+   },
+   "output": "```\n[LINT_ERROR] src/cli.ts:3 unused import\nmore\n```",
+   "status": "failed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 1,
+   "name": "Bash",
+   "input": {
+    "command": "bun test",
+    "description": "Run tests again"
+   },
+   "output": "12 pass",
+   "status": "completed",
+   "duration_ms": 2900
+  },
+  {
+   "turn": 1,
+   "name": "Read",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/cli.ts"
+   },
+   "output": "x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 1,
+   "name": "Edit",
+   "input": {
+    "file_path": "/tmp/mcp-eval-Xq7Lm2/src/cli.ts",
+    "old_string": "import { y }",
+    "new_string": ""
+   },
+   "output": "The file has been updated.",
+   "status": "completed",
+   "duration_ms": 120
+  },
+  {
+   "turn": 1,
+   "name": "Bash",
+   "input": {
+    "command": "git diff --stat > /tmp/review/diff.txt",
+    "description": "Save diff"
+   },
+   "output": "",
+   "status": "completed",
+   "duration_ms": 120
+  }
+ ],
+ "usage": {
+  "input_tokens": 1200,
+  "output_tokens": 3400,
+  "cached_read_tokens": 80000,
+  "cached_write_tokens": 9000
+ },
+ "cost_usd": 0.21,
+ "checks": [
+  {
+   "name": "tests pass",
+   "pass": true
+  },
+  {
+   "name": "no loadConfig left",
+   "pass": false,
+   "detail": "src/legacy.ts:4 still calls loadConfig\nsecond line"
+  }
+ ]
+}

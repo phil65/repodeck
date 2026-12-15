@@ -197,7 +197,41 @@ another experiment (`run` refuses to mix them); a new comment in the file is not
 with `bun scripts/mcp-overrides.ts texts.yaml -- <command> <args>` as the MCP server of any client.
 
 **Run** (`run.json`, [schema](../schema/eval-run.schema.json)): versions, answers, tool calls, tokens,
-cost and checks. Beside it are `log.jsonl` with every update and `work/`, the agent's folder.
+cost and checks. Beside it are `log.jsonl` with every update, `work/`, the agent's folder, and
+`digest.json` (below).
+
+## Digests and compaction
+
+Most of a run is noise once it is graded. What later comparisons need is small: who ran what, the
+verdict, tokens, cost and time, and the flow of tool calls. `digest.json`
+([schema](../schema/eval-digest.schema.json)) keeps that, about 2 KB a run:
+
+- the run's identity and hashes (so "done", "to grade" and "changed" still work), status, usage,
+  cost, time, the server's version and tool names;
+- the checks: passed of total, and the first 20 failed ones with a short detail;
+- per tool call: the tool, ok or failed (with the error's first line and code, `[VALIDATION_ERROR]`),
+  the size of its answer, a one-line summary and the files it touched (`read`, `search`, `list`,
+  `edit`, `write`, `delete`), relative to the run's folder. Files come from Claude Code's file tools
+  (Read, Edit, Write, Grep, Glob, ...), from the `locations` an ACP agent sends, and from shell
+  commands as [shlens](https://github.com/phil65/shlens) reads them (`rg -l x src | xargs sed -i
+  ...` searches and edits `src`).
+
+The runner writes it with the run file. Runs recorded before get one when first read. The results
+table, the metrics, the verdicts and `eval report` read only digests.
+
+**Compaction** deletes `run.json`, `log.jsonl` and `work/` and keeps `digest.json` (anything else
+in the folder stays). `run` and `report` compact runs started more than 14 days ago
+(`REPODECK_EVAL_KEEP_DAYS`, `0`: never); `bun run eval compact <experiment.yaml>` compacts every
+graded run now (`--older-than <days>`, `--dry-run` lists them and the space freed). Broken runs
+and runs waiting to be graded again are left alone. A compacted run counts as before, but it can't
+be graded again: `--regrade` skips it, and after a changed check it keeps its old verdict. Its run
+panel shows the flow of calls without inputs and outputs, marked "compacted".
+
+**Exploration**: the run panel shows the files a run touched as a tree, with a play button and a
+step scrubber. The current step's files light up (read blue, search and list grey, edit orange,
+write green, delete red); the bar beside a file counts its touches so far. Below the tool chips:
+files touched, files read before the first change, re-reads, and failed shell commands. It works
+from the digest, so it stays after compaction; a run that only used the MCP server has one line.
 
 ## How runs count
 

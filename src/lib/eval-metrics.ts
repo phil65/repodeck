@@ -1,6 +1,6 @@
 /**
  * What a run cost the agent: tool calls, failed calls, tokens, the size of the tool output it read,
- * time and money. Computed from the run file, so runs recorded before these metrics have them too.
+ * time and money. Computed from the run file or its digest, so runs recorded before these metrics have them too.
  * A cell's value is the median of its passed runs: a quick failure must not look efficient.
  */
 
@@ -53,26 +53,41 @@ export function toolName(name: string): string {
   return slash >= 0 ? name.slice(slash + 1) : name
 }
 
+/** What a digest keeps of a run: enough for every metric. */
+export interface DigestMetricsSource {
+  steps: readonly { tool: string; ok: boolean; output_chars: number }[]
+  usage: MetricsSource['usage']
+  duration_ms: number
+  cost_usd: number | null
+}
+
 export function runMetrics(run: MetricsSource): EvalRunMetrics {
+  return digestMetrics({
+    ...run,
+    steps: run.tool_calls.map((c) => ({ tool: toolName(c.name), ok: c.status !== 'failed', output_chars: c.output.length })),
+  })
+}
+
+/** The metrics of a run from its digest (`eval-digest.ts`): the same numbers as from the run file. */
+export function digestMetrics(run: DigestMetricsSource): EvalRunMetrics {
   const byTool = new Map<string, EvalToolUse>()
   let failed = 0
   let chars = 0
-  for (const call of run.tool_calls) {
-    const tool = toolName(call.name)
-    const use = byTool.get(tool) ?? { tool, calls: 0, failed: 0, outputChars: 0 }
+  for (const step of run.steps) {
+    const use = byTool.get(step.tool) ?? { tool: step.tool, calls: 0, failed: 0, outputChars: 0 }
     use.calls++
-    use.outputChars += call.output.length
-    if (call.status === 'failed') {
+    use.outputChars += step.output_chars
+    if (!step.ok) {
       use.failed++
       failed++
     }
-    chars += call.output.length
-    byTool.set(tool, use)
+    chars += step.output_chars
+    byTool.set(step.tool, use)
   }
   const u = run.usage
   return {
     values: {
-      toolCalls: run.tool_calls.length,
+      toolCalls: run.steps.length,
       failedCalls: failed,
       outputTokens: u ? u.output_tokens : null,
       contextTokens: u ? u.input_tokens + u.cached_read_tokens + u.cached_write_tokens : null,

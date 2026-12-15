@@ -58,6 +58,10 @@
       "type": "number",
       "description": "The agent's time, without setup and checks"
     },
+    "work_dir": {
+      "description": "The folder the agent worked in (removed after the run; `work/` has a copy)",
+      "type": "string"
+    },
     "server": {
       "type": "object",
       "properties": {
@@ -151,6 +155,17 @@
           },
           "duration_ms": {
             "type": "number"
+          },
+          "kind": {
+            "description": "The ACP tool kind (read, edit, search, execute, ...), when the agent sent one",
+            "type": "string"
+          },
+          "locations": {
+            "description": "Paths the agent said the call touches (ACP locations)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

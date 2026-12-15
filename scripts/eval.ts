@@ -4,12 +4,14 @@
  *
  *   bun run eval run <experiment.yaml> [--dry-run] [--regrade]
  *   bun run eval report <experiment.yaml>
+ *   bun run eval compact <experiment.yaml> [--dry-run] [--older-than <days>]
  *
  * `run` does what is missing: finished runs stay, broken ones are done again, and runs whose check
- * changed are graded again without the agent.
+ * changed are graded again without the agent. `run` and `report` compact runs older than
+ * `REPODECK_EVAL_KEEP_DAYS` (14, 0: never): only their digest stays.
  */
 import { parseArgs } from 'node:util'
-import { EVAL_METRICS, type EvalMetricKey, formatChange, formatMetric, median, metricCell, runMetrics } from '../src/lib/eval-metrics'
+import { digestMetrics, EVAL_METRICS, type EvalMetricKey, formatChange, formatMetric, median, metricCell } from '../src/lib/eval-metrics'
 import type { EvalRun } from '../src/lib/eval-schema'
 import {
   cellVerdict,
@@ -21,10 +23,13 @@ import {
   taskVerdicts,
   type VerdictRun,
 } from '../src/lib/eval-stats'
+import { keepDays } from '../src/server/evals/digest'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from '../src/server/evals/plan'
 import {
   adaptiveConfig,
   adaptiveSummary,
+  compactCandidates,
+  compactRuns,
   experimentItems,
   readItems,
   type RunItem,
@@ -32,7 +37,8 @@ import {
   verdictRun,
 } from '../src/server/evals/run'
 
-const USAGE = 'usage: eval run <experiment.yaml> [--dry-run] [--regrade] | eval report <experiment.yaml>'
+const USAGE =
+  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>]'
 
 const label = (r: PlannedRun) => `${r.task.task.task_id}  ${r.server.id}  ${r.variantId}  #${r.repeat}`
 const cost = (usd: number | null) => (usd === null ? 'cost unknown' : `$${usd.toFixed(3)}`)
@@ -104,7 +110,7 @@ async function report(file: string) {
           known.length ? `$${known.reduce((a, b) => a + b, 0).toFixed(2)}${known.length < done.length ? ' or more' : ''}` : '',
         ]
         console.log(`  ${variant_id.padEnd(16)} ${server.padEnd(12)} ${notes.filter(Boolean).join(', ')}`)
-        const measured = done.filter((r) => r.status === 'passed').map((r) => runMetrics(r).values)
+        const measured = done.filter((r) => r.status === 'passed').map((r) => digestMetrics(r).values)
         if (measured.length) {
           const m = (key: EvalMetricKey) =>
             formatMetric(key, median(measured.flatMap((v) => (v[key] === null ? [] : [v[key] as number]))))
@@ -151,25 +157,83 @@ function printOutlook(plan: EvalPlan, items: RunItem[]) {
   for (const line of summary.lines) console.log(`  ${line}`)
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`
+  return `${Math.round(bytes / 1e3)} kB`
+}
+
+/** `compact`: every graded run (or those older than `olderThan` days), or the list with `dryRun`. */
+async function compact(plan: EvalPlan, olderThan: number, dryRun: boolean) {
+  const candidates = await compactCandidates(plan, olderThan)
+  const bytes = candidates.reduce((a, c) => a + c.bytes, 0)
+  const age = olderThan > 0 ? ` started more than ${olderThan} days ago` : ''
+  if (candidates.length === 0) {
+    console.log(`nothing to compact${age}`)
+    return
+  }
+  for (const { digest: d, bytes: b } of candidates) {
+    console.log(`${dryRun ? 'would compact' : 'compact'}  ${d.task_id}  ${d.server_id}  ${d.variant_id}  #${d.repeat}  ${d.started_at.slice(0, 10)}  ${formatBytes(b)}`)
+  }
+  if (dryRun) {
+    console.log(`\n${candidates.length} runs${age} would keep only their digest, ${formatBytes(bytes)} freed`)
+    return
+  }
+  const freed = await compactRuns(candidates)
+  console.log(`\n${candidates.length} runs compacted, ${formatBytes(freed)} freed: they count as before, but can't be graded again`)
+}
+
+/** Before `run` and `report`: runs older than the keep days lose all but their digest. */
+async function autoCompact(plan: EvalPlan) {
+  const days = keepDays()
+  if (days === 0) return
+  const candidates = await compactCandidates(plan, days)
+  if (candidates.length === 0) return
+  const freed = await compactRuns(candidates)
+  console.log(
+    `compacted ${candidates.length} runs older than ${days} days (${formatBytes(freed)} freed; REPODECK_EVAL_KEEP_DAYS=0 keeps them whole)`,
+  )
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { 'dry-run': { type: 'boolean' }, regrade: { type: 'boolean' } },
+    options: { 'dry-run': { type: 'boolean' }, regrade: { type: 'boolean' }, 'older-than': { type: 'string' } },
   })
   const [command, file] = positionals
-  if (!file || (command !== 'run' && command !== 'report')) throw new Error(USAGE)
-  if (command === 'report') return report(file)
+  if (!file || (command !== 'run' && command !== 'report' && command !== 'compact')) throw new Error(USAGE)
+  if (command === 'compact') {
+    const olderThan = Number(values['older-than'] ?? 0)
+    if (!Number.isFinite(olderThan) || olderThan < 0) throw new Error('--older-than takes a number of days')
+    return compact(await planExperiment(file), olderThan, Boolean(values['dry-run']))
+  }
+  if (command === 'report') {
+    await autoCompact(await planExperiment(file))
+    return report(file)
+  }
 
   const plan = await planExperiment(file)
   if (values['dry-run']) {
     const items = await readItems(plan)
     for (const item of experimentItems(plan, items)) {
-      // As runExperiment does: --regrade grades finished runs again
-      console.log(`${(item.state === 'done' && values.regrade ? 'grade' : item.state).padEnd(8)} ${label(item.planned)}`)
+      // As runExperiment does: --regrade grades finished runs again, compacted ones can't be
+      const regrade = item.state === 'done' && values.regrade && !item.run?.compacted_at
+      console.log(`${(regrade ? 'grade' : item.state).padEnd(8)} ${label(item.planned)}${item.run?.compacted_at ? '  (compacted)' : ''}`)
     }
+    const compacted = items.filter((i) => i.run?.compacted_at)
+    const staleChecks = compacted.filter((i) => i.run?.check_hash !== i.planned.task.checkHash).length
+    if (compacted.length) {
+      console.log(
+        `\n${compacted.length} runs are compacted${values.regrade ? ': --regrade skips them' : ''}${staleChecks ? `; ${staleChecks} of them keep the verdict of an older check` : ''}`,
+      )
+    }
+    const days = keepDays()
+    const due = days > 0 ? await compactCandidates(plan, days) : []
+    if (due.length) console.log(`${due.length} runs are older than ${days} days: run compacts them (keeps their digest)`)
     if (maxRepeats(plan.experiment) > plan.experiment.repeats) printOutlook(plan, items)
     return
   }
+  await autoCompact(plan)
   const interrupt = new AbortController()
   process.once('SIGINT', () => {
     console.log('\nstopping ...')
@@ -188,6 +252,7 @@ async function main() {
     signal: interrupt.signal,
     onStart: (planned, state) => console.log(`${label(planned)}${state === 'grade' ? '  (grading)' : ''}`),
     onDone: (_planned, run) => printRun(run),
+    onNote: (note) => console.log(note),
     onRound: (decisions) => {
       const adding = decisions.filter((d) => d.add).length
       console.log(

@@ -10,10 +10,11 @@ import type {
   EvalRunSummary,
   EvalServerInfo,
 } from '../lib/eval-results-types'
-import { runMetrics } from '../lib/eval-metrics'
-import type { EvalAgent, EvalRun } from '../lib/eval-schema'
+import { digestMetrics } from '../lib/eval-metrics'
+import type { EvalAgent, EvalDigest } from '../lib/eval-schema'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
-import { adaptiveSummary, experimentItems, readItems, readRun, type RunItem, runState } from './evals/run'
+import { readDigest, readFullRun } from './evals/digest'
+import { adaptiveSummary, experimentItems, readItems, type RunItem, runState } from './evals/run'
 import { getHiddenRepoKeys } from './hidden-repos'
 import { listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
 
@@ -79,7 +80,7 @@ async function resolveExperiment(repoKey: string, file: string): Promise<string>
   return path.join(repoPath, file)
 }
 
-function cellState(planned: PlannedRun, run: EvalRun | null): EvalCellRunState {
+function cellState(planned: PlannedRun, run: EvalDigest | null): EvalCellRunState {
   const state = runState(planned, run)
   if (!run || state === 'run') return run?.status === 'error' ? 'error' : 'missing'
   if (state === 'changed') return 'outdated'
@@ -106,15 +107,16 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
     variantId: p.variantId,
     repeat: p.repeat,
     state: cellState(p, run),
-    checksPassed: run?.checks.filter((c) => c.pass).length ?? 0,
-    checksTotal: run?.checks.length ?? 0,
-    toolCalls: run?.tool_calls.length ?? 0,
+    checksPassed: run?.checks.passed ?? 0,
+    checksTotal: run?.checks.total ?? 0,
+    toolCalls: run?.steps.length ?? 0,
     durationMs: run ? run.duration_ms : null,
     costUsd: run?.cost_usd ?? null,
     stopped: run?.stopped ?? null,
     error: run?.error ?? null,
     startedAt: run?.started_at ?? null,
-    metrics: run ? runMetrics(run) : null,
+    metrics: run ? digestMetrics(run) : null,
+    compacted: Boolean(run?.compacted_at),
   }))
 
   const servers: EvalServerInfo[] = experiment.servers.map((s) => {
@@ -172,8 +174,14 @@ export async function getEvalRunDetail(repoKey: string, file: string, key: EvalR
       r.repeat === key.repeat,
   )
   if (!planned) throw new Error('No such run in this experiment')
-  const run = await readRun(planned.dir)
-  if (!run) throw new Error('This run has not been done yet')
-  const tool_calls = run.tool_calls.map((c) => ({ ...c, input: JSON.stringify(c.input ?? null, null, 2) }))
-  return { run: { ...run, tool_calls }, prompts: [planned.task.task.initial_prompt, ...planned.task.task.turns] }
+  const digest = await readDigest(planned.dir)
+  if (!digest) throw new Error('This run has not been done yet')
+  // Compacted: the digest alone
+  const run = await readFullRun(planned.dir)
+  const tool_calls = run?.tool_calls.map((c) => ({ ...c, input: JSON.stringify(c.input ?? null, null, 2) }))
+  return {
+    digest,
+    run: run && tool_calls ? { ...run, tool_calls } : null,
+    prompts: [planned.task.task.initial_prompt, ...planned.task.task.turns],
+  }
 }

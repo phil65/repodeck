@@ -24,6 +24,7 @@
         "react": "^19.2.0",
         "react-dom": "^19.2.0",
         "semver": "^7.8.6",
+        "shlens": "^0.3.1",
         "smol-toml": "^1.9.1",
         "tailwind-merge": "^3.7.3",
         "tailwindcss": "^4.1.18",
@@ -532,6 +533,8 @@
     "seroval-plugins": ["seroval-plugins@1.6.12", "", { "peerDependencies": { "seroval": "^1.0" } }, "sha512-+reiwp/lYxiyctSrdvX7OQ1YLrcbWYgBiZrhSFL+V43b0/DGRLNVSDyZINbQe+tWplPOI2fw2dPrdv6hcc09kQ=="],
 
     "shell-quote": ["shell-quote@1.12.0", "", {}, "sha512-PcByqNyT/38F2kDNi006HAMRJaULuBzq/FOsw3qdZvX/GA9W/jamDaRskgHjubHiftXK5sIFxLNkvrXUwcof6Q=="],
+
+    "shlens": ["shlens@0.3.1", "", {}, "sha512-dosdqbXLT/9hsMYfwnYn1RK/g/WTTWjTSmgBJ3KunNb3UqVPAnv9nnwXPKrf/cjZiTsbtRRC/Eh0KD00cqlobw=="],
 
     "smol-toml": ["smol-toml@1.9.1", "", {}, "sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ=="],
 

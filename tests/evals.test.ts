@@ -126,7 +126,7 @@ describe('what broke is an error, not a failed task', () => {
     const [r] = await run()
     expect(r!.status).toBe('error')
     expect(r!.error).toContain('boom')
-    expect(await fs.readdir(path.join(dir, 'results/e/t/v1/a/1'))).toEqual(['run.json'])
+    expect((await fs.readdir(path.join(dir, 'results/e/t/v1/a/1'))).sort()).toEqual(['digest.json', 'run.json'])
   })
 
   test('the check crashes or prints no JSON', async () => {
@@ -300,7 +300,7 @@ describe('overrides of tool texts', () => {
       const [r] = await run()
       expect(r).toMatchObject({ status: 'error', stopped: 'error' })
       expect(r!.error).toContain(name)
-      expect(await fs.readdir(path.join(dir, 'results/e/t/v1/a/1'))).toEqual(['run.json'])
+      expect((await fs.readdir(path.join(dir, 'results/e/t/v1/a/1'))).sort()).toEqual(['digest.json', 'run.json'])
     }
   })
 

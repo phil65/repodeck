@@ -207,6 +207,9 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
       timer = setTimeout(() => stop('turn_timeout'), limits.turn_timeout * 1000)
       const started = new Map<string, number>()
       const took = new Map<string, number>()
+      // Not in the collected calls: what a digest needs to know which files a call touched
+      const kinds = new Map<string, string>()
+      const locations = new Map<string, Set<string>>()
       log({ type: 'prompt', turn, text: prompt })
       const summary = await alive(
         client.prompt(session.sessionId, prompt, {
@@ -215,6 +218,12 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
               if (update.cost?.currency === 'USD') out.cost_usd = update.cost.amount
             } else if (update.sessionUpdate === 'tool_call_update') {
               const id = update.toolCallId
+              if (update.kind) kinds.set(id, update.kind)
+              for (const l of update.locations ?? []) {
+                const set = locations.get(id) ?? new Set<string>()
+                set.add(l.path)
+                locations.set(id, set)
+              }
               const now = performance.now()
               if (!started.has(id)) started.set(id, now)
               if (update.status === 'completed' || update.status === 'failed') {
@@ -239,6 +248,8 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
           output: outputText(call),
           status: call.status,
           duration_ms: took.get(call.toolCallId),
+          ...(kinds.has(call.toolCallId) ? { kind: kinds.get(call.toolCallId) } : {}),
+          ...(locations.has(call.toolCallId) ? { locations: [...(locations.get(call.toolCallId) ?? [])] } : {}),
         })
       }
       if (summary.usage) {

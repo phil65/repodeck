@@ -1,5 +1,5 @@
 import type { EvalRunMetrics } from './eval-metrics'
-import type { EvalRun } from './eval-schema'
+import type { EvalDigest, EvalRun } from './eval-schema'
 
 /** An experiment file found in a local repo's `evals/` folder. */
 export interface EvalExperimentRef {
@@ -31,6 +31,8 @@ export interface EvalRunSummary {
   startedAt: string | null
   /** Tool calls, tokens, time, cost (null: not run) */
   metrics: EvalRunMetrics | null
+  /** Only its digest is left (run file, log and work folder deleted) */
+  compacted: boolean
 }
 
 export interface EvalServerInfo {
@@ -74,9 +76,14 @@ export interface EvalAdaptiveState {
 
 /** A run for the browser: a tool's input as JSON text (it can be anything). */
 export interface EvalRunDetail {
-  run: Omit<EvalRun, 'tool_calls'> & {
-    tool_calls: (Omit<EvalRun['tool_calls'][number], 'input'> & { input: string })[]
-  }
+  /** What stays of the run: always there */
+  digest: EvalDigest
+  /** The full run, null when compacted */
+  run:
+    | (Omit<EvalRun, 'tool_calls'> & {
+        tool_calls: (Omit<EvalRun['tool_calls'][number], 'input'> & { input: string })[]
+      })
+    | null
   /** The task as the agent got it */
   prompts: string[]
 }

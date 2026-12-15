@@ -2,7 +2,13 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { evalExperimentSchema, evalOverridesSchema, evalRunSchema, evalTaskSchema } from '../src/lib/eval-schema'
+import {
+  evalDigestSchema,
+  evalExperimentSchema,
+  evalOverridesSchema,
+  evalRunSchema,
+  evalTaskSchema,
+} from '../src/lib/eval-schema'
 import { repodeckManifestSchema } from '../src/lib/manifest-schema'
 
 const SCHEMAS = [
@@ -40,6 +46,13 @@ const SCHEMAS = [
     title: 'MCP server eval: run (run.json)',
     description: 'What happened in one run.',
     schema: evalRunSchema,
+    io: 'output',
+  },
+  {
+    file: 'eval-digest.schema.json',
+    title: 'MCP server eval: run digest (digest.json)',
+    description: 'What stays of a run long term: verdict, cost and the flow of tool calls with the files they touched.',
+    schema: evalDigestSchema,
     io: 'output',
   },
 ] as const

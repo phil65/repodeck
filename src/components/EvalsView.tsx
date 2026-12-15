@@ -37,11 +37,13 @@ import {
   EVAL_METRICS,
   type EvalMetricKey,
   formatChange,
+  digestMetrics,
   formatMetric,
   medianToolMix,
   metricCell,
-  runMetrics,
 } from '../lib/eval-metrics'
+import type { EvalDigest } from '../lib/eval-schema'
+import { Exploration, FlowStatsLine } from './EvalExploration'
 import {
   CLEAR_P,
   cellVerdict,
@@ -119,6 +121,7 @@ function RunDot({ run, selected, onClick }: { run: EvalRunSummary; selected: boo
     run.checksTotal ? `${run.checksPassed}/${run.checksTotal} checks` : null,
     run.stopped && run.stopped !== 'done' ? `stopped: ${run.stopped}` : null,
     run.error ? run.error.split('\n')[0] : null,
+    run.compacted ? 'compacted: digest only' : null,
   ]
     .filter(Boolean)
     .join('\n')
@@ -432,8 +435,8 @@ function Pre({ text }: { text: string }) {
 }
 
 /** Calls, failures and answer size by tool: which tool the agent leaned on, and which filled its context. */
-function ToolUse({ run }: { run: EvalRunDetail['run'] }) {
-  const { tools, values } = runMetrics(run)
+function ToolUse({ digest }: { digest: EvalDigest }) {
+  const { tools, values } = digestMetrics(digest)
   if (tools.length === 0) return null
   return (
     <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
@@ -451,47 +454,93 @@ function ToolUse({ run }: { run: EvalRunDetail['run'] }) {
   )
 }
 
+/** A compacted run's conversation: the flow of its calls, without inputs and outputs. */
+function DigestFlow({ digest, prompts }: { digest: EvalDigest; prompts: string[] }) {
+  return (
+    <>
+      {prompts.map((prompt, turn) => {
+        const steps = digest.steps.filter((s) => s.turn === turn)
+        return (
+          <section key={turn} className="space-y-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              {prompts.length > 1 ? `Request ${turn + 1} of ${prompts.length}` : 'Request'}
+              <span className="ml-2 normal-case text-slate-600">compacted: calls without their inputs and outputs</span>
+            </h3>
+            <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-200">
+              {prompt}
+            </div>
+            {turn >= digest.turns && <div className="text-xs text-slate-500">Not reached.</div>}
+            {steps.length > 0 && (
+              <ol className="space-y-0.5 rounded-lg border border-white/8 bg-[#111622] px-3 py-2 font-mono text-[11px]">
+                {steps.map((s, i) => (
+                  <li key={i} className="flex gap-2">
+                    <span className="shrink-0 text-slate-200">{s.tool}</span>
+                    <span className={cn('shrink-0 text-[10px]', s.ok ? 'text-emerald-400' : 'text-rose-300')}>{s.ok ? 'ok' : 'failed'}</span>
+                    <span className="min-w-0 truncate text-slate-500" title={[s.summary, s.error].filter(Boolean).join('\n')}>
+                      {s.ok ? s.summary : `${s.code ? `[${s.code}] ` : ''}${s.error ?? ''}`}
+                    </span>
+                    <span className="ml-auto shrink-0 text-[10px] text-slate-600">{formatMetric('toolOutputChars', s.output_chars)}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        )
+      })}
+    </>
+  )
+}
+
 function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serverName: string; onClose: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-  const { run, prompts } = detail
-  const failed = run.checks.filter((c) => !c.pass)
-  const passed = run.checks.filter((c) => c.pass)
+  const { digest: d, run, prompts } = detail
+  // The full list when the run file is there, else what the digest kept: the failed ones
+  const failed = run ? run.checks.filter((c) => !c.pass) : d.checks.failed
+  const passed = run?.checks.filter((c) => c.pass) ?? []
   const shortName = (name: string) => name.replace(new RegExp(`^mcp__${serverName}__`), '')
   return (
     <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-3xl flex-col border-l border-white/10 bg-[#0d1119] shadow-2xl">
       <header className="flex items-start justify-between gap-3 border-b border-white/8 px-5 py-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={cn('h-2.5 w-2.5 rounded-full', STATE_STYLE[run.status === 'ungraded' ? 'to-grade' : run.status].dot)} />
+            <span className={cn('h-2.5 w-2.5 rounded-full', STATE_STYLE[d.status === 'ungraded' ? 'to-grade' : d.status].dot)} />
             <span className="font-mono text-sm font-semibold text-white">
-              {run.task_id} · {run.server_id} · {run.variant_id} #{run.repeat}
+              {d.task_id} · {d.server_id} · {d.variant_id} #{d.repeat}
             </span>
-            <span className="text-xs text-slate-400">{run.status}</span>
-            {run.stopped !== 'done' && (
-              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">stopped: {run.stopped}</span>
+            <span className="text-xs text-slate-400">{d.status}</span>
+            {d.stopped !== 'done' && (
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">stopped: {d.stopped}</span>
+            )}
+            {!run && (
+              <span
+                className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+                title={`Compacted${d.compacted_at ? ` ${d.compacted_at.slice(0, 10)}` : ''}: only the digest is left (no inputs, outputs, log or work folder); it can't be graded again`}
+              >
+                compacted
+              </span>
             )}
           </div>
           <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-slate-500">
             <span>
-              {run.agent.name ?? run.agent.type} {run.agent.version}
-              {run.agent.model ? ` · ${run.agent.model}` : ''}
+              {d.agent.name ?? d.agent.type} {d.agent.version}
+              {d.agent.model ? ` · ${d.agent.model}` : ''}
             </span>
             <span>
-              {run.server.name} {run.server.version} · {run.server.tools.length} tools
+              {d.server.name} {d.server.version} · {d.server.tools.length} tools
             </span>
-            <span>{formatSeconds(run.duration_ms)}</span>
-            <span>{run.tool_calls.length} tool calls</span>
-            {run.usage && (
+            <span>{formatSeconds(d.duration_ms)}</span>
+            <span>{d.steps.length} tool calls</span>
+            {d.usage && (
               <span>
-                {run.usage.output_tokens.toLocaleString()} out / {(run.usage.input_tokens + run.usage.cached_read_tokens + run.usage.cached_write_tokens).toLocaleString()} in tokens
+                {d.usage.output_tokens.toLocaleString()} out / {(d.usage.input_tokens + d.usage.cached_read_tokens + d.usage.cached_write_tokens).toLocaleString()} in tokens
               </span>
             )}
-            <span>{formatCost(run.cost_usd)}</span>
-            <span title={run.started_at}>{formatRelativeTime(run.started_at)}</span>
+            <span>{formatCost(d.cost_usd)}</span>
+            <span title={d.started_at}>{formatRelativeTime(d.started_at)}</span>
           </div>
         </div>
         <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white">
@@ -499,19 +548,22 @@ function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serv
         </button>
       </header>
       <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-        <ToolUse run={run} />
-        {run.error && (
+        <div className="space-y-1">
+          <ToolUse digest={d} />
+          <FlowStatsLine steps={d.steps} />
+        </div>
+        {d.error && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
             <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-200">
               <AlertTriangle className="h-3.5 w-3.5" /> Broken: says nothing about the server
             </div>
-            <Pre text={run.error} />
+            <Pre text={run?.error ?? d.error} />
           </div>
         )}
-        {run.checks.length > 0 && (
+        {d.checks.total > 0 && (
           <section className="space-y-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Checks: {passed.length}/{run.checks.length} passed
+              Checks: {d.checks.passed}/{d.checks.total} passed
             </h3>
             {failed.length > 0 && (
               <ul className="space-y-1">
@@ -540,43 +592,46 @@ function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serv
             )}
           </section>
         )}
-        {prompts.map((prompt, turn) => {
-          const answer = run.turns[turn]
-          const calls = run.tool_calls.filter((c) => c.turn === turn)
-          return (
-            <section key={turn} className="space-y-2">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                {prompts.length > 1 ? `Request ${turn + 1} of ${prompts.length}` : 'Request'}
-                {answer && answer.stopped !== 'done' && <span className="ml-2 normal-case text-amber-300">stopped: {answer.stopped}</span>}
-              </h3>
-              <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-200">
-                {prompt}
-              </div>
-              {!answer && <div className="text-xs text-slate-500">Not reached.</div>}
-              {calls.map((c, i) => (
-                <div key={i} className="rounded-lg border border-white/8 bg-[#111622] px-3 py-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <Wrench className="h-3 w-3 text-slate-500" />
-                    <span className="font-mono text-slate-200">{shortName(c.name)}</span>
-                    <span className={cn('font-mono text-[10px]', c.status === 'completed' ? 'text-emerald-400' : 'text-rose-300')}>{c.status}</span>
-                    {c.duration_ms !== undefined && <span className="font-mono text-[10px] text-slate-500">{formatSeconds(c.duration_ms)}</span>}
-                  </div>
-                  <div className="mt-1 space-y-1">
-                    <Folding label="input">
-                      <Pre text={prettyInput(c.input)} />
-                    </Folding>
-                    <Folding label="output" tone={c.status === 'completed' ? undefined : 'text-rose-300'} open={c.status !== 'completed'}>
-                      <Pre text={c.output || '(empty)'} />
-                    </Folding>
-                  </div>
+        {d.steps.length > 0 && <Exploration steps={d.steps} />}
+        {!run && <DigestFlow digest={d} prompts={prompts} />}
+        {run &&
+          prompts.map((prompt, turn) => {
+            const answer = run.turns[turn]
+            const calls = run.tool_calls.filter((c) => c.turn === turn)
+            return (
+              <section key={turn} className="space-y-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  {prompts.length > 1 ? `Request ${turn + 1} of ${prompts.length}` : 'Request'}
+                  {answer && answer.stopped !== 'done' && <span className="ml-2 normal-case text-amber-300">stopped: {answer.stopped}</span>}
+                </h3>
+                <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-200">
+                  {prompt}
                 </div>
-              ))}
-              {answer?.answer && (
-                <div className="rounded-lg border border-white/8 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-300">{answer.answer}</div>
-              )}
-            </section>
-          )
-        })}
+                {!answer && <div className="text-xs text-slate-500">Not reached.</div>}
+                {calls.map((c, i) => (
+                  <div key={i} className="rounded-lg border border-white/8 bg-[#111622] px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <Wrench className="h-3 w-3 text-slate-500" />
+                      <span className="font-mono text-slate-200">{shortName(c.name)}</span>
+                      <span className={cn('font-mono text-[10px]', c.status === 'completed' ? 'text-emerald-400' : 'text-rose-300')}>{c.status}</span>
+                      {c.duration_ms !== undefined && <span className="font-mono text-[10px] text-slate-500">{formatSeconds(c.duration_ms)}</span>}
+                    </div>
+                    <div className="mt-1 space-y-1">
+                      <Folding label="input">
+                        <Pre text={prettyInput(c.input)} />
+                      </Folding>
+                      <Folding label="output" tone={c.status === 'completed' ? undefined : 'text-rose-300'} open={c.status !== 'completed'}>
+                        <Pre text={c.output || '(empty)'} />
+                      </Folding>
+                    </div>
+                  </div>
+                ))}
+                {answer?.answer && (
+                  <div className="rounded-lg border border-white/8 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-300">{answer.answer}</div>
+                )}
+              </section>
+            )
+          })}
       </div>
     </aside>
   )
