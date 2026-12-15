@@ -58,16 +58,18 @@ export interface EvalExperimentResults {
   runs: EvalRunSummary[]
 }
 
-/** Adaptive repeats (`max_repeats`): where they stand. */
+/** Adaptive repeats (`max_repeats`): where they stand, judged on all finished runs. */
 export interface EvalAdaptiveState {
   maxRepeats: number
   watch: string[]
-  /** The repeat the next round adds; null: every cell settled or at max_repeats */
-  nextRepeat: number | null
-  /** Runs the next round has to do */
+  /** Runs the next round starts, once no run is open (missing, broken, to grade) */
   nextRuns: number
-  /** Why: one line per cell that is still unclear */
-  reasons: string[]
+  /** Tasks and agents with an unclear watched verdict: in all, waiting for open runs, at max_repeats */
+  unclear: number
+  waiting: number
+  atMax: number
+  /** One line per task and agent: its watched verdicts and what happens next */
+  lines: string[]
 }
 
 /** A run for the browser: a tool's input as JSON text (it can be anything). */

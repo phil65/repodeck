@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { stringify } from 'yaml'
 import type { EvalRun } from '../src/lib/eval-schema'
 import { planExperiment } from '../src/server/evals/plan'
-import { readRun, runExperiment, runState } from '../src/server/evals/run'
+import { adaptiveDecisions, experimentItems, readItems, readRun, runExperiment, runState } from '../src/server/evals/run'
 
 const FIXTURES = path.join(import.meta.dir, 'fixtures')
 const SERVER = { command: process.execPath, args: [path.join(FIXTURES, 'fake-mcp-server.mjs'), '9.9'] }
@@ -207,22 +207,27 @@ describe('starting an experiment again', () => {
 describe('adaptive repeats', () => {
   const servers = [{ id: 'v1', ...SERVER }, { id: 'v2', ...SERVER }]
 
-  async function rounds(): Promise<{ done: EvalRun[]; rounds: [number, number][] }> {
+  async function rounds(): Promise<{ done: EvalRun[]; rounds: number[] }> {
     const done: EvalRun[] = []
-    const seen: [number, number][] = []
+    const seen: number[] = []
     await runExperiment(await planExperiment(file), {
       onDone: (_p, r) => done.push(r),
-      onRound: (repeat, decisions) => seen.push([repeat, decisions.filter((d) => d.add).length]),
+      onRound: (decisions) => seen.push(decisions.filter((d) => d.add).length),
     })
     return { done, rounds: seen }
   }
 
+  const results = async () => {
+    const plan = await planExperiment(file)
+    return { plan, items: experimentItems(plan, await readItems(plan)) }
+  }
+
   test('settled cells stop at the minimum', async () => {
-    // The fake agent makes the same call every time: the same tool calls on both servers
-    await write({}, { servers, repeats: 2, max_repeats: 5, watch: ['toolCalls'] })
+    // The fake agent reports the same tokens every time, on both servers
+    await write({}, { servers, repeats: 3, max_repeats: 8, watch: ['contextTokens'] })
     const { done, rounds: seen } = await rounds()
-    expect(done.map((r) => [r.server_id, r.repeat])).toEqual([['v1', 1], ['v2', 1], ['v1', 2], ['v2', 2]])
-    expect(seen).toEqual([[3, 0]])
+    expect(done).toHaveLength(6)
+    expect(seen).toEqual([0])
   })
 
   test('unclear cells get one repeat per round on all servers, up to max_repeats', async () => {
@@ -230,11 +235,27 @@ describe('adaptive repeats', () => {
     await write({}, { servers, repeats: 2, max_repeats: 4, watch: ['passes'] })
     const { done, rounds: seen } = await rounds()
     expect(done.map((r) => r.repeat)).toEqual([1, 1, 2, 2, 3, 3, 4, 4])
-    expect(seen).toEqual([[3, 1], [4, 1]])
-    // Done is done: nothing more, and the next start passes the rounds without running anything
-    const again = await rounds()
-    expect(again.done).toHaveLength(0)
-    expect(again.rounds).toEqual([[3, 1], [4, 1]])
+    expect(seen).toEqual([1, 1, 0])
+    // Done is done; the results show all four repeats, nothing missing
+    expect((await rounds()).done).toHaveLength(0)
+    const { plan, items } = await results()
+    expect(items.map((i) => i.planned.repeat).sort()).toEqual([1, 1, 2, 2, 3, 3, 4, 4])
+    const decisions = adaptiveDecisions(plan, items)
+    expect(decisions).toMatchObject([{ repeats: 4, open: 0, unclear: true, add: false }])
+  })
+
+  test('repeats beyond the minimum count, and a broken run of a started round is done again', async () => {
+    await write({}, { servers, repeats: 2, max_repeats: 4, watch: ['passes'] })
+    await rounds()
+    // Fewer repeats now: the existing ones stay part of the experiment
+    await write({}, { servers, repeats: 1, max_repeats: 4, watch: ['passes'] })
+    expect((await results()).items).toHaveLength(8)
+    const broken = path.join(dir, 'results/e/t/v2/a/3')
+    await fs.writeFile(path.join(broken, 'run.json'), JSON.stringify({ ...(await readRun(broken)), stopped: 'error' }))
+    const { plan, items } = await results()
+    expect(items.filter((i) => i.state !== 'done').map((i) => [i.planned.server.id, i.planned.repeat])).toEqual([['v2', 3]])
+    expect(adaptiveDecisions(plan, items)).toMatchObject([{ open: 1, add: false }])
+    expect((await rounds()).done.map((r) => [r.server_id, r.repeat])).toEqual([['v2', 3]])
   })
 
   test('max_repeats below repeats is refused', async () => {

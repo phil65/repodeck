@@ -42,7 +42,11 @@ verdict).
   distribution that is wide for few runs and narrows as runs come in (the usual Bayesian result for
   a mean with unknown spread). Its draws give the change of the typical value (the geometric mean,
   which for such data is close to the median the cell shows). Logs are taken of the value plus one
-  unit (plus $0.0001 for the cost), so zero failed calls work.
+  unit (plus $0.0001 for the cost), so zero failed calls work. Identical runs (5 and 5 calls) don't
+  make the typical value exact: the spread of a side is at least the rounding error of one unit,
+  so ties in few runs stay unclear, and small counts need more runs to be called the same than
+  large ones (always zero failed calls stays unclear: zero in eight runs can't rule out a tenth of
+  a failed call per run).
 - **better / worse**: the probability of that direction is at least 0.95. With less, chance could
   have made the difference: with five runs a side, a 20 % gap in tool calls is often noise.
 - **same**: the change lies within a tolerance with probability at least 0.9: ±10 % for a metric,
@@ -74,16 +78,19 @@ watch: [passes, toolCalls, contextTokens]    # the default: what has to be decid
 ```
 
 After the first `repeats`, `run` goes in rounds: a task and agent whose watched verdicts (each
-server against the first one) are not all better, worse or same gets one more repeat, on all its
-servers, so the runs stay paired by repeat. It stops when every cell is settled or at
-`max_repeats`, and prints why it adds runs (`gearbox/haiku: toolCalls unclear (P 0.71 better),
-+1 repeat (#4)`). `--dry-run` shows where the rounds stand and what the next one would add; the
-Evals tab shows it under the header, and its run button starts the next round when nothing else is
-missing. `watch` takes `passes` and the metric names (`toolCalls`, `failedCalls`, `outputTokens`,
+server against the first one, over all its finished runs) are not all better, worse or same gets
+one more repeat, on all its servers, so the runs stay paired by repeat. Each task and agent goes
+on its own; a round waits until its runs are done (a broken one is done again, a run to grade is
+graded), and it stops when settled or at `max_repeats`. The runner prints why it adds runs
+(`gearbox/haiku: toolCalls unclear (P 0.71 better), +1 repeat (#4)`). `--dry-run` and
+`eval report` show where each task and agent stands and what comes next; the Evals tab shows it
+under the header (hover for the lines), and its run button starts the next round once no run is
+missing or waiting to be graded. `watch` takes `passes` and the metric names (`toolCalls`, `failedCalls`, `outputTokens`,
 `contextTokens`, `toolOutputChars`, `durationMs`, `costUsd`). A pass rate is rarely "same" before
 `max_repeats` (see above): leave `passes` out to stop on the metrics alone. One server alone has
-nothing to compare and gets `repeats`. Repeats beyond `repeats` show on the results page once they
-exist; changing `max_repeats` or `watch` keeps all runs.
+nothing to compare and gets `repeats`. A repeat beyond `repeats` is part of the experiment once one
+of its runs exists, on all servers of its task and agent; changing `repeats`, `max_repeats` or
+`watch` keeps all runs.
 
 
 ## In RepoDeck

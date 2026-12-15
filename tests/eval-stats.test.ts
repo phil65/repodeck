@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { type EvalRunMetrics, runMetrics } from '../src/lib/eval-metrics'
 import {
-  adaptiveOutlook,
   cellVerdict,
   countVerdicts,
   describeDecision,
@@ -68,10 +67,24 @@ describe('a metric (lower is better)', () => {
     expect(metricVerdict([10, 11, 9, 10, 12], [20, 22, 19, 21, 20], 'toolCalls').kind).toBe('worse')
   })
 
-  test('the same behaviour: same, also when nothing scatters', () => {
-    expect(metricVerdict([5, 5, 5, 5, 5], [5, 5, 5], 'toolCalls')).toMatchObject({ kind: 'same', p: 1 })
-    expect(metricVerdict([0, 0, 0], [0, 0], 'failedCalls').kind).toBe('same')
+  test('the same behaviour: same', () => {
+    expect(metricVerdict([5, 5, 5, 5, 5], [5, 5, 5, 5, 5], 'toolCalls').kind).toBe('same')
     expect(metricVerdict([100, 102, 98, 101, 99, 100], [101, 99, 100, 102, 98, 100], 'contextTokens').kind).toBe('same')
+  })
+
+  test('ties in few runs are no proof: the rounding of a unit keeps them uncertain', () => {
+    for (const [base, mine, key] of [
+      [[4, 4], [5, 5], 'toolCalls'],
+      [[0, 0], [1, 1], 'failedCalls'],
+      [[9, 9], [10, 10], 'toolCalls'],
+      [[0, 0], [0, 0], 'failedCalls'],
+    ] as const) {
+      const v = metricVerdict(base, mine, key)
+      expect(v.kind).toBe('unclear')
+      expect(v.interval![1] - v.interval![0]).toBeGreaterThan(0.05)
+    }
+    // [4, 4] against [5, 6] and [5, 5] read alike
+    expect(metricVerdict([4, 4], [5, 6], 'toolCalls').kind).toBe('unclear')
   })
 
   test('scattered runs (formcad gearbox, 4 passed each side): leaning better, not proven', () => {
@@ -96,7 +109,7 @@ describe('a metric (lower is better)', () => {
 
   test('the cost works in dollars, zero included', () => {
     expect(metricVerdict([0.2, 0.25, 0.22], [0.1, 0.11, 0.09], 'costUsd').kind).toBe('better')
-    expect(metricVerdict([0, 0, 0], [0, 0, 0], 'costUsd').kind).toBe('same')
+    expect(metricVerdict([0, 0, 0, 0, 0], [0, 0, 0, 0, 0], 'costUsd').kind).toBe('unclear')
   })
 
   test('the explanation names probabilities, interval and runs', () => {
@@ -118,8 +131,8 @@ describe('cells and tasks', () => {
   })
 
   test('verdicts per task, counted', () => {
-    const base = [1, 2, 3].flatMap((i) => [run('b', i, 'passed', 20, 'x'), run('b', i, 'passed', 5, 'y'), run('b', i, 'failed', 5, 'z')])
-    const mine = [1, 2, 3].flatMap((i) => [run('s', i, 'passed', 10 + (i % 2), 'x'), run('s', i, 'passed', 5, 'y'), run('s', i, 'failed', 5, 'z')])
+    const base = [1, 2, 3].flatMap((i) => [run('b', i, 'passed', 20, 'x'), run('b', i, 'passed', 50, 'y'), run('b', i, 'failed', 5, 'z')])
+    const mine = [1, 2, 3].flatMap((i) => [run('s', i, 'passed', 10 + (i % 2), 'x'), run('s', i, 'passed', 50, 'y'), run('s', i, 'failed', 5, 'z')])
     const verdicts = taskVerdicts(mine, base, 'toolCalls')
     expect(verdicts.get('x')!.kind).toBe('better')
     expect(verdicts.get('y')!.kind).toBe('same')
@@ -129,30 +142,27 @@ describe('cells and tasks', () => {
 })
 
 describe('adaptive repeats', () => {
-  const config = { tasks: ['t'], variants: ['a'], servers: ['b', 's'], watch: ['toolCalls'] as const }
+  const config = { servers: ['b', 's'], watch: ['toolCalls'] as const, maxRepeats: 5 }
+  const cell = (repeats: number, open = 0) => [{ taskId: 't', variantId: 'a', repeats, open }]
+  const scattered = [run('b', 1, 'passed', 9), run('b', 2, 'passed', 20), run('s', 1, 'passed', 8), run('s', 2, 'passed', 15)]
 
   test('a cell gets another repeat while a watched verdict is unclear', () => {
-    const runs = [run('b', 1, 'passed', 9), run('b', 2, 'passed', 20), run('s', 1, 'passed', 8), run('s', 2, 'passed', 15)]
-    const [d] = repeatDecisions(runs, { ...config, watch: ['toolCalls'] }, 3)
-    expect(d!.add).toBe(true)
-    expect(describeDecision(d!, 2)).toMatch(/^t\/a: toolCalls unclear \(P 0\.\d\d (better|worse)\)$/)
+    const [d] = repeatDecisions(scattered, cell(2), config)
+    expect(d).toMatchObject({ unclear: true, add: true, repeats: 2 })
+    expect(describeDecision(d!, config)).toMatch(/^t\/a: toolCalls unclear \(P 0\.\d\d (better|worse)\), \+1 repeat \(#3\)$/)
   })
 
-  test('settled cells get none, and only runs before the repeat count', () => {
-    const same = [1, 2, 3].flatMap((i) => [run('b', i, 'passed', 5), run('s', i, 'passed', 5)])
-    expect(repeatDecisions(same, { ...config, watch: ['toolCalls'] }, 4)[0]!.add).toBe(false)
-    // At repeat 2 only repeat 1 counts: one run a side is too few
-    expect(repeatDecisions(same, { ...config, watch: ['toolCalls'] }, 2)[0]!.add).toBe(true)
+  test('judged on all its runs, also those beyond the minimum', () => {
+    const same = [1, 2, 3, 4].flatMap((i) => [run('b', i, 'passed', 50 + (i % 2)), run('s', i, 'passed', 50 + (i % 2))])
+    const [d] = repeatDecisions(same, cell(4), config)
+    expect(d).toMatchObject({ unclear: false, add: false })
+    expect(describeDecision(d!, config)).toEndWith('settled')
   })
 
-  test('the outlook passes rounds whose runs exist', () => {
-    const scattered = [run('b', 1, 'passed', 9), run('b', 2, 'passed', 20), run('s', 1, 'passed', 8), run('s', 2, 'passed', 15)]
-    const cfg = { ...config, watch: ['toolCalls' as const] }
-    expect(adaptiveOutlook(scattered, cfg, 2, 5)).toMatchObject({ repeat: 3, missing: 2 })
-    const third = [...scattered, run('b', 3, 'passed', 30), run('s', 3, 'passed', 4)]
-    expect(adaptiveOutlook(third, cfg, 2, 5)).toMatchObject({ repeat: 4, missing: 2 })
-    expect(adaptiveOutlook(third, cfg, 2, 3)).toMatchObject({ repeat: null, missing: 0 })
-    const settled = [1, 2].flatMap((i) => [run('b', i, 'passed', 5), run('s', i, 'passed', 5)])
-    expect(adaptiveOutlook(settled, cfg, 2, 5)).toMatchObject({ repeat: null })
+  test('no new round while runs are open, none beyond max_repeats', () => {
+    expect(repeatDecisions(scattered, cell(2, 1), config)[0]).toMatchObject({ unclear: true, add: false })
+    expect(describeDecision(repeatDecisions(scattered, cell(2, 1), config)[0]!, config)).toEndWith('waits for 1 open runs')
+    expect(repeatDecisions(scattered, cell(5), config)[0]).toMatchObject({ unclear: true, add: false })
+    expect(describeDecision(repeatDecisions(scattered, cell(5), config)[0]!, config)).toEndWith('at max_repeats (5)')
   })
 })

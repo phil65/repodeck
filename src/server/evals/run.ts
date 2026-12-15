@@ -4,7 +4,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { runMetrics } from '../../lib/eval-metrics'
 import { type EvalRun, evalRunSchema } from '../../lib/eval-schema'
-import { type AdaptiveConfig, type RepeatDecision, repeatDecisions, type VerdictRun } from '../../lib/eval-stats'
+import {
+  type AdaptiveConfig,
+  type CellState,
+  describeDecision,
+  type RepeatDecision,
+  repeatDecisions,
+  type VerdictRun,
+} from '../../lib/eval-stats'
 import { type AgentOutcome, runAgent } from './agent'
 import { runCriterion } from './check'
 import { type ProbedServer, probeMcpServer } from './mcp-probe'
@@ -151,40 +158,75 @@ export async function readItems(plan: EvalPlan): Promise<RunItem[]> {
   )
 }
 
+const cellKey = (taskId: string, variantId: string) => `${taskId}\u0000${variantId}`
+const itemCell = ({ planned }: RunItem) => cellKey(planned.task.task.task_id, planned.variantId)
+
 /**
- * Is the run part of the experiment now? Repeats up to `repeats` always are; an adaptive repeat
- * beyond them once a round has started it.
+ * The runs that are part of the experiment now: every repeat up to `repeats`, and an adaptive
+ * repeat of a task and agent on all its servers once one of its runs exists (so a broken or
+ * missing one of a started round is done again).
  */
-export function isInExperiment(plan: EvalPlan, item: Pick<RunItem, 'planned' | 'run'>): boolean {
-  return item.planned.repeat <= plan.experiment.repeats || item.run !== null
+export function experimentItems(plan: EvalPlan, items: readonly RunItem[]): RunItem[] {
+  const started = new Set(items.filter((i) => i.run !== null).map((i) => `${itemCell(i)}\u0000${i.planned.repeat}`))
+  return items.filter((i) => i.planned.repeat <= plan.experiment.repeats || started.has(`${itemCell(i)}\u0000${i.planned.repeat}`))
 }
 
 /** The finished, graded runs, as verdicts read them. */
 export function finishedRuns(items: readonly RunItem[]): VerdictRun[] {
-  return items.flatMap(({ planned, run, state }) =>
-    run && state === 'done' && (run.status === 'passed' || run.status === 'failed')
-      ? [
-          {
-            taskId: planned.task.task.task_id,
-            serverId: planned.server.id,
-            variantId: planned.variantId,
-            repeat: planned.repeat,
-            state: run.status,
-            metrics: runMetrics(run),
-          },
-        ]
-      : [],
-  )
+  return items.map(verdictRun).filter((r) => r.state !== 'open')
+}
+
+/** A run as verdicts read it: `passed` or `failed` when done, else `open`. */
+export function verdictRun({ planned, run, state }: RunItem): VerdictRun {
+  const finished = run && state === 'done' && (run.status === 'passed' || run.status === 'failed')
+  return {
+    taskId: planned.task.task.task_id,
+    serverId: planned.server.id,
+    variantId: planned.variantId,
+    repeat: planned.repeat,
+    state: finished ? run.status : 'open',
+    metrics: finished ? runMetrics(run) : null,
+  }
 }
 
 /** Adaptive repeats compare every server with the first one. */
 export function adaptiveConfig(plan: EvalPlan): AdaptiveConfig {
   const { experiment } = plan
+  return { servers: experiment.servers.map((s) => s.id), watch: experiment.watch, maxRepeats: maxRepeats(experiment) }
+}
+
+/** Each task and agent: verdicts over all its finished runs, and whether it gets another repeat. */
+export function adaptiveDecisions(plan: EvalPlan, items: readonly RunItem[]): RepeatDecision[] {
+  const current = experimentItems(plan, items)
+  const cells = new Map<string, CellState>()
+  for (const item of current) {
+    const key = itemCell(item)
+    const cell = cells.get(key) ?? {
+      taskId: item.planned.task.task.task_id,
+      variantId: item.planned.variantId,
+      repeats: plan.experiment.repeats,
+      open: 0,
+    }
+    cell.repeats = Math.max(cell.repeats, item.planned.repeat)
+    if (item.state !== 'done') cell.open++
+    cells.set(key, cell)
+  }
+  return repeatDecisions(finishedRuns(current), [...cells.values()], adaptiveConfig(plan))
+}
+
+/** Adaptive repeats in short: what the next round adds, and a line per task and agent. */
+export function adaptiveSummary(plan: EvalPlan, items: readonly RunItem[]) {
+  const config = adaptiveConfig(plan)
+  const decisions = plan.experiment.servers.length > 1 ? adaptiveDecisions(plan, items) : []
+  const adding = decisions.filter((d) => d.add)
   return {
-    tasks: [...new Set(plan.runs.map((r) => r.task.task.task_id))],
-    variants: experiment.variants.map((v) => v.variant_id),
-    servers: experiment.servers.map((s) => s.id),
-    watch: experiment.watch,
+    decisions,
+    /** Runs the next round starts (once nothing else is open) */
+    nextRuns: adding.length * config.servers.length,
+    unclear: decisions.filter((d) => d.unclear).length,
+    waiting: decisions.filter((d) => d.unclear && d.open > 0).length,
+    atMax: decisions.filter((d) => d.unclear && d.open === 0 && !d.add).length,
+    lines: decisions.map((d) => describeDecision(d, config)),
   }
 }
 
@@ -194,14 +236,15 @@ export interface RunOptions {
   signal?: AbortSignal
   onStart?: (planned: PlannedRun, state: RunState) => void
   onDone?: (planned: PlannedRun, run: EvalRun) => void
-  /** Adaptive repeats: what a round decided before it starts its runs */
-  onRound?: (repeat: number, decisions: RepeatDecision[]) => void
+  /** Adaptive repeats: what a round decided, before it starts its runs */
+  onRound?: (decisions: RepeatDecision[]) => void
 }
 
 /**
- * Does what is missing of an experiment, one run at a time: the runs up to `repeats`, then with
- * `max_repeats` rounds of one more repeat for each task and agent whose watched verdicts are
- * still unclear (on all its servers, so the comparison stays paired by repeat).
+ * Does what is missing of an experiment, one run at a time: the runs up to `repeats` (and of
+ * started adaptive repeats), then with `max_repeats` rounds of one more repeat for each task and
+ * agent whose watched verdicts are still unclear, on all its servers, so the comparison stays
+ * paired by repeat. Each run is tried once per call: a broken one blocks its cell until the next.
  */
 export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): Promise<void> {
   const items = await readItems(plan)
@@ -213,7 +256,9 @@ export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): P
     )
   }
   const probes = new Map<string, ProbedServer | Error>()
+  const tried = new Set<RunItem>()
   const doItem = async (item: RunItem) => {
+    tried.add(item)
     const { planned, state, run } = item
     options.onStart?.(planned, state)
     let result: EvalRun
@@ -234,26 +279,26 @@ export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): P
     options.onDone?.(planned, result)
   }
 
-  // The repeats every cell gets, and grading of adaptive repeats done before (that needs no model)
-  for (const item of items) {
-    if (options.signal?.aborted) return
-    if (item.state === 'done') continue
-    if (item.planned.repeat <= plan.experiment.repeats || (item.state === 'grade' && item.run)) await doItem(item)
-  }
-
-  const config = adaptiveConfig(plan)
-  const cellKey = (taskId: string, variantId: string) => `${taskId}\u0000${variantId}`
-  for (let next = plan.experiment.repeats + 1; next <= maxRepeats(plan.experiment); next++) {
-    if (options.signal?.aborted) return
-    const decisions = repeatDecisions(finishedRuns(items), config, next)
-    options.onRound?.(next, decisions)
-    const adding = new Set(decisions.filter((d) => d.add).map((d) => cellKey(d.taskId, d.variantId)))
-    if (adding.size === 0) return
-    for (const item of items) {
+  const adaptive = maxRepeats(plan.experiment) > plan.experiment.repeats && plan.experiment.servers.length > 1
+  for (;;) {
+    // What the experiment has now: the first repeats, started rounds, and grading
+    for (const item of experimentItems(plan, items)) {
       if (options.signal?.aborted) return
-      const { planned } = item
-      if (planned.repeat !== next || item.state === 'done') continue
-      if (adding.has(cellKey(planned.task.task.task_id, planned.variantId))) await doItem(item)
+      if (item.state !== 'done' && !tried.has(item)) await doItem(item)
+    }
+    if (!adaptive || options.signal?.aborted) return
+    const decisions = adaptiveDecisions(plan, items)
+    options.onRound?.(decisions)
+    const adding = decisions.filter((d) => d.add)
+    if (adding.length === 0) return
+    for (const d of adding) {
+      for (const item of items) {
+        if (options.signal?.aborted) return
+        const { planned } = item
+        if (planned.repeat === d.repeats + 1 && itemCell(item) === cellKey(d.taskId, d.variantId) && !tried.has(item)) {
+          await doItem(item)
+        }
+      }
     }
   }
 }

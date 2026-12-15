@@ -585,15 +585,15 @@ function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serv
 /** Starts what is missing of an experiment, shows its progress, stops it. */
 /** Adaptive repeats: what the next round adds and why. */
 function AdaptiveNote({ adaptive }: { adaptive: EvalAdaptiveState }) {
-  const text =
-    adaptive.nextRepeat === null
-      ? adaptive.reasons.length
-        ? `at max_repeats (${adaptive.maxRepeats}), ${adaptive.reasons.length} cells still unclear`
-        : 'every cell is settled'
-      : `next round: repeat #${adaptive.nextRepeat} for ${adaptive.reasons.length} cells, ${adaptive.nextRuns} runs`
+  const parts = [
+    adaptive.nextRuns ? `the next round adds ${adaptive.nextRuns} runs` : null,
+    adaptive.waiting ? `${adaptive.waiting} unclear wait for open runs` : null,
+    adaptive.atMax ? `${adaptive.atMax} still unclear at max_repeats` : null,
+  ].filter(Boolean)
   return (
-    <p className="mt-1 text-[10px] text-slate-500" title={adaptive.reasons.join('\n')}>
-      Adaptive repeats up to {adaptive.maxRepeats}, watching {adaptive.watch.join(', ')}: {text}
+    <p className="mt-1 text-[10px] text-slate-500" title={adaptive.lines.join('\n')}>
+      Adaptive repeats up to {adaptive.maxRepeats}, watching {adaptive.watch.join(', ')}:{' '}
+      {adaptive.unclear === 0 ? 'every task and agent is settled' : parts.join(', ')}
     </p>
   )
 }
@@ -621,10 +621,10 @@ function JobControls({ repoKey, file, runs, adaptive, command }: {
   const stop = useMutation({ mutationFn: () => stopEvalJobFn({ data: { repoKey, file } }), onSuccess: refresh })
   const running = status.data?.running ?? false
   const todo = runs.filter((r) => r.state === 'missing' || r.state === 'error').length
-  // With everything done, adaptive repeats may still have a round to go
-  const adaptiveRuns = adaptive?.nextRepeat ? adaptive.nextRuns : 0
-  const quota = todo + (todo ? 0 : adaptiveRuns)
   const toGrade = runs.filter((r) => r.state === 'to-grade').length
+  // Only with nothing open: missing and broken runs, then grading, come first
+  const adaptiveRuns = todo === 0 && toGrade === 0 ? (adaptive?.nextRuns ?? 0) : 0
+  const quota = todo + adaptiveRuns
   const outdated = runs.filter((r) => r.state === 'outdated').length
   const last = status.data?.output.at(-1)
 
@@ -667,7 +667,7 @@ function JobControls({ repoKey, file, runs, adaptive, command }: {
           {todo
             ? `Run ${todo} missing`
             : adaptiveRuns
-              ? `Run repeat #${adaptive!.nextRepeat} (${adaptiveRuns})`
+              ? `Run ${adaptiveRuns} more (adaptive)`
               : toGrade
                 ? `Grade ${toGrade}`
                 : 'All done'}

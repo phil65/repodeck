@@ -31,10 +31,12 @@ const DRAWS = 10_000
 const SEED = 0x5eed_2026
 
 /**
- * Logs are taken of value + shift, so a zero (no failed call) is no minus infinity. One unit for
- * counts, tokens, characters and milliseconds; a hundredth of a cent for the cost.
+ * The smallest step of a metric: one unit for counts, tokens, characters and milliseconds, a
+ * hundredth of a cent for the cost. Logs are taken of value + unit, so a zero (no failed call) is
+ * no minus infinity, and the spread of a side is at least the rounding error of one unit (1/√12
+ * of it), so identical runs (5, 5) leave the typical value uncertain, not exact.
  */
-const LOG_SHIFT: Record<EvalMetricKey, number> = {
+const UNIT: Record<EvalMetricKey, number> = {
   toolCalls: 1,
   failedCalls: 1,
   outputTokens: 1,
@@ -102,14 +104,17 @@ function studentT(df: number, rand: () => number): number {
   return normal(rand) / Math.sqrt((2 * gamma(df / 2, rand)) / df)
 }
 
-/** Draws of the mean log of a side: mean + sd / √n · t(n − 1). No spread: always the mean. */
-function meanLogDraw(values: readonly number[], shift: number): (rand: () => number) => number {
-  const logs = values.map((v) => Math.log(v + shift))
+/**
+ * Draws of the mean log of a side: mean + sd / √n · t(n − 1). The spread is at least the rounding
+ * error of one unit on the log scale (unit / √12 / typical value).
+ */
+function meanLogDraw(values: readonly number[], unit: number): (rand: () => number) => number {
+  const logs = values.map((v) => Math.log(v + unit))
   const n = logs.length
   const mean = logs.reduce((a, b) => a + b, 0) / n
   const sd = Math.sqrt(logs.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1))
-  const scale = sd / Math.sqrt(n)
-  return scale === 0 ? () => mean : (rand) => mean + scale * studentT(n - 1, rand)
+  const scale = Math.max(sd, unit / Math.sqrt(12) / Math.exp(mean)) / Math.sqrt(n)
+  return (rand) => mean + scale * studentT(n - 1, rand)
 }
 
 function quantile(sorted: readonly number[], q: number): number {
@@ -144,11 +149,33 @@ function tooFew(runs: [number, number]): Verdict {
   return { kind: 'unclear', p: null, lean: null, pBetter: null, pWorse: null, pSame: null, interval: null, runs }
 }
 
+/**
+ * Verdicts by their input: the same numbers give the same verdict, so the results page doesn't
+ * draw 10 000 samples per cell again on every render. Bounded; the oldest go first.
+ */
+const cache = new Map<string, Verdict>()
+const CACHE_SIZE = 5000
+
+function cached(key: string, compute: () => Verdict): Verdict {
+  const hit = cache.get(key)
+  if (hit) return hit
+  const verdict = compute()
+  if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value as string)
+  cache.set(key, verdict)
+  return verdict
+}
+
 /** The server's pass rate against the baseline's (higher is better). */
 export function passRateVerdict(
   baseline: { passed: number; graded: number },
   server: { passed: number; graded: number },
 ): Verdict {
+  return cached(`passes|${baseline.passed}/${baseline.graded}|${server.passed}/${server.graded}`, () =>
+    computePassRate(baseline, server),
+  )
+}
+
+function computePassRate(baseline: { passed: number; graded: number }, server: { passed: number; graded: number }): Verdict {
   const runs: [number, number] = [baseline.graded, server.graded]
   if (baseline.graded < MIN_RUNS || server.graded < MIN_RUNS) return tooFew(runs)
   const rand = seededRandom(SEED)
@@ -163,11 +190,15 @@ export function passRateVerdict(
 
 /** A metric of the server's passed runs against the baseline's (lower is better). */
 export function metricVerdict(baseline: readonly number[], server: readonly number[], key: EvalMetricKey): Verdict {
+  return cached(`${key}|${baseline.join(',')}|${server.join(',')}`, () => computeMetric(baseline, server, key))
+}
+
+function computeMetric(baseline: readonly number[], server: readonly number[], key: EvalMetricKey): Verdict {
   const runs: [number, number] = [baseline.length, server.length]
   if (baseline.length < MIN_RUNS || server.length < MIN_RUNS) return tooFew(runs)
   const rand = seededRandom(SEED)
-  const base = meanLogDraw(baseline, LOG_SHIFT[key])
-  const mine = meanLogDraw(server, LOG_SHIFT[key])
+  const base = meanLogDraw(baseline, UNIT[key])
+  const mine = meanLogDraw(server, UNIT[key])
   const changes = Array.from({ length: DRAWS }, () => Math.exp(mine(rand) - base(rand)) - 1)
   return decide(changes, 'lower', METRIC_TOLERANCE, runs)
 }
@@ -275,86 +306,69 @@ export function explainVerdict(v: Verdict, key: VerdictKey): string {
 }
 
 /** A task and agent with all its servers: adaptive repeats add a repeat to all of them at once. */
-export interface RepeatDecision {
+export interface CellState {
   taskId: string
   variantId: string
-  /** Add the next repeat: a watched verdict is unclear */
+  /** The highest repeat it has started (at least `repeats`) */
+  repeats: number
+  /** Runs of its started repeats that are not done (missing, broken, to grade) */
+  open: number
+}
+
+export interface RepeatDecision extends CellState {
+  /** A watched verdict is unclear */
+  unclear: boolean
+  /** Add repeat `repeats + 1`: unclear, nothing open, below max_repeats */
   add: boolean
-  /** The watched verdicts, per server against the baseline */
+  /** The watched verdicts over all its finished runs, per server against the baseline */
   verdicts: { serverId: string; key: VerdictKey; verdict: Verdict }[]
 }
 
 export interface AdaptiveConfig {
-  tasks: readonly string[]
-  variants: readonly string[]
   /** The first one is the baseline */
   servers: readonly string[]
   watch: readonly VerdictKey[]
-}
-
-/** Which cells get repeat `next`, judged by the runs before it. */
-export function repeatDecisions(runs: readonly VerdictRun[], config: AdaptiveConfig, next: number): RepeatDecision[] {
-  const [baseline, ...others] = config.servers
-  const before = runs.filter((r) => r.repeat < next)
-  const out: RepeatDecision[] = []
-  for (const taskId of config.tasks) {
-    for (const variantId of config.variants) {
-      const of = (serverId: string) =>
-        before.filter((r) => r.taskId === taskId && r.variantId === variantId && r.serverId === serverId)
-      const base = of(baseline)
-      const verdicts = others.flatMap((serverId) => {
-        const mine = of(serverId)
-        return config.watch.map((key) => ({ serverId, key, verdict: cellVerdict(mine, base, key) }))
-      })
-      out.push({ taskId, variantId, add: verdicts.some((v) => v.verdict.kind === 'unclear'), verdicts })
-    }
-  }
-  return out
-}
-
-/** `gearbox/haiku: 0.34.0 toolCalls unclear (P 0.82 better), passes unclear (P 0.50 worse)` */
-export function describeDecision(d: RepeatDecision, serverCount: number): string {
-  const shown = d.add ? d.verdicts.filter((v) => v.verdict.kind === 'unclear') : d.verdicts
-  const parts = shown.map(
-    (v) => `${serverCount > 2 ? `${v.serverId} ` : ''}${v.key} ${formatVerdict(v.verdict)}`,
-  )
-  return `${d.taskId}/${d.variantId}: ${parts.join(', ')}`
-}
-
-export interface AdaptiveOutlook {
-  /** The repeat the next round adds, null: all cells settled (or at max_repeats) */
-  repeat: number | null
-  /** The round's decisions (of the next round, or of the last one when settled) */
-  decisions: RepeatDecision[]
-  /** Runs the next round still has to do */
-  missing: number
+  maxRepeats: number
 }
 
 /**
- * Where adaptive repeats stand, from the finished runs (`passed` or `failed`): rounds whose runs
- * are all there are passed through, as the runner would.
+ * Which cells get another repeat, each judged on all its finished runs: a cell settles or not on
+ * its own, and a round must be complete (no open run) before the next one starts.
  */
-export function adaptiveOutlook(
-  done: readonly VerdictRun[],
+export function repeatDecisions(
+  finished: readonly VerdictRun[],
+  cells: readonly CellState[],
   config: AdaptiveConfig,
-  minRepeats: number,
-  maxRepeats: number,
-): AdaptiveOutlook {
-  let decisions: RepeatDecision[] = []
-  for (let next = minRepeats + 1; next <= maxRepeats; next++) {
-    decisions = repeatDecisions(done, config, next)
-    const adding = decisions.filter((d) => d.add)
-    if (adding.length === 0) return { repeat: null, decisions, missing: 0 }
-    let missing = 0
-    for (const d of adding) {
-      for (const serverId of config.servers) {
-        const finished = done.some(
-          (r) => r.taskId === d.taskId && r.variantId === d.variantId && r.serverId === serverId && r.repeat === next,
-        )
-        if (!finished) missing++
-      }
-    }
-    if (missing > 0) return { repeat: next, decisions, missing }
-  }
-  return { repeat: null, decisions, missing: 0 }
+): RepeatDecision[] {
+  const [baseline, ...others] = config.servers
+  return cells.map((cell) => {
+    const of = (serverId: string) =>
+      finished.filter((r) => r.taskId === cell.taskId && r.variantId === cell.variantId && r.serverId === serverId)
+    const base = of(baseline)
+    const verdicts = others.flatMap((serverId) => {
+      const mine = of(serverId)
+      return config.watch.map((key) => ({ serverId, key, verdict: cellVerdict(mine, base, key) }))
+    })
+    const unclear = verdicts.some((v) => v.verdict.kind === 'unclear')
+    return { ...cell, unclear, add: unclear && cell.open === 0 && cell.repeats < config.maxRepeats, verdicts }
+  })
+}
+
+/**
+ * `gearbox/haiku: toolCalls unclear (P 0.82 better), passes unclear (P 0.50 worse), +1 repeat (#6)`;
+ * settled cells list their verdicts.
+ */
+export function describeDecision(d: RepeatDecision, config: AdaptiveConfig): string {
+  const shown = d.unclear ? d.verdicts.filter((v) => v.verdict.kind === 'unclear') : d.verdicts
+  const parts = shown.map(
+    (v) => `${config.servers.length > 2 ? `${v.serverId} ` : ''}${v.key} ${formatVerdict(v.verdict)}`,
+  )
+  const what = d.add
+    ? `+1 repeat (#${d.repeats + 1})`
+    : !d.unclear
+      ? 'settled'
+      : d.open > 0
+        ? `waits for ${d.open} open runs`
+        : `at max_repeats (${config.maxRepeats})`
+  return `${d.taskId}/${d.variantId}: ${parts.join(', ')}, ${what}`
 }

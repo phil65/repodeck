@@ -12,9 +12,8 @@ import type {
 } from '../lib/eval-results-types'
 import { runMetrics } from '../lib/eval-metrics'
 import type { EvalAgent, EvalRun } from '../lib/eval-schema'
-import { adaptiveOutlook, describeDecision } from '../lib/eval-stats'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
-import { adaptiveConfig, finishedRuns, isInExperiment, readItems, readRun, type RunItem, runState } from './evals/run'
+import { adaptiveSummary, experimentItems, readItems, readRun, type RunItem, runState } from './evals/run'
 import { getHiddenRepoKeys } from './hidden-repos'
 import { listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
 
@@ -98,8 +97,8 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
   const plan = await planExperiment(experimentFile)
   const { experiment } = plan
   const items = await readItems(plan)
-  // Adaptive repeats beyond `repeats` show once they exist
-  const pairs = items.filter((item) => isInExperiment(plan, item)).map(({ planned: p, run }) => ({ p, run }))
+  // Adaptive repeats beyond `repeats` show once started
+  const pairs = experimentItems(plan, items).map(({ planned: p, run }) => ({ p, run }))
 
   const runs: EvalRunSummary[] = pairs.map(({ p, run }) => ({
     taskId: p.task.task.task_id,
@@ -152,15 +151,8 @@ function adaptiveState(plan: EvalPlan, items: RunItem[]): EvalAdaptiveState | nu
   const { experiment } = plan
   const max = maxRepeats(experiment)
   if (max <= experiment.repeats) return null
-  const base = { maxRepeats: max, watch: experiment.watch }
-  if (experiment.servers.length < 2) return { ...base, nextRepeat: null, nextRuns: 0, reasons: [] }
-  const outlook = adaptiveOutlook(finishedRuns(items), adaptiveConfig(plan), experiment.repeats, max)
-  return {
-    ...base,
-    nextRepeat: outlook.repeat,
-    nextRuns: outlook.missing,
-    reasons: outlook.decisions.filter((d) => d.add).map((d) => describeDecision(d, experiment.servers.length)),
-  }
+  const { decisions: _, ...summary } = adaptiveSummary(plan, items)
+  return { maxRepeats: max, watch: experiment.watch, ...summary }
 }
 
 export interface EvalRunKey {
