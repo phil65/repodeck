@@ -699,13 +699,16 @@ function DashboardPage() {
 
         {activeView !== 'quota' && activeView !== 'evals' && (
           <>
-            <KpiStrip
-              repos={structurallyFilteredRepos}
-              activeAttention={activeAttention}
-              isServerMirror={isServerMirror}
-              onToggleAttention={toggleAttention}
-              onClearAttention={() => updateSearch({ attention: undefined })}
-            />
+            {/* The timeline takes the room the cards would */}
+            {activeView !== 'activity' && (
+              <KpiStrip
+                repos={structurallyFilteredRepos}
+                activeAttention={activeAttention}
+                isServerMirror={isServerMirror}
+                onToggleAttention={toggleAttention}
+                onClearAttention={() => updateSearch({ attention: undefined })}
+              />
+            )}
 
             <FilterBar
               accounts={snapshot?.accounts ?? []}
