@@ -22,7 +22,9 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
 ## Layout
 
 - `src/server/`: the work. `collector.ts` builds the dashboard snapshot; `deps.ts`, `watchers.ts`,
-  `agent-setup.ts`, `published-mcp.ts`, `activity.ts` and `quota.ts` are one sensor each;
+  `agent-setup.ts`, `published-mcp.ts`, `activity.ts`, `local-activity.ts` and `quota.ts` are one
+  sensor each (`local-activity.ts`: Claude Code sessions, worktrees, eval jobs; local instance only,
+  session files are read for metadata only, never message content);
   `forges.ts` talks to forges through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent
   runners.
 - `src/server/evals/`: runs MCP server evals (`scripts/eval.ts`): `plan.ts` reads the files, `agent.ts`
@@ -31,7 +33,8 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
   serve the Evals tab (`components/EvalsView.tsx`, `EvalEditors.tsx`).
 - `src/server/mcp-server.ts`: the MCP tools, served by `scripts/mcp-stdio.ts` and `/api/mcp`.
 - `src/functions/`: thin TanStack server functions (zod validation, then a call into `src/server/`).
-- `src/lib/`: types and pure logic shared with the browser. `src/components/`, `src/routes/`: the UI.
+- `src/lib/`: types and pure logic shared with the browser (`timeline.ts`: the Activity timeline's
+  lanes, windows and zoom; `session-meta.ts`: session-file and worktree parsing). `src/components/`, `src/routes/`: the UI.
 
 ## Rules
 

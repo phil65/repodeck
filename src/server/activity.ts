@@ -98,6 +98,100 @@ async function fetchGithubUserEventsPage(
   }
 }
 
+const RUNS_TTL_MS = 3 * 60 * 1000
+const RUNS_RANGE_MS = 7 * 24 * 60 * 60 * 1000
+/** Repos whose recent workflow runs are fetched (most recently pushed first) */
+const MAX_RUN_REPOS = 30
+
+interface RawWorkflowRun {
+  id: number
+  name?: string | null
+  display_title?: string | null
+  run_number?: number
+  event?: string
+  status?: string | null
+  conclusion?: string | null
+  head_branch?: string | null
+  html_url?: string
+  created_at?: string
+  updated_at?: string
+  run_started_at?: string | null
+}
+
+/**
+ * The last 7 days of a GitHub repo's workflow runs (one page). Cached like the events feed, with
+ * the ETag: an unchanged list costs a 304.
+ */
+async function fetchGithubWorkflowRuns(
+  fullName: string,
+  token: string | null,
+  force: boolean,
+): Promise<{ runs: RawWorkflowRun[] | null; error: string | null }> {
+  const cacheKey = `github_runs_v1_${fullName.toLowerCase().replace(/[^a-z0-9._-]+/g, '_')}`
+  const cached = await readCache<RawWorkflowRun[]>(cacheKey, RUNS_TTL_MS)
+  if (!force && cached?.isFresh) return { runs: cached.data, error: null }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'repodeck',
+    'X-GitHub-Api-Version': '2022-11-28',
+  }
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (cached?.etag) headers['If-None-Match'] = cached.etag
+  const since = new Date(Date.now() - RUNS_RANGE_MS).toISOString().slice(0, 10)
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${fullName}/actions/runs?per_page=50&created=%3E%3D${since}`,
+      { headers, signal: AbortSignal.timeout(12_000) },
+    )
+    if (res.status === 304 && cached) {
+      await writeCache(cacheKey, cached.data, cached.etag)
+      return { runs: cached.data, error: null }
+    }
+    if (!res.ok) {
+      const msg = `GitHub workflow runs HTTP ${res.status} for ${fullName}`
+      return { runs: cached?.data ?? null, error: msg }
+    }
+    const body = (await res.json()) as { workflow_runs?: RawWorkflowRun[] }
+    const runs = Array.isArray(body.workflow_runs) ? body.workflow_runs : []
+    await writeCache(cacheKey, runs, res.headers.get('etag') ?? undefined)
+    return { runs, error: null }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { runs: cached?.data ?? null, error: `GitHub workflow runs for ${fullName}: ${msg}` }
+  }
+}
+
+const ACTIVE_CI_STATUSES = new Set(['in_progress', 'queued', 'waiting', 'requested', 'pending'])
+
+/** Tone, status and duration of a CI run from its status/conclusion and times. */
+export function ciRunTiming(input: {
+  status: string
+  conclusion: string | null
+  startedAt: string | null
+  updatedAt: string
+  completedAt: string | null
+}): Pick<ActivityItem, 'tone' | 'status' | 'startTimestamp' | 'endTimestamp' | 'action'> {
+  const status = input.status.toLowerCase()
+  const conclusion = input.conclusion?.toLowerCase() ?? null
+  const active = !conclusion && ACTIVE_CI_STATUSES.has(status)
+  const tone =
+    conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'startup_failure'
+      ? 'danger'
+      : conclusion === 'success'
+        ? 'success'
+        : active
+          ? 'warning'
+          : 'neutral'
+  return {
+    tone,
+    action: conclusion ? `workflow ${conclusion}` : `workflow ${status}`,
+    status: active ? (status === 'in_progress' ? 'running' : 'queued') : 'done',
+    startTimestamp: input.startedAt || null,
+    endTimestamp: active ? null : input.completedAt || input.updatedAt,
+  }
+}
+
 function normalizeGithubEvent(
   ev: RawGithubEvent,
   repoByFullName: Map<string, RepoRecord>,
@@ -517,6 +611,64 @@ export async function collectActivitySnapshot(opts?: {
     }),
   )
 
+  // Recent workflow runs of the GitHub repos pushed to in the last 7 days: bars on the timeline
+  const runIds = new Set<string>()
+  const runRepos = dashboard.repos
+    .filter(
+      (r) =>
+        !r.isArchived &&
+        r.forge === 'github' &&
+        r.host === 'github.com' &&
+        r.pushedAt &&
+        Date.now() - Date.parse(r.pushedAt) <= RUNS_RANGE_MS,
+    )
+    .sort((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''))
+    .slice(0, MAX_RUN_REPOS)
+  // A few at a time: many parallel requests time out on a busy machine
+  const runResults: Array<{ r: RepoRecord; runs: RawWorkflowRun[] | null; error: string | null }> = []
+  let nextRepo = 0
+  await Promise.all(
+    Array.from({ length: Math.min(6, runRepos.length) }, async () => {
+      while (nextRepo < runRepos.length) {
+        const r = runRepos[nextRepo++]!
+        const acc = accounts.find((a) => a.id === r.accountId)
+        const token = resolveAccountToken(acc?.tokenEnv) ?? defaultGithubToken
+        runResults.push({ r, ...(await fetchGithubWorkflowRuns(r.fullName, token, force)) })
+      }
+    }),
+  )
+  for (const { r, runs, error } of runResults) {
+    if (error) errors.push(error)
+    for (const run of runs ?? []) {
+      if (!run?.id || !run.updated_at) continue
+      const id = `ci:${r.fullName}:${run.id}`
+      runIds.add(id)
+      const timing = ciRunTiming({
+        status: run.status ?? 'unknown',
+        conclusion: run.conclusion ?? null,
+        startedAt: run.run_started_at ?? run.created_at ?? null,
+        updatedAt: run.updated_at,
+        completedAt: null,
+      })
+      events.push({
+        id,
+        kind: 'ci',
+        timestamp: run.updated_at,
+        repoKey: r.key,
+        repoFullName: r.fullName,
+        accountId: r.accountId,
+        actor: 'CI',
+        isBot: true,
+        title: `${run.name ?? 'workflow'} #${run.run_number ?? '?'}`,
+        subtitle: run.display_title ? `${run.event ?? 'run'}: ${run.display_title}` : null,
+        url: run.html_url ?? `${r.url}/actions`,
+        ref: run.head_branch ?? r.defaultBranch,
+        source: 'github_runs',
+        ...timing,
+      })
+    }
+  }
+
   // Merge CI workflows + fallback releases/commits/PRs/issues from the dashboard snapshot
   for (const r of dashboard.repos) {
     if (r.isArchived) continue
@@ -525,18 +677,10 @@ export async function collectActivitySnapshot(opts?: {
     // CI workflow runs (GitHub Events API doesn't include workflow runs)
     for (const wf of r.workflows) {
       if (!wf.updatedAt) continue
-      const conclusion = wf.conclusion?.toLowerCase() ?? null
-      const status = wf.status.toLowerCase()
-      const tone =
-        conclusion === 'failure' || conclusion === 'timed_out'
-          ? 'danger'
-          : conclusion === 'success'
-            ? 'success'
-            : status === 'in_progress' || status === 'queued'
-              ? 'warning'
-              : 'neutral'
+      const id = `ci:${r.fullName}:${wf.id}`
+      if (runIds.has(id)) continue
       events.push({
-        id: `ci:${r.fullName}:${wf.id}`,
+        id,
         kind: 'ci',
         timestamp: wf.updatedAt,
         repoKey: r.key,
@@ -544,12 +688,17 @@ export async function collectActivitySnapshot(opts?: {
         accountId: r.accountId,
         actor: 'CI',
         isBot: true,
-        action: conclusion ? `workflow ${conclusion}` : `workflow ${status}`,
         title: `${wf.workflowName} #${wf.runNumber}`,
         url: wf.url,
-        ref: r.defaultBranch,
-        tone,
+        ref: wf.branch ?? r.defaultBranch,
         source: 'snapshot',
+        ...ciRunTiming({
+          status: wf.status,
+          conclusion: wf.conclusion,
+          startedAt: wf.startedAt ?? null,
+          updatedAt: wf.updatedAt,
+          completedAt: wf.completedAt ?? null,
+        }),
       })
     }
 
@@ -668,6 +817,7 @@ export async function collectActivitySnapshot(opts?: {
           : run.status === 'waiting'
             ? 'warning'
             : 'violet'
+    const active = run.status === 'starting' || run.status === 'running' || run.status === 'waiting'
     events.push({
       id: `run:${run.id}`,
       kind: 'agent_run',
@@ -685,6 +835,9 @@ export async function collectActivitySnapshot(opts?: {
       url: matched?.url ?? null,
       tone,
       runId: run.id,
+      startTimestamp: run.createdAt,
+      endTimestamp: active ? null : run.updatedAt || run.createdAt,
+      status: active ? 'running' : 'done',
       source: 'agent_runs',
     })
   }
@@ -694,7 +847,7 @@ export async function collectActivitySnapshot(opts?: {
   return {
     generatedAt: new Date().toISOString(),
     fromCache: !anyLive,
-    events: events.slice(0, 400),
+    events: events.slice(0, 1200),
     githubEventsCount,
     githubError: errors.length > 0 ? errors[0] : null,
   }

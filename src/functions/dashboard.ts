@@ -13,6 +13,7 @@ import {
 } from '../server/collector'
 import { fetchForgeRepoDetail, rerunForgeWorkflow } from '../server/forges'
 import { setReposHidden } from '../server/hidden-repos'
+import { collectLocalActivity } from '../server/local-activity'
 import {
   addWorkspaceFolder,
   listWorkspaceFolderStatuses,
@@ -49,6 +50,11 @@ export const getActivitySnapshot = createServerFn({ method: 'GET' })
   .handler(async ({ data }) => {
     return collectActivitySnapshot({ force: data?.force ?? false })
   })
+
+/** Claude Code sessions, worktrees and eval jobs; throws on a server mirror. */
+export const getLocalActivity = createServerFn({ method: 'GET' }).handler(async () => {
+  return collectLocalActivity()
+})
 
 export const getRepoDetail = createServerFn({ method: 'GET' })
   .validator(

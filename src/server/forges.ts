@@ -154,6 +154,9 @@ function mapSummary(
     conclusion: wf.conclusion ? wf.conclusion.toUpperCase() : null,
     url: wf.url ?? `${s.info.htmlUrl}/actions`,
     updatedAt: wf.updatedAt ?? wf.createdAt ?? '',
+    startedAt: wf.startedAt ?? wf.createdAt ?? null,
+    completedAt: wf.completedAt ?? null,
+    branch: wf.branch ?? null,
   }))
 
   const openPrs: Omit<PullRequestSummary, 'repoKey'>[] = s.openPrs.map((pr) => {

@@ -254,6 +254,8 @@ export async function saveEvalOverrides(repoKey: string, file: string, serverId:
 interface Job {
   child: ChildProcess
   startedAt: string
+  /** Set when the runner process ends */
+  endedAt?: string | null
   exitCode: number | null
   output: string[]
   /** Every line so far, also those dropped from `output` */
@@ -303,9 +305,11 @@ export async function startEvalJob(repoKey: string, file: string): Promise<EvalJ
     job.output.push(err.message)
     job.lines++
     job.exitCode = -1
+    job.endedAt ??= new Date().toISOString()
   })
   child.on('close', (code) => {
     job.exitCode = code ?? -1
+    job.endedAt ??= new Date().toISOString()
   })
   jobs.set(key, job)
   return statusOf(job)
@@ -320,6 +324,26 @@ function statusOf(job: Job | undefined): EvalJobStatus {
     output: job.output.slice(-40),
     lines: job.lines,
   }
+}
+
+/** Every job this server process started: times and exit codes only, no output. */
+export function listEvalJobs(): Array<{
+  repoKey: string
+  file: string
+  startedAt: string
+  endedAt: string | null
+  exitCode: number | null
+}> {
+  return [...jobs.entries()].map(([key, job]) => {
+    const sep = key.indexOf('::')
+    return {
+      repoKey: key.slice(0, sep),
+      file: key.slice(sep + 2),
+      startedAt: job.startedAt,
+      endedAt: job.endedAt ?? null,
+      exitCode: job.exitCode,
+    }
+  })
 }
 
 export function getEvalJobStatus(repoKey: string, file: string): EvalJobStatus {

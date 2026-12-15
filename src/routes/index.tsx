@@ -171,6 +171,8 @@ function DashboardPage() {
     queryFn: () => getActivitySnapshot({ data: { force: false } }),
     enabled: activeView === 'activity',
     staleTime: 2 * 60_000,
+    // CI runs move; the server's GitHub caches keep their own TTLs
+    refetchInterval: 60_000,
   })
 
   const snapshot = snapshotQuery.data
@@ -680,7 +682,12 @@ function DashboardPage() {
           onOpenRepoInspector={(repoKey) => updateSearch({ repo: repoKey })}
         />
       ) : (
-        <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 sm:px-6">
+        <main
+          className={cn(
+            'mx-auto space-y-4 px-4 py-4 sm:px-6',
+            activeView === 'activity' ? 'max-w-none' : 'max-w-[1600px]',
+          )}
+        >
         {snapshot?.githubError && (
           <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
@@ -789,6 +796,7 @@ function DashboardPage() {
             allRepos={allRepos}
             snapshot={activitySnapshot}
             isLoading={activityQuery.isLoading}
+            isServerMirror={isServerMirror}
             showBots={showBots}
             onToggleBots={() => updateSearch({ bots: !showBots || undefined })}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}

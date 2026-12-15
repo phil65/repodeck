@@ -159,7 +159,7 @@ function computeStacks(repos: RepoRecord[]): {
   return { stacks, repoStacks }
 }
 
-const DASHBOARD_CACHE_KEY = 'dashboard_snapshot_v6'
+const DASHBOARD_CACHE_KEY = 'dashboard_snapshot_v7'
 let inFlightDashboard: Promise<DashboardSnapshot> | null = null
 
 /**

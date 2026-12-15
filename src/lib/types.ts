@@ -39,6 +39,12 @@ export interface WorkflowSuiteInfo {
   conclusion: string | null
   url: string
   updatedAt: string
+  /** When the run started (GitHub `run_started_at`), if the forge says */
+  startedAt?: string | null
+  /** When the run finished, if the forge says */
+  completedAt?: string | null
+  /** The branch the run ran on */
+  branch?: string | null
 }
 
 export interface PullRequestSummary {
@@ -292,6 +298,15 @@ export type ActivityEventKind =
   | 'branch'
   | 'agent_run'
   | 'social'
+  /** A Claude Code session (local instance only) */
+  | 'session'
+  /** An eval job started from the Evals tab (local instance only) */
+  | 'eval'
+  /** A worktree's last change (local instance only) */
+  | 'worktree'
+
+/** For items with a duration: `running`/`queued` items have no `endTimestamp` yet. */
+export type ActivityRunStatus = 'running' | 'queued' | 'done'
 
 export interface ActivityCommitItem {
   sha: string
@@ -316,7 +331,34 @@ export interface ActivityItem {
   tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'violet'
   commits?: ActivityCommitItem[]
   runId?: string
-  source: 'github_events' | 'snapshot' | 'agent_runs'
+  /** Items with a duration (CI runs, sessions, agent runs, evals) start here; `timestamp` is their last change */
+  startTimestamp?: string | null
+  /** End of the duration; null while it is still going */
+  endTimestamp?: string | null
+  status?: ActivityRunStatus
+  /** Folder name of the worktree the item happened in (local items) */
+  worktree?: string | null
+  source: 'github_events' | 'github_runs' | 'snapshot' | 'agent_runs' | 'local'
+}
+
+export interface LocalWorktreeInfo {
+  repoKey: string
+  /** Folder name of the worktree */
+  name: string
+  /** Home-relative path (`~/...`) */
+  path: string
+  branch: string | null
+  head: string | null
+  lastChangedAt: string | null
+}
+
+/** Local-only activity (Claude Code sessions, worktrees, eval jobs); never built in mirror mode. */
+export interface LocalActivitySnapshot {
+  generatedAt: string
+  items: ActivityItem[]
+  worktrees: LocalWorktreeInfo[]
+  sessionsScanned: number
+  errors: string[]
 }
 
 export interface ActivitySnapshot {
