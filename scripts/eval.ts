@@ -86,6 +86,14 @@ async function main() {
     console.log('\nstopping ...')
     interrupt.abort()
   })
+  // Started by RepoDeck, which was killed: stop too, rather than spend quota for nobody
+  const parent = process.ppid
+  setInterval(() => {
+    if (process.ppid !== parent && !interrupt.signal.aborted) {
+      console.log('the parent process is gone: stopping ...')
+      interrupt.abort()
+    }
+  }, 2000).unref()
   await runExperiment(plan, {
     regrade: values.regrade,
     signal: interrupt.signal,

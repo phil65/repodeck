@@ -1,0 +1,714 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  FlaskConical,
+  Loader2,
+  Pencil,
+  Play,
+  Plus,
+  Square,
+  Wrench,
+  X,
+  XCircle,
+} from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  getEvalExperimentResultsFn,
+  getEvalJobStatusFn,
+  getEvalRunDetailFn,
+  listEvalExperimentsFn,
+  startEvalJobFn,
+  stopEvalJobFn,
+} from '../functions/evals'
+import { ExperimentEditor, TextsEditor } from './EvalEditors'
+import type {
+  EvalCellRunState,
+  EvalExperimentRef,
+  EvalExperimentResults,
+  EvalRunDetail,
+  EvalRunSummary,
+} from '../lib/eval-results-types'
+import { cn, formatRelativeTime } from '../lib/utils'
+
+export interface EvalSelection {
+  /** `repoKey::file` */
+  experiment?: string
+  /** `taskId::serverId::variantId::repeat` */
+  run?: string
+}
+
+const SEP = '::'
+
+const STATE_STYLE: Record<EvalCellRunState, { dot: string; label: string }> = {
+  passed: { dot: 'bg-emerald-400', label: 'passed' },
+  failed: { dot: 'bg-rose-400', label: 'failed' },
+  error: { dot: 'bg-amber-400', label: 'broken (runner, agent or check)' },
+  'to-grade': { dot: 'bg-sky-400', label: 'to grade again (check changed)' },
+  outdated: { dot: 'bg-slate-500', label: 'of an older prompt, server or agent' },
+  missing: { dot: 'border border-slate-600 bg-transparent', label: 'not run yet' },
+}
+
+function formatCost(usd: number | null, partial = false): string {
+  if (usd === null) return 'cost unknown'
+  return `$${usd < 0.1 ? usd.toFixed(3) : usd.toFixed(2)}${partial ? '+' : ''}`
+}
+
+function formatSeconds(ms: number | null): string {
+  if (ms === null) return '–'
+  const s = Math.round(ms / 1000)
+  return s < 90 ? `${s} s` : `${Math.round(s / 60)} min`
+}
+
+/** What a cell of runs says: graded runs only, broken and missing ones next to it. */
+function summarize(runs: EvalRunSummary[]) {
+  const graded = runs.filter((r) => r.state === 'passed' || r.state === 'failed')
+  const passed = graded.filter((r) => r.state === 'passed').length
+  const costs = graded.flatMap((r) => (r.costUsd === null ? [] : [r.costUsd]))
+  const times = graded.flatMap((r) => (r.durationMs === null ? [] : [r.durationMs]))
+  return {
+    passed,
+    graded: graded.length,
+    broken: runs.filter((r) => r.state === 'error').length,
+    open: runs.filter((r) => r.state === 'missing' || r.state === 'to-grade' || r.state === 'outdated').length,
+    cost: costs.length ? costs.reduce((a, b) => a + b, 0) : null,
+    costPartial: costs.length < graded.length,
+    avgMs: times.length ? times.reduce((a, b) => a + b, 0) / times.length : null,
+  }
+}
+
+function rateTone(passed: number, graded: number): string {
+  if (graded === 0) return 'text-slate-500'
+  const rate = passed / graded
+  if (rate === 1) return 'text-emerald-300'
+  if (rate === 0) return 'text-rose-300'
+  return 'text-amber-200'
+}
+
+function RunDot({ run, selected, onClick }: { run: EvalRunSummary; selected: boolean; onClick: () => void }) {
+  const style = STATE_STYLE[run.state]
+  const title = [
+    `#${run.repeat}: ${style.label}`,
+    run.checksTotal ? `${run.checksPassed}/${run.checksTotal} checks` : null,
+    run.stopped && run.stopped !== 'done' ? `stopped: ${run.stopped}` : null,
+    run.error ? run.error.split('\n')[0] : null,
+  ]
+    .filter(Boolean)
+    .join('\n')
+  return (
+    <button
+      type="button"
+      title={title}
+      disabled={run.state === 'missing'}
+      onClick={onClick}
+      className={cn(
+        'h-3 w-3 rounded-full transition',
+        style.dot,
+        run.state !== 'missing' && 'hover:scale-125',
+        selected && 'ring-2 ring-white ring-offset-1 ring-offset-[#111622]',
+      )}
+    />
+  )
+}
+
+function Cell({
+  runs,
+  selectedRun,
+  onSelectRun,
+  dots,
+}: {
+  runs: EvalRunSummary[]
+  selectedRun?: string
+  onSelectRun?: (r: EvalRunSummary) => void
+  dots: boolean
+}) {
+  const s = summarize(runs)
+  return (
+    <div className="space-y-1">
+      <div className="flex items-baseline gap-2">
+        <span className={cn('font-mono text-sm font-semibold', rateTone(s.passed, s.graded))}>
+          {s.graded ? `${s.passed}/${s.graded}` : '–'}
+        </span>
+        <span className="text-[10px] text-slate-500">passed</span>
+      </div>
+      {dots && (
+        <div className="flex flex-wrap gap-1">
+          {runs.map((r) => (
+            <RunDot
+              key={r.repeat}
+              run={r}
+              selected={selectedRun === runKey(r)}
+              onClick={() => onSelectRun?.(r)}
+            />
+          ))}
+        </div>
+      )}
+      <div className="space-x-2 font-mono text-[10px] text-slate-500">
+        {s.broken > 0 && <span className="text-amber-300">{s.broken} broken</span>}
+        {s.open > 0 && <span>{s.open} open</span>}
+        {s.graded > 0 && <span>{formatCost(s.cost, s.costPartial)}</span>}
+        {s.avgMs !== null && <span>⌀ {formatSeconds(s.avgMs)}</span>}
+      </div>
+    </div>
+  )
+}
+
+function runKey(r: Pick<EvalRunSummary, 'taskId' | 'serverId' | 'variantId' | 'repeat'>): string {
+  return [r.taskId, r.serverId, r.variantId, r.repeat].join(SEP)
+}
+
+function Matrix({
+  results,
+  taskId,
+  selectedRun,
+  onSelectRun,
+  onEditTexts,
+}: {
+  results: EvalExperimentResults
+  /** One task, or all tasks summed up */
+  taskId: string | null
+  selectedRun?: string
+  onSelectRun: (r: EvalRunSummary) => void
+  onEditTexts?: (serverId: string) => void
+}) {
+  const runs = taskId ? results.runs.filter((r) => r.taskId === taskId) : results.runs
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-separate border-spacing-0 text-left text-xs">
+        <thead>
+          <tr>
+            <th className="w-56 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Agents ↓ · servers →
+            </th>
+            {results.servers.map((s, i) => {
+              const prev = results.servers[i - 1]
+              const textsChanged =
+                prev && s.toolsHashes.length > 0 && prev.toolsHashes.length > 0 && s.toolsHashes[0] !== prev.toolsHashes[0]
+              return (
+                <th key={s.id} className="px-3 py-2 align-bottom">
+                  <div className="font-mono text-xs font-semibold text-slate-200">{s.id}</div>
+                  <div className="flex flex-wrap gap-1 font-mono text-[10px] font-normal text-slate-500">
+                    {s.version && s.version !== s.id && <span>v{s.version}</span>}
+                    {s.tools.length > 0 && <span title={s.tools.join('\n')}>{s.tools.length} tools</span>}
+                    {textsChanged && (
+                      <span className="text-sky-300" title="Tool names, descriptions or schemas differ from the column before">
+                        tools changed
+                      </span>
+                    )}
+                    {s.overrides && onEditTexts && (
+                      <button
+                        type="button"
+                        onClick={() => onEditTexts(s.id)}
+                        className="inline-flex items-center gap-0.5 text-sky-300 hover:underline"
+                        title={`Changed tool texts from evals/${s.overrides}`}
+                      >
+                        <Pencil className="h-2.5 w-2.5" /> texts
+                      </button>
+                    )}
+                    {s.toolsHashes.length > 1 && (
+                      <span className="text-amber-300" title="Runs under this id saw different tools: give every build its own id">
+                        mixed builds
+                      </span>
+                    )}
+                  </div>
+                </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {results.variants.map((v) => (
+            <tr key={v.id}>
+              <td className="border-t border-white/5 px-3 py-2 align-top">
+                <div className="font-mono text-xs text-slate-200">{v.id}</div>
+                <div className="truncate text-[10px] text-slate-500" title={v.label}>
+                  {v.label}
+                </div>
+              </td>
+              {results.servers.map((s) => (
+                <td key={s.id} className="border-t border-white/5 px-3 py-2 align-top">
+                  <Cell
+                    runs={runs.filter((r) => r.variantId === v.id && r.serverId === s.id)}
+                    dots={taskId !== null}
+                    selectedRun={selectedRun}
+                    onSelectRun={onSelectRun}
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** Tool input as JSON, with JSON that an agent sent as a string unpacked (`"recipe": "{...}"`). */
+function prettyInput(json: string): string {
+  try {
+    const unpack = (v: unknown): unknown => {
+      if (typeof v === 'string' && /^\s*[[{]/.test(v)) {
+        try {
+          return unpack(JSON.parse(v))
+        } catch {
+          return v
+        }
+      }
+      if (Array.isArray(v)) return v.map(unpack)
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unpack(x)]))
+      return v
+    }
+    return JSON.stringify(unpack(JSON.parse(json)), null, 2)
+  } catch {
+    return json
+  }
+}
+
+function Folding({ label, children, open: initial = false, tone }: { label: React.ReactNode; children: React.ReactNode; open?: boolean; tone?: string }) {
+  const [open, setOpen] = useState(initial)
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className={cn('inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200', tone)}
+      >
+        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        {label}
+      </button>
+      {open && <div className="mt-1">{children}</div>}
+    </div>
+  )
+}
+
+function Pre({ text }: { text: string }) {
+  return (
+    <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-white/5 bg-black/30 p-2 font-mono text-[11px] leading-relaxed text-slate-300">
+      {text}
+    </pre>
+  )
+}
+
+function RunPanel({ detail, serverName, onClose }: { detail: EvalRunDetail; serverName: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  const { run, prompts } = detail
+  const failed = run.checks.filter((c) => !c.pass)
+  const passed = run.checks.filter((c) => c.pass)
+  const shortName = (name: string) => name.replace(new RegExp(`^mcp__${serverName}__`), '')
+  return (
+    <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-3xl flex-col border-l border-white/10 bg-[#0d1119] shadow-2xl">
+      <header className="flex items-start justify-between gap-3 border-b border-white/8 px-5 py-3">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={cn('h-2.5 w-2.5 rounded-full', STATE_STYLE[run.status === 'ungraded' ? 'to-grade' : run.status].dot)} />
+            <span className="font-mono text-sm font-semibold text-white">
+              {run.task_id} · {run.server_id} · {run.variant_id} #{run.repeat}
+            </span>
+            <span className="text-xs text-slate-400">{run.status}</span>
+            {run.stopped !== 'done' && (
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">stopped: {run.stopped}</span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-slate-500">
+            <span>
+              {run.agent.name ?? run.agent.type} {run.agent.version}
+              {run.agent.model ? ` · ${run.agent.model}` : ''}
+            </span>
+            <span>
+              {run.server.name} {run.server.version} · {run.server.tools.length} tools
+            </span>
+            <span>{formatSeconds(run.duration_ms)}</span>
+            <span>{run.tool_calls.length} tool calls</span>
+            {run.usage && (
+              <span>
+                {run.usage.output_tokens.toLocaleString()} out / {(run.usage.input_tokens + run.usage.cached_read_tokens + run.usage.cached_write_tokens).toLocaleString()} in tokens
+              </span>
+            )}
+            <span>{formatCost(run.cost_usd)}</span>
+            <span title={run.started_at}>{formatRelativeTime(run.started_at)}</span>
+          </div>
+        </div>
+        <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white">
+          <X className="h-4 w-4" />
+        </button>
+      </header>
+      <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        {run.error && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+            <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+              <AlertTriangle className="h-3.5 w-3.5" /> Broken: says nothing about the server
+            </div>
+            <Pre text={run.error} />
+          </div>
+        )}
+        {run.checks.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Checks: {passed.length}/{run.checks.length} passed
+            </h3>
+            {failed.length > 0 && (
+              <ul className="space-y-1">
+                {failed.map((c) => (
+                  <li key={c.name} className="flex gap-2 text-xs">
+                    <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    <span className="text-slate-200">
+                      {c.name}
+                      {c.detail && <span className="text-slate-500">: {c.detail}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {passed.length > 0 && (
+              <Folding label={`${passed.length} passed`}>
+                <ul className="space-y-0.5">
+                  {passed.map((c) => (
+                    <li key={c.name} className="flex gap-2 text-[11px] text-slate-400">
+                      <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
+                      {c.name}
+                    </li>
+                  ))}
+                </ul>
+              </Folding>
+            )}
+          </section>
+        )}
+        {prompts.map((prompt, turn) => {
+          const answer = run.turns[turn]
+          const calls = run.tool_calls.filter((c) => c.turn === turn)
+          return (
+            <section key={turn} className="space-y-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {prompts.length > 1 ? `Request ${turn + 1} of ${prompts.length}` : 'Request'}
+                {answer && answer.stopped !== 'done' && <span className="ml-2 normal-case text-amber-300">stopped: {answer.stopped}</span>}
+              </h3>
+              <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-200">
+                {prompt}
+              </div>
+              {!answer && <div className="text-xs text-slate-500">Not reached.</div>}
+              {calls.map((c, i) => (
+                <div key={i} className="rounded-lg border border-white/8 bg-[#111622] px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Wrench className="h-3 w-3 text-slate-500" />
+                    <span className="font-mono text-slate-200">{shortName(c.name)}</span>
+                    <span className={cn('font-mono text-[10px]', c.status === 'completed' ? 'text-emerald-400' : 'text-rose-300')}>{c.status}</span>
+                    {c.duration_ms !== undefined && <span className="font-mono text-[10px] text-slate-500">{formatSeconds(c.duration_ms)}</span>}
+                  </div>
+                  <div className="mt-1 space-y-1">
+                    <Folding label="input">
+                      <Pre text={prettyInput(c.input)} />
+                    </Folding>
+                    <Folding label="output" tone={c.status === 'completed' ? undefined : 'text-rose-300'} open={c.status !== 'completed'}>
+                      <Pre text={c.output || '(empty)'} />
+                    </Folding>
+                  </div>
+                </div>
+              ))}
+              {answer?.answer && (
+                <div className="rounded-lg border border-white/8 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-300">{answer.answer}</div>
+              )}
+            </section>
+          )
+        })}
+      </div>
+    </aside>
+  )
+}
+
+/** Starts what is missing of an experiment, shows its progress, stops it. */
+function JobControls({ repoKey, file, runs, command }: { repoKey: string; file: string; runs: EvalRunSummary[]; command: string }) {
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
+  const [showOutput, setShowOutput] = useState(false)
+  const status = useQuery({
+    queryKey: ['eval-job', repoKey, file],
+    queryFn: () => getEvalJobStatusFn({ data: { repoKey, file } }),
+    refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
+  })
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['eval-job', repoKey, file] })
+    void queryClient.invalidateQueries({ queryKey: ['eval-results'] })
+  }
+  const start = useMutation({ mutationFn: () => startEvalJobFn({ data: { repoKey, file } }), onSuccess: refresh })
+  const stop = useMutation({ mutationFn: () => stopEvalJobFn({ data: { repoKey, file } }), onSuccess: refresh })
+  const running = status.data?.running ?? false
+  const todo = runs.filter((r) => r.state === 'missing' || r.state === 'error').length
+  const toGrade = runs.filter((r) => r.state === 'to-grade').length
+  const outdated = runs.filter((r) => r.state === 'outdated').length
+  const last = status.data?.output.at(-1)
+
+  // Each line is a run started or finished, and the end of the job too: the table follows
+  const lines = status.data?.lines ?? 0
+  useEffect(() => {
+    if (lines > 0) void queryClient.invalidateQueries({ queryKey: ['eval-results'] })
+  }, [lines, running, queryClient])
+
+  return (
+    <div className="relative flex items-center gap-2">
+      {running ? (
+        <>
+          <span className="inline-flex max-w-72 items-center gap-1.5 truncate font-mono text-[10px] text-sky-300" title={last}>
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> {last ?? 'starting'}
+          </span>
+          <button type="button" onClick={() => stop.mutate()} className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/10">
+            <Square className="h-3 w-3" /> Stop
+          </button>
+        </>
+      ) : outdated > 0 ? (
+        <span className="max-w-80 text-[10px] text-amber-300">
+          {outdated} runs are of an older prompt, server or agent: give the experiment a new id, or move its results away
+        </span>
+      ) : confirming ? (
+        <span className="inline-flex items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-100">
+          {todo} runs on your model quota{toGrade ? `, ${toGrade} to grade` : ''}?
+          <button type="button" disabled={start.isPending} className="font-semibold hover:underline" onClick={() => start.mutate(undefined, { onSettled: () => setConfirming(false) })}>Start</button>
+          <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(false)}>No</button>
+        </span>
+      ) : (
+        <button
+          type="button"
+          disabled={todo + toGrade === 0 || start.isPending}
+          title={`Same as ${command} in RepoDeck`}
+          onClick={() => (todo > 0 ? setConfirming(true) : start.mutate())}
+          className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:bg-white/5 disabled:text-slate-500"
+        >
+          <Play className="h-3 w-3" /> {todo ? `Run ${todo} missing` : toGrade ? `Grade ${toGrade}` : 'All done'}
+        </button>
+      )}
+      {(status.data?.output.length ?? 0) > 0 && (
+        <button type="button" onClick={() => setShowOutput(!showOutput)} className="text-[10px] text-slate-500 hover:text-slate-300">
+          {showOutput ? 'hide log' : running ? 'log' : `last run: exit ${status.data?.exitCode}`}
+        </button>
+      )}
+      {start.error && <span className="text-[10px] text-rose-300">{start.error.message}</span>}
+      {showOutput && status.data && (
+        <pre className="absolute right-0 top-full z-20 mt-2 max-h-80 w-[36rem] overflow-auto whitespace-pre-wrap rounded-lg border border-white/10 bg-[#0b0e14] p-3 font-mono text-[10px] text-slate-300 shadow-xl">
+          {status.data.output.join('\n')}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+function ExperimentList({
+  experiments,
+  selected,
+  onSelect,
+}: {
+  experiments: EvalExperimentRef[]
+  selected?: string
+  onSelect: (key: string) => void
+}) {
+  const byRepo = useMemo(() => {
+    const map = new Map<string, EvalExperimentRef[]>()
+    for (const e of experiments) map.set(e.repoKey, [...(map.get(e.repoKey) ?? []), e])
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
+  }, [experiments])
+  return (
+    <nav className="space-y-3">
+      {byRepo.map(([repo, list]) => (
+        <div key={repo}>
+          <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-wide text-slate-500">{repo}</div>
+          {list.map((e) => {
+            const key = [e.repoKey, e.file].join(SEP)
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onSelect(key)}
+                title={e.problem ?? e.description ?? e.file}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition',
+                  selected === key ? 'bg-sky-500/15 text-sky-200' : 'text-slate-300 hover:bg-white/5',
+                )}
+              >
+                {e.problem ? <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" /> : <FlaskConical className="h-3 w-3 shrink-0 text-slate-500" />}
+                <span className="truncate font-mono">{e.experimentId}</span>
+              </button>
+            )
+          })}
+        </div>
+      ))}
+    </nav>
+  )
+}
+
+export function EvalsView({
+  selection,
+  isServerMirror,
+  onChange,
+}: {
+  selection: EvalSelection
+  isServerMirror: boolean
+  onChange: (next: EvalSelection) => void
+}) {
+  const queryClient = useQueryClient()
+  const [editor, setEditor] = useState<{ repoKey: string | null; file: string | null } | null>(null)
+  const [texts, setTexts] = useState<{ repoKey: string; file: string; serverId: string } | null>(null)
+  const listQuery = useQuery({
+    queryKey: ['eval-experiments'],
+    queryFn: () => listEvalExperimentsFn(),
+    enabled: !isServerMirror,
+    staleTime: 30_000,
+  })
+  const experiments = listQuery.data ?? []
+  const current = experiments.find((e) => [e.repoKey, e.file].join(SEP) === selection.experiment) ?? experiments.find((e) => !e.problem)
+  const currentKey = current ? [current.repoKey, current.file].join(SEP) : undefined
+
+  const resultsQuery = useQuery({
+    queryKey: ['eval-results', currentKey],
+    queryFn: () => getEvalExperimentResultsFn({ data: { repoKey: current!.repoKey, file: current!.file } }),
+    enabled: Boolean(current && !current.problem),
+    // Picks up a running experiment's new runs
+    refetchInterval: 15_000,
+  })
+  const results = resultsQuery.data
+
+  const [taskId, serverId, variantId, repeat] = selection.run?.split(SEP) ?? []
+  const runQuery = useQuery({
+    queryKey: ['eval-run', currentKey, selection.run],
+    queryFn: () =>
+      getEvalRunDetailFn({
+        data: { repoKey: current!.repoKey, file: current!.file, taskId, serverId, variantId, repeat: Number(repeat) },
+      }),
+    enabled: Boolean(current && selection.run),
+  })
+
+  if (isServerMirror) {
+    return (
+      <div className="rounded-xl border border-white/8 bg-[#111622] p-6 text-sm text-slate-400">
+        Evals read results from local checkouts: not available in server mirror mode.
+      </div>
+    )
+  }
+
+  const command = current ? `bun run eval run ${current.file}` : ''
+  return (
+    <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
+      <aside className="rounded-xl border border-white/8 bg-[#111622] p-2">
+        <button
+          type="button"
+          onClick={() => setEditor({ repoKey: null, file: null })}
+          className="mb-2 flex w-full items-center gap-1.5 rounded-md border border-dashed border-white/10 px-2 py-1.5 text-xs text-slate-400 hover:border-sky-500/40 hover:text-sky-200"
+        >
+          <Plus className="h-3 w-3" /> New experiment
+        </button>
+        {listQuery.isLoading ? (
+          <div className="flex items-center gap-2 p-2 text-xs text-slate-500">
+            <Loader2 className="h-3 w-3 animate-spin" /> Looking for evals/…
+          </div>
+        ) : experiments.length === 0 ? (
+          <p className="p-2 text-xs leading-relaxed text-slate-500">
+            No experiments yet. An experiment is a YAML file in a repo's <code>evals/</code> folder; see RepoDeck's{' '}
+            <code>docs/evals.md</code>.
+          </p>
+        ) : (
+          <ExperimentList experiments={experiments} selected={currentKey} onSelect={(key) => onChange({ experiment: key })} />
+        )}
+      </aside>
+
+      <main className="min-w-0 space-y-4">
+        {current?.problem && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-100">
+            <div className="mb-1 font-semibold">{current.file} can't be read</div>
+            <Pre text={current.problem} />
+          </div>
+        )}
+        {resultsQuery.error && (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">
+            {resultsQuery.error.message}
+          </div>
+        )}
+        {results && (
+          <>
+            <header className="rounded-xl border border-white/8 bg-[#111622] px-4 py-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h2 className="font-mono text-base font-semibold text-white">{results.experimentId}</h2>
+                  <p className="text-xs text-slate-400">
+                    {results.description ?? `${results.serverName}: ${results.tasks.length} tasks × ${results.servers.length} servers × ${results.variants.length} agents × ${results.repeats}`}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditor({ repoKey: current!.repoKey, file: current!.file })}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/5"
+                  >
+                    <Pencil className="h-3 w-3" /> Edit
+                  </button>
+                  <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} command={command} />
+                </div>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-slate-500">
+                {Object.entries(STATE_STYLE).map(([state, style]) => (
+                  <span key={state} className="inline-flex items-center gap-1">
+                    <span className={cn('h-2 w-2 rounded-full', style.dot)} /> {style.label}
+                  </span>
+                ))}
+              </div>
+            </header>
+
+            {results.tasks.length > 1 && (
+              <section className="rounded-xl border border-white/8 bg-[#111622]">
+                <h3 className="border-b border-white/5 px-4 py-2 text-xs font-semibold text-slate-300">All tasks</h3>
+                <Matrix results={results} taskId={null} onSelectRun={() => {}} />
+              </section>
+            )}
+
+            {results.tasks.map((t) => (
+              <section key={t.id} className="rounded-xl border border-white/8 bg-[#111622]">
+                <h3 className="flex flex-wrap items-baseline gap-2 border-b border-white/5 px-4 py-2">
+                  <span className="font-mono text-xs font-semibold text-slate-200">{t.id}</span>
+                  <span className="text-[11px] text-slate-500">{t.description}</span>
+                  {t.turns > 1 && (
+                    <span className="inline-flex items-center gap-1 text-[10px] text-slate-500">
+                      <Clock className="h-3 w-3" /> {t.turns} requests
+                    </span>
+                  )}
+                </h3>
+                <Matrix
+                  results={results}
+                  taskId={t.id}
+                  selectedRun={selection.run}
+                  onSelectRun={(r) => onChange({ experiment: currentKey, run: runKey(r) })}
+                  onEditTexts={(serverId) => setTexts({ repoKey: current!.repoKey, file: current!.file, serverId })}
+                />
+              </section>
+            ))}
+          </>
+        )}
+      </main>
+
+      {editor && (
+        <ExperimentEditor
+          repoKey={editor.repoKey}
+          file={editor.file}
+          onClose={() => setEditor(null)}
+          onSaved={(repoKey, file) => {
+            setEditor(null)
+            void queryClient.invalidateQueries({ queryKey: ['eval-experiments'] })
+            void queryClient.invalidateQueries({ queryKey: ['eval-results'] })
+            onChange({ experiment: [repoKey, file].join(SEP) })
+          }}
+        />
+      )}
+      {texts && <TextsEditor {...texts} onClose={() => setTexts(null)} />}
+      {selection.run && runQuery.data && results && (
+        <RunPanel key={selection.run} detail={runQuery.data} serverName={results.serverName} onClose={() => onChange({ experiment: currentKey })} />
+      )}
+      {selection.run && runQuery.error && (
+        <div className="fixed bottom-4 right-4 z-40 rounded-lg border border-rose-500/30 bg-rose-950 px-3 py-2 text-xs text-rose-200">
+          {runQuery.error.message}
+        </div>
+      )}
+    </div>
+  )
+}

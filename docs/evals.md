@@ -9,7 +9,28 @@ bun run eval run <experiment.yaml>             # does what is missing
 bun run eval report <experiment.yaml>          # passed runs per agent and server version
 ```
 
-Runs use real models on your logins and cost quota. They go one at a time. There is no UI yet.
+Runs use real models on your logins and cost quota. They go one at a time.
+
+## In RepoDeck
+
+The **Evals** tab (local RepoDeck only) lists the experiments of all local repos, from their
+`evals/*.yaml`:
+
+- **Results**: per task a table of agents (rows) and servers (columns): passed runs of the graded
+  ones, a dot per repeat (green passed, red failed, yellow broken, blue to grade again, grey of an
+  older definition, empty not run), cost and time. A column header says when a server's tools differ
+  from the column before. A dot opens the run: failed checks first, then each request with every tool
+  call (input and output) and the answer.
+- **Edit / New experiment**: a form for the experiment file. Servers come from the repo's
+  `server.json` (`npx` / `uvx` with a version) or a local build; agents are Claude Code with a model,
+  an agentpool agent (manifest and name), a RepoDeck ACP runner (saved with its command and
+  arguments, not its environment) or any ACP command. It writes `evals/<id>.yaml`, comments in it are
+  lost.
+- **Run N missing** does what `bun run eval run` does, after asking; **Stop** is Ctrl-C (the run in
+  progress counts as broken and is done again). The runner's output is under "log".
+- **+ texts** in the form adds a column with the same server whose tool texts you change; its
+  "texts" button on the results page starts the server, shows its instructions, tool and parameter
+  descriptions and saves what you change to the column's overrides file (see Overrides).
 
 ## Files
 

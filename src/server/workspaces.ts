@@ -129,26 +129,20 @@ export async function getEnabledWorkspaceRoots(): Promise<string[]> {
 }
 
 const REPO_PATH_INDEX_TTL_MS = 30_000
-let repoPathIndexCache: {
+interface RepoPathIndex {
   cacheKey: string
   expiresAt: number
   exactMap: Map<string, string>
   byShortName: Map<string, string[]>
-} | null = null
+  repos: { repoKey: string; path: string }[]
+}
+let repoPathIndexCache: RepoPathIndex | null = null
 
 export function invalidateRepoPathIndex(): void {
   repoPathIndexCache = null
 }
 
-/**
- * Strictly resolves a repoKey (`owner/repo`, or unambiguous legacy bare name)
- * to its local checkout path by looking it up in the scanned workspace repos.
- * Uses a 30s in-memory index cache so Git workbench & queue calls never re-scan
- * every repo on disk on each click. Returns `null` if not cloned locally.
- */
-export async function resolveRepoLocalPath(repoKey: string): Promise<string | null> {
-  const keyLower = repoKey.trim().toLowerCase()
-  if (!keyLower) return null
+async function getRepoPathIndex(): Promise<RepoPathIndex | null> {
   const [roots, allowedHostOwners] = await Promise.all([
     getEnabledWorkspaceRoots(),
     getAllowedHostOwners(),
@@ -168,7 +162,9 @@ export async function resolveRepoLocalPath(repoKey: string): Promise<string | nu
     const ws = await scanWorkspace(roots, allowedHostOwners.size > 0 ? allowedHostOwners : null)
     const exactMap = new Map<string, string>()
     const byShortName = new Map<string, string[]>()
+    const repos: { repoKey: string; path: string }[] = []
     for (const r of ws.repos) {
+      repos.push({ repoKey: r.repoKey, path: r.localPath })
       exactMap.set(r.repoKey.toLowerCase(), r.localPath)
       exactMap.set(r.canonicalKey.toLowerCase(), r.localPath)
       for (const short of new Set([r.remoteRepoName.toLowerCase(), r.folderName.toLowerCase()])) {
@@ -177,9 +173,28 @@ export async function resolveRepoLocalPath(repoKey: string): Promise<string | nu
         byShortName.set(short, list)
       }
     }
-    index = { cacheKey, expiresAt: now + REPO_PATH_INDEX_TTL_MS, exactMap, byShortName }
+    index = { cacheKey, expiresAt: now + REPO_PATH_INDEX_TTL_MS, exactMap, byShortName, repos }
     repoPathIndexCache = index
   }
+  return index
+}
+
+/** The workspace's local repos with their folders. */
+export async function listLocalRepoPaths(): Promise<{ repoKey: string; path: string }[]> {
+  return (await getRepoPathIndex())?.repos ?? []
+}
+
+/**
+ * Strictly resolves a repoKey (`owner/repo`, or unambiguous legacy bare name)
+ * to its local checkout path by looking it up in the scanned workspace repos.
+ * Uses a 30s in-memory index cache so Git workbench & queue calls never re-scan
+ * every repo on disk on each click. Returns `null` if not cloned locally.
+ */
+export async function resolveRepoLocalPath(repoKey: string): Promise<string | null> {
+  const keyLower = repoKey.trim().toLowerCase()
+  if (!keyLower) return null
+  const index = await getRepoPathIndex()
+  if (!index) return null
 
   // 1. Exact canonical repoKey match (`owner/repo` or `host/owner/repo`)
   const exact = index.exactMap.get(keyLower)

@@ -1,0 +1,100 @@
+import type { EvalRun } from './eval-schema'
+
+/** An experiment file found in a local repo's `evals/` folder. */
+export interface EvalExperimentRef {
+  repoKey: string
+  /** Relative to the repo, e.g. `evals/versions.yaml` */
+  file: string
+  experimentId: string | null
+  description: string | null
+  /** Why the file can't be used, e.g. a schema error */
+  problem: string | null
+}
+
+export type EvalCellRunState = 'passed' | 'failed' | 'error' | 'missing' | 'to-grade' | 'outdated'
+
+/** One planned run, as the results page shows it in a cell. */
+export interface EvalRunSummary {
+  taskId: string
+  serverId: string
+  variantId: string
+  repeat: number
+  state: EvalCellRunState
+  checksPassed: number
+  checksTotal: number
+  toolCalls: number
+  durationMs: number | null
+  costUsd: number | null
+  stopped: string | null
+  error: string | null
+  startedAt: string | null
+}
+
+export interface EvalServerInfo {
+  id: string
+  /** Its overrides file (relative to the experiment): the column tests changed tool texts */
+  overrides: string | null
+  /** What the server said its version is, from a finished run */
+  version: string | null
+  tools: string[]
+  /** Several hashes: the runs saw different tools under this id (a changed local build) */
+  toolsHashes: string[]
+}
+
+export interface EvalExperimentResults {
+  ref: EvalExperimentRef
+  experimentId: string
+  description: string | null
+  serverName: string
+  repeats: number
+  tasks: { id: string; description: string; turns: number }[]
+  servers: EvalServerInfo[]
+  variants: { id: string; label: string }[]
+  runs: EvalRunSummary[]
+}
+
+/** A run for the browser: a tool's input as JSON text (it can be anything). */
+export interface EvalRunDetail {
+  run: Omit<EvalRun, 'tool_calls'> & {
+    tool_calls: (Omit<EvalRun['tool_calls'][number], 'input'> & { input: string })[]
+  }
+  /** The task as the agent got it */
+  prompts: string[]
+}
+
+/** What the experiment editor offers for a repo. */
+export interface EvalEditorData {
+  repoKey: string
+  tasks: { id: string; dir: string; description: string | null; problem: string | null }[]
+  /** From `server.json`: the published packages, to start a version with `npx` or `uvx` */
+  packages: { registryType: string; identifier: string; version: string | null; runtimeHint: string | null; args: string[] }[]
+  /** The name agents would see, from `server.json` or the repo */
+  defaultServerName: string
+  /** Stdio ACP runners configured in RepoDeck */
+  runners: { id: string; label: string }[]
+  /** The experiment as in its file (JSON text), when an existing one is edited */
+  experimentJson: string | null
+}
+
+export interface EvalJobStatus {
+  running: boolean
+  startedAt: string | null
+  exitCode: number | null
+  /** The last lines the runner printed */
+  output: string[]
+  /** How many lines it printed in all */
+  lines: number
+}
+
+/** A server's texts as an agent reads them, with what an overrides file changes. */
+export interface EvalServerTexts {
+  serverId: string
+  /** The overrides file, relative to the experiment, or null if the server has none */
+  overridesFile: string | null
+  name: string | null
+  version: string | null
+  instructions: string | null
+  tools: { name: string; description: string | null; params: { name: string; description: string | null }[] }[]
+  /** The current overrides, as JSON text */
+  overridesJson: string
+}

@@ -26,7 +26,9 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
   `forges.ts` talks to forges through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent
   runners.
 - `src/server/evals/`: runs MCP server evals (`scripts/eval.ts`): `plan.ts` reads the files, `agent.ts`
-  holds the conversation, `check.ts` grades, `run.ts` decides what is still to do.
+  holds the conversation, `check.ts` grades, `run.ts` decides what is still to do, `overrides.ts` and
+  `scripts/mcp-overrides.ts` change a server's tool texts. `eval-results.ts` and `eval-editor.ts`
+  serve the Evals tab (`components/EvalsView.tsx`, `EvalEditors.tsx`).
 - `src/server/mcp-server.ts`: the MCP tools, served by `scripts/mcp-stdio.ts` and `/api/mcp`.
 - `src/functions/`: thin TanStack server functions (zod validation, then a call into `src/server/`).
 - `src/lib/`: types and pure logic shared with the browser. `src/components/`, `src/routes/`: the UI.

@@ -278,6 +278,7 @@ export const dashboardViewSchema = z.enum([
   'ci',
   'releases',
   'issues',
+  'evals',
 ])
 export type DashboardView = z.infer<typeof dashboardViewSchema>
 
@@ -357,6 +358,9 @@ export const dashboardSearchSchema = z.object({
   q: z.string().optional().catch(undefined),
   repo: z.string().optional().catch(undefined),
   gitRepo: z.string().optional().catch(undefined),
+  /** Evals view: `repoKey::file` of the experiment, `task::server::variant::repeat` of the open run */
+  exp: z.string().optional().catch(undefined),
+  run: z.string().optional().catch(undefined),
 })
 
 export type DashboardSearch = z.infer<typeof dashboardSearchSchema>

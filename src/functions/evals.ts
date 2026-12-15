@@ -1,0 +1,107 @@
+import { createServerFn } from '@tanstack/react-start'
+import { z } from 'zod'
+import {
+  getEvalEditorData,
+  getEvalJobStatus,
+  getEvalServerTexts,
+  listEvalRepos,
+  saveEvalExperiment,
+  saveEvalOverrides,
+  startEvalJob,
+  stopEvalJob,
+} from '../server/eval-editor'
+import { getEvalExperimentResults, getEvalRunDetail, listEvalExperiments } from '../server/eval-results'
+import { isServerMirrorMode } from '../server/workspaces'
+
+const experimentInput = z.object({ repoKey: z.string().min(1), file: z.string().min(1) })
+
+export const listEvalExperimentsFn = createServerFn({ method: 'GET' }).handler(() => {
+  localOnly()
+  return listEvalExperiments()
+})
+
+export const getEvalExperimentResultsFn = createServerFn({ method: 'GET' })
+  .validator(experimentInput)
+  .handler(({ data }) => {
+    localOnly()
+    return getEvalExperimentResults(data.repoKey, data.file)
+  })
+
+export const getEvalRunDetailFn = createServerFn({ method: 'GET' })
+  .validator(
+    experimentInput.extend({
+      taskId: z.string().min(1),
+      serverId: z.string().min(1),
+      variantId: z.string().min(1),
+      repeat: z.number().int().positive(),
+    }),
+  )
+  .handler(({ data }) => {
+    localOnly()
+    return getEvalRunDetail(data.repoKey, data.file, data)
+  })
+
+const jobInput = z.object({ repoKey: z.string().min(1), file: z.string().min(1) })
+
+function localOnly() {
+  if (isServerMirrorMode()) throw new Error('Evals run on a local RepoDeck only')
+}
+
+export const getEvalEditorDataFn = createServerFn({ method: 'GET' })
+  .validator(z.object({ repoKey: z.string().min(1), file: z.string().min(1).nullable() }))
+  .handler(({ data }) => {
+    localOnly()
+    return getEvalEditorData(data.repoKey, data.file)
+  })
+
+export const saveEvalExperimentFn = createServerFn({ method: 'POST' })
+  .validator(
+    z.object({ repoKey: z.string().min(1), previousFile: z.string().min(1).nullable(), experiment: z.record(z.string(), z.unknown()) }),
+  )
+  .handler(({ data }) => {
+    localOnly()
+    return saveEvalExperiment(data.repoKey, data.experiment, data.previousFile)
+  })
+
+export const startEvalJobFn = createServerFn({ method: 'POST' })
+  .validator(jobInput)
+  .handler(({ data }) => {
+    localOnly()
+    return startEvalJob(data.repoKey, data.file)
+  })
+
+export const stopEvalJobFn = createServerFn({ method: 'POST' })
+  .validator(jobInput)
+  .handler(({ data }) => {
+    localOnly()
+    return stopEvalJob(data.repoKey, data.file)
+  })
+
+export const getEvalJobStatusFn = createServerFn({ method: 'GET' })
+  .validator(jobInput)
+  .handler(({ data }) => {
+    localOnly()
+    return getEvalJobStatus(data.repoKey, data.file)
+  })
+
+const serverInput = jobInput.extend({ serverId: z.string().min(1) })
+
+/** POST: it starts the server, so no plain link may trigger it. */
+export const getEvalServerTextsFn = createServerFn({ method: 'POST' })
+  .validator(serverInput)
+  .handler(({ data }) => {
+    localOnly()
+    return getEvalServerTexts(data.repoKey, data.file, data.serverId)
+  })
+
+export const saveEvalOverridesFn = createServerFn({ method: 'POST' })
+  .validator(serverInput.extend({ overrides: z.record(z.string(), z.unknown()) }))
+  .handler(({ data }) => {
+    localOnly()
+    return saveEvalOverrides(data.repoKey, data.file, data.serverId, data.overrides)
+  })
+
+export const listEvalReposFn = createServerFn({ method: 'GET' }).handler(() => {
+  localOnly()
+  return listEvalRepos()
+})

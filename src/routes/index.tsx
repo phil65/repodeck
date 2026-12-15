@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Bot,
   CircleDot,
+  FlaskConical,
   Clock,
   Cloud,
   FolderGit2,
@@ -33,6 +34,7 @@ import { ActivityTimelineView } from '../components/ActivityTimelineView'
 import { DepGraphView } from '../components/DepGraphView'
 import { DepsView } from '../components/DepsView'
 import { DispatchModal } from '../components/DispatchModal'
+import { EvalsView } from '../components/EvalsView'
 import { FilterBar } from '../components/FilterBar'
 import { GitWorkbench } from '../components/GitWorkbench'
 import { HiddenReposModal } from '../components/HiddenReposModal'
@@ -454,6 +456,9 @@ function DashboardPage() {
       badge: issueTotal > 0 ? issueTotal : undefined,
       badgeTone: 'bg-cyan-500/20 text-cyan-300',
     },
+    ...(!isServerMirror
+      ? [{ id: 'evals' as const, label: 'Evals', icon: <FlaskConical className="h-3.5 w-3.5" /> }]
+      : []),
   ]
 
   return (
@@ -685,7 +690,7 @@ function DashboardPage() {
           </div>
         )}
 
-        {activeView !== 'quota' && (
+        {activeView !== 'quota' && activeView !== 'evals' && (
           <>
             <KpiStrip
               repos={structurallyFilteredRepos}
@@ -817,6 +822,14 @@ function DashboardPage() {
             isServerMirror={isServerMirror}
             onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
             onDispatch={(draft) => setDispatchDraft(draft)}
+          />
+        )}
+
+        {activeView === 'evals' && (
+          <EvalsView
+            selection={{ experiment: search.exp, run: search.run }}
+            isServerMirror={isServerMirror}
+            onChange={(next) => updateSearch({ exp: next.experiment, run: next.run })}
           />
         )}
 
