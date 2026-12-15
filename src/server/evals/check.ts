@@ -26,7 +26,14 @@ export interface ShellResult {
  */
 export function runShell(
   command: string,
-  options: { cwd: string; env: Record<string, string>; timeoutS: number; signal?: AbortSignal },
+  options: {
+    cwd: string
+    env: Record<string, string>
+    timeoutS: number
+    signal?: AbortSignal
+    /** Keep only this many last characters of stdout (a check needs all of it: its last line) */
+    stdoutTail?: number
+  },
 ): Promise<ShellResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, {
@@ -42,6 +49,7 @@ export function runShell(
     let aborted = false
     child.stdout.on('data', (c: Buffer) => {
       stdout += c.toString()
+      if (options.stdoutTail !== undefined && stdout.length > options.stdoutTail) stdout = stdout.slice(-options.stdoutTail)
     })
     child.stderr.on('data', (c: Buffer) => {
       stderr = (stderr + c.toString()).slice(-4000)

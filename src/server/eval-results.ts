@@ -14,7 +14,7 @@ import { artifactType, isArtifactName } from '../lib/eval-artifacts'
 import { digestMetrics } from '../lib/eval-metrics'
 import type { EvalAgent, EvalDigest } from '../lib/eval-schema'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
-import { ARTIFACTS_DIR, readDigest, readFullRun } from './evals/digest'
+import { ARTIFACTS_DIR, isArtifactsFolder, readDigest, readFullRun } from './evals/digest'
 import { adaptiveSummary, experimentItems, readItems, type RunItem, runState } from './evals/run'
 import { getHiddenRepoKeys } from './hidden-repos'
 import { listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
@@ -209,6 +209,7 @@ export async function getEvalArtifact(repoKey: string, file: string, key: EvalRu
   const planned = await findPlannedRun(repoKey, file, key)
   const digest = await readDigest(planned.dir)
   if (!digest?.artifacts?.some((a) => a.name === name)) return null
+  if (!(await isArtifactsFolder(planned.dir))) return null
   const folder = path.join(planned.dir, ARTIFACTS_DIR)
   const target = path.join(folder, name)
   if (path.dirname(target) !== folder) return null

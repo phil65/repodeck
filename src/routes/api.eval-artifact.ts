@@ -25,8 +25,11 @@ const query = z.object({
 
 const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain' } })
 
-/** `bytes=a-b`, `bytes=a-`, `bytes=-n` of one range; null: none or unusable (the whole file). */
-function parseRange(header: string | null, size: number): { start: number; end: number } | null {
+/**
+ * `bytes=a-b`, `bytes=a-`, `bytes=-n` of one range. Null: none, or a form this doesn't serve
+ * (several ranges, another unit), which gets the whole file; `unsatisfiable`: outside the file.
+ */
+function parseRange(header: string | null, size: number): { start: number; end: number } | 'unsatisfiable' | null {
   const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null
   if (!m || (m[1] === '' && m[2] === '')) return null
   let start: number
@@ -38,7 +41,7 @@ function parseRange(header: string | null, size: number): { start: number; end: 
     start = Number(m[1])
     end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1)
   }
-  return start <= end && start < size ? { start, end } : null
+  return start <= end && start < size ? { start, end } : 'unsatisfiable'
 }
 
 export const Route = createFileRoute('/api/eval-artifact')({
@@ -52,28 +55,29 @@ export const Route = createFileRoute('/api/eval-artifact')({
         const { repoKey, file, name, ...key } = parsed.data
         const artifact = await getEvalArtifact(repoKey, file, key, name).catch(() => null)
         if (!artifact) return notFound()
-        const stat = await fs.stat(artifact.path).catch(() => null)
-        if (!stat) return notFound()
+        const stat = await fs.lstat(artifact.path).catch(() => null)
+        if (!stat?.isFile()) return notFound()
 
         const etag = `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`
         const headers: Record<string, string> = {
           'content-type': artifact.type,
           'x-content-type-options': 'nosniff',
-          // Opened on its own (an SVG in a tab), nothing in it runs
-          'content-security-policy': "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox",
           'cache-control': 'private, no-cache',
           'accept-ranges': 'bytes',
           etag,
         }
+        // An SVG opened on its own in a tab: nothing in it runs or loads
+        if (artifact.type === 'image/svg+xml') headers['content-security-policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
         if (artifactKind(artifact.type) === 'file') {
           headers['content-disposition'] = `attachment; filename="${name.replace(/[^\w.\- ]/g, '_')}"`
         }
         if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers })
 
-        const range = parseRange(request.headers.get('range'), stat.size)
-        if (request.headers.get('range') && !range && stat.size > 0) {
+        const asked = parseRange(request.headers.get('range'), stat.size)
+        if (asked === 'unsatisfiable') {
           return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${stat.size}` } })
         }
+        const range = asked
         const { start, end } = range ?? { start: 0, end: Math.max(0, stat.size - 1) }
         const length = stat.size === 0 ? 0 : end - start + 1
         const body =

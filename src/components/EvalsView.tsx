@@ -1084,12 +1084,12 @@ export function EvalsView({
         />
       )}
       {texts && <TextsEditor {...texts} onClose={() => setTexts(null)} />}
-      {selection.run && runQuery.data && results && (
+      {selection.run && runQuery.data && results && current && (
         <RunPanel
           key={selection.run}
           detail={runQuery.data}
           serverName={results.serverName}
-          artifactUrl={(name) => artifactUrl(current!.repoKey, current!.file, runQuery.data.digest, name)}
+          artifactUrl={(name) => artifactUrl(current.repoKey, current.file, runQuery.data.digest, name)}
           onClose={() => onChange({ experiment: currentKey })}
         />
       )}

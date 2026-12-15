@@ -3,7 +3,7 @@
  * content type comes from this list by the file extension, never from the file or the client.
  */
 
-const TYPES: Record<string, string> = {
+const TYPES: ReadonlyMap<string, string> = new Map(Object.entries({
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -12,7 +12,7 @@ const TYPES: Record<string, string> = {
   svg: 'image/svg+xml',
   webm: 'video/webm',
   mp4: 'video/mp4',
-}
+}))
 
 export const UNKNOWN_TYPE = 'application/octet-stream'
 
@@ -22,7 +22,7 @@ export const ARTIFACTS_WARN_BYTES = 2_000_000
 /** The MIME type of an artifact by its extension; unknown ones are downloads. */
 export function artifactType(name: string): string {
   const ext = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase()
-  return (ext && TYPES[ext]) || UNKNOWN_TYPE
+  return (ext && TYPES.get(ext)) || UNKNOWN_TYPE
 }
 
 export type ArtifactKind = 'image' | 'video' | 'file'

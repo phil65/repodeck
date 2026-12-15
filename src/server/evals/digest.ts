@@ -1,4 +1,3 @@
-import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parse as parseShell, type Step as ShellStep, type Target } from 'shlens'
@@ -299,19 +298,27 @@ async function writeJson(file: string, value: unknown): Promise<void> {
   await fs.rename(tmp, file)
 }
 
+/** Whether a run's `artifacts/` is a real folder: a link to one (elsewhere on disk) doesn't count. */
+export async function isArtifactsFolder(dir: string): Promise<boolean> {
+  const stat = await fs.lstat(path.join(dir, ARTIFACTS_DIR)).catch(() => null)
+  return Boolean(stat?.isDirectory())
+}
+
 /**
  * The files in a run's `artifacts/` (null: no such folder, its post_run never ran): plain files
  * with plain names only, no folders or links, by name.
  */
 export async function listArtifacts(dir: string): Promise<EvalArtifact[] | null> {
   const folder = path.join(dir, ARTIFACTS_DIR)
-  let entries: Dirent[]
+  if (!(await isArtifactsFolder(dir))) return null
+  let names: string[]
   try {
-    entries = await fs.readdir(folder, { withFileTypes: true })
+    names = await fs.readdir(folder)
   } catch {
     return null
   }
-  const files = entries.filter((e) => e.isFile() && isArtifactName(e.name)).map((e) => e.name).sort()
+  // lstat decides, not the dirent type (DT_UNKNOWN on some file systems)
+  const files = names.filter(isArtifactName).sort()
   const out: EvalArtifact[] = []
   for (const name of files) {
     const stat = await fs.lstat(path.join(folder, name)).catch(() => null)

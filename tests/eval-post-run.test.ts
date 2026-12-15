@@ -122,6 +122,28 @@ describe('post_run', () => {
     expect((await readDigest(runDir()))?.artifacts?.length).toBe(3)
   })
 
+  test('an interrupt keeps nothing, so the run is picked up again', async () => {
+    await write({})
+    await run()
+    await write({ post_run: [MAKE_HOOK, { command: 'sleep 5', description: 'slow' }] })
+    const planned = (await planExperiment(file)).runs[0]!
+    const stop = new AbortController()
+    setTimeout(() => stop.abort(), 1000)
+    expect(await makeArtifacts(planned, stop.signal)).toEqual({ artifacts: [], error: 'stopped: no artifacts kept' })
+    const digest = await readDigest(runDir())
+    expect([digest?.artifacts, digest?.artifacts_error]).toEqual([undefined, undefined])
+    expect((await artifactSelection(await planExperiment(file))).todo.length).toBe(1)
+  })
+
+  test('a lot of output is no problem', async () => {
+    await write({})
+    await run()
+    await write({ post_run: [{ command: 'head -c 30000000 /dev/zero | tr "\\0" x; exit 1', description: 'chatty' }] })
+    const outcome = await makeArtifacts((await planExperiment(file)).runs[0]!)
+    expect(outcome?.error).toStartWith('post_run "chatty" ended with exit code 1\nxxx')
+    expect(outcome!.error!.length).toBeLessThan(700)
+  })
+
   test('is not part of the run or check hash', async () => {
     await write({})
     const before = (await planExperiment(file)).runs[0]!
@@ -200,10 +222,23 @@ describe('serving an artifact', () => {
     for (const name of ['secret.png', 'link.png', '../run.json', '..', 'a/b.png', '/etc/hostname', '.hidden']) {
       expect(await get(name)).toBeNull()
     }
-    // Listed once made again: the link still isn't
+    // Made again: a fresh folder, what was left in it is gone
     await makeArtifacts((await planExperiment(file)).runs[0]!)
-    expect((await get('secret.png'))?.type).toBe('image/png')
-    expect(await get('link.png')).toBeNull()
+    expect(await fs.readdir(path.join(runDir(), 'artifacts'))).toEqual(['env.json', 'final.png'])
+    expect(await get('secret.png')).toBeNull()
+    // A link as the folder itself (to a folder elsewhere with a listed name): nothing is listed or served
+    const elsewhere = path.join(root, 'elsewhere')
+    await fs.mkdir(elsewhere)
+    await fs.writeFile(path.join(elsewhere, 'final.png'), 'not from the run')
+    await fs.rename(path.join(runDir(), 'artifacts'), path.join(root, 'moved'))
+    await fs.symlink(elsewhere, path.join(runDir(), 'artifacts'))
+    expect(await get('final.png')).toBeNull()
+    const { listArtifacts } = await import('../src/server/evals/digest')
+    expect(await listArtifacts(runDir())).toBeNull()
+    // Making them again replaces the link with a folder, and doesn't touch what it pointed to
+    await makeArtifacts((await planExperiment(file)).runs[0]!)
+    expect((await fs.lstat(path.join(runDir(), 'artifacts'))).isDirectory()).toBe(true)
+    expect(await fs.readFile(path.join(elsewhere, 'final.png'), 'utf8')).toBe('not from the run')
     await expect(get('final.png', { ...key, repeat: 2 })).rejects.toThrow('No such run')
     await expect(getEvalArtifact('acme/app', '../exp.yaml', key, 'final.png')).rejects.toThrow('no experiment')
   })
@@ -215,6 +250,12 @@ describe('serving an artifact', () => {
       'image/webp',
       'video/mp4',
       'image/svg+xml',
+      'application/octet-stream',
+    ])
+    // Only the list's own keys: no `constructor` or `__proto__` from Object.prototype
+    expect([artifactType('a.constructor'), artifactType('a.toString'), artifactType('a.__proto__')]).toEqual([
+      'application/octet-stream',
+      'application/octet-stream',
       'application/octet-stream',
     ])
     expect(artifactCaption('final_part-2.png')).toBe('final part 2')

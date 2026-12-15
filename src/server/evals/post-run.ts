@@ -26,14 +26,18 @@ export async function hasArtifacts(dir: string): Promise<boolean> {
 }
 
 /**
- * Runs the task's post_run commands for a run that has its run file, one after the other, and
- * records the artifacts in its digest. Null: the task has none.
+ * Runs the task's post_run commands for a run that has its run file, one after the other, in a
+ * fresh `artifacts/` (what an earlier attempt left goes), and records the artifacts in its digest.
+ * Interrupted by the signal, it leaves no artifacts and no error, so the run is picked up again.
+ * Null: the task has none.
  */
 export async function makeArtifacts(planned: PlannedRun, signal?: AbortSignal): Promise<PostRunOutcome | null> {
   const hooks = planned.task.task.post_run
   if (hooks.length === 0) return null
   const folder = path.join(planned.dir, ARTIFACTS_DIR)
-  await fs.mkdir(folder, { recursive: true })
+  // A link is removed, not followed
+  await fs.rm(folder, { recursive: true, force: true })
+  await fs.mkdir(folder)
   const env = {
     EVAL_RUN: path.join(planned.dir, RUN_FILE),
     EVAL_WORKDIR: path.join(planned.dir, 'work'),
@@ -41,16 +45,12 @@ export async function makeArtifacts(planned: PlannedRun, signal?: AbortSignal): 
   }
   const errors: string[] = []
   for (const hook of hooks) {
-    if (signal?.aborted) {
-      errors.push(`post_run "${hook.description}": stopped before it ran`)
-      continue
-    }
+    if (signal?.aborted) break
     try {
-      const r = await runShell(hook.command, { cwd: planned.task.dir, env, timeoutS: hook.timeout, signal })
+      const r = await runShell(hook.command, { cwd: planned.task.dir, env, timeoutS: hook.timeout, signal, stdoutTail: 4000 })
+      if (r.aborted) break
       const tail = (r.stderr.trim() || r.stdout.trim()).slice(-600)
-      const why = r.aborted
-        ? 'stopped'
-        : r.timedOut
+      const why = r.timedOut
           ? `took longer than ${hook.timeout} s`
           : r.code !== 0
             ? `ended with exit code ${r.code}`
@@ -59,6 +59,12 @@ export async function makeArtifacts(planned: PlannedRun, signal?: AbortSignal): 
     } catch (err) {
       errors.push(`post_run "${hook.description}" did not start: ${err instanceof Error ? err.message : String(err)}`)
     }
+  }
+  if (signal?.aborted) {
+    // Half made: nothing stays, the next `eval artifacts` or run makes them again
+    await fs.rm(folder, { recursive: true, force: true })
+    await recordArtifacts(planned.dir, null)
+    return { artifacts: [], error: 'stopped: no artifacts kept' }
   }
   const error = errors.length ? errors.join('\n') : null
   const digest = await recordArtifacts(planned.dir, error)
