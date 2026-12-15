@@ -17,7 +17,6 @@ import { runCriterion } from './check'
 import {
   compactableBytes,
   compactRun,
-  DIGEST_FILE,
   makeDigest,
   readDigest,
   readFullRun,
@@ -287,8 +286,10 @@ export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): P
     if (state === 'grade' && run) {
       const full = await readFullRun(planned.dir)
       if (!full) {
-        // Compacted in the meantime: nothing to grade
+        // Compacted in the meantime: nothing to grade, it keeps its verdict
         options.onNote?.(`${planned.dir}: compacted, can't be graded again`)
+        item.run = await readDigest(planned.dir)
+        item.state = runState(planned, item.run)
         return
       }
       result = await grade(planned, full)
@@ -331,17 +332,6 @@ export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): P
   }
 }
 
-/** A run folder under an experiment's results: `<task>/<server>/<variant>/<repeat>`. */
-async function runDirs(resultsDir: string): Promise<string[]> {
-  const entries = await fs.readdir(resultsDir, { recursive: true, withFileTypes: true }).catch(() => [])
-  const dirs = new Set<string>()
-  for (const e of entries) {
-    if (!e.isFile() || (e.name !== RUN_FILE && e.name !== DIGEST_FILE)) continue
-    if (path.relative(resultsDir, e.parentPath).split(path.sep).length === 4) dirs.add(e.parentPath)
-  }
-  return [...dirs].sort()
-}
-
 export interface CompactCandidate {
   dir: string
   digest: EvalDigest
@@ -350,29 +340,36 @@ export interface CompactCandidate {
 }
 
 /**
- * Runs whose bulk can go: graded (passed or failed), started more than `olderThanDays` ago, not
- * compacted yet and not waiting to be graded again. Also runs no longer in the experiment (a server
- * taken out): they are results too. Broken runs are left alone: the next `run` does them again.
+ * Runs whose bulk can go. Compaction is the one thing here that destroys data, so only what is
+ * settled: runs of the experiment as it is now, graded (passed or failed) and `done` (not to be
+ * graded again after a changed check, not of an older prompt, server or agent, not broken), not
+ * compacted yet, with a known start more than `olderThanDays` ago (0: any). Runs no longer in the
+ * experiment are left alone: a server put back in could want them graded again.
  */
 export async function compactCandidates(plan: EvalPlan, olderThanDays: number, now = Date.now()): Promise<CompactCandidate[]> {
-  const planned = new Map(plan.runs.map((p) => [path.resolve(p.dir), p]))
   const cutoff = now - olderThanDays * 86_400_000
   const out: CompactCandidate[] = []
-  for (const dir of await runDirs(plan.resultsDir)) {
-    const digest = await readDigest(dir).catch(() => null)
-    if (!digest || (digest.status !== 'passed' && digest.status !== 'failed') || digest.stopped === 'error') continue
-    if (Date.parse(digest.started_at) > cutoff) continue
-    const p = planned.get(path.resolve(dir))
-    if (p && runState(p, digest) === 'grade') continue
-    const bytes = await compactableBytes(dir)
-    if (bytes > 0 || !digest.compacted_at) out.push({ dir, digest, bytes })
+  for (const { planned, run, state } of await readItems(plan)) {
+    if (!run || state !== 'done' || run.compacted_at) continue
+    if ((run.status !== 'passed' && run.status !== 'failed') || run.stopped === 'error') continue
+    const started = Date.parse(run.started_at)
+    if (Number.isNaN(started)) continue
+    if (olderThanDays > 0 && started > cutoff) continue
+    out.push({ dir: planned.dir, digest: run, bytes: await compactableBytes(planned.dir) })
   }
   return out
 }
 
-/** Compacts the candidates; the bytes freed. */
-export async function compactRuns(candidates: readonly CompactCandidate[]): Promise<number> {
+/** Compacts the candidates one by one; a run that can't be compacted is named, the rest go on. */
+export async function compactRuns(candidates: readonly CompactCandidate[]): Promise<{ freed: number; failed: string[] }> {
   let freed = 0
-  for (const c of candidates) freed += await compactRun(c.dir)
-  return freed
+  const failed: string[] = []
+  for (const c of candidates) {
+    try {
+      freed += await compactRun(c.dir)
+    } catch (err) {
+      failed.push(`${c.dir}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  return { freed, failed }
 }

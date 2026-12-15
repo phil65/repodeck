@@ -220,12 +220,15 @@ The runner writes it with the run file. Runs recorded before get one when first 
 table, the metrics, the verdicts and `eval report` read only digests.
 
 **Compaction** deletes `run.json`, `log.jsonl` and `work/` and keeps `digest.json` (anything else
-in the folder stays). `run` and `report` compact runs started more than 14 days ago
-(`REPODECK_EVAL_KEEP_DAYS`, `0`: never); `bun run eval compact <experiment.yaml>` compacts every
-graded run now (`--older-than <days>`, `--dry-run` lists them and the space freed). Broken runs
-and runs waiting to be graded again are left alone. A compacted run counts as before, but it can't
-be graded again: `--regrade` skips it, and after a changed check it keeps its old verdict. Its run
-panel shows the flow of calls without inputs and outputs, marked "compacted".
+in the folder stays). `report`, and `run` once it is done (after any grading, `--regrade`
+included), compact runs started more than 14 days ago (`REPODECK_EVAL_KEEP_DAYS`, `0`: never);
+`bun run eval compact <experiment.yaml>` compacts every such run now (`--older-than <days>`,
+`--dry-run` lists them and the space freed). Only settled runs go: passed or failed, of the
+experiment as it is now, not waiting to be graded again after a changed check. Broken runs, runs of
+an older prompt, server or agent, and runs no longer in the experiment are left alone. A compacted
+run counts as before, but it can't be graded again: `--regrade` skips it, and after a changed check
+it keeps its old verdict. Its run panel shows the flow of calls without inputs and outputs, marked
+"compacted".
 
 **Exploration**: the run panel shows the files a run touched as a tree, with a play button and a
 step scrubber. The current step's files light up (read blue, search and list grey, edit orange,

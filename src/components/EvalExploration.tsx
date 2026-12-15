@@ -37,14 +37,16 @@ export function FlowStatsLine({ steps }: { steps: readonly EvalDigestStep[] }) {
 export function Exploration({ steps }: { steps: readonly EvalDigestStep[] }) {
   const rows = useMemo(() => fileTree(steps), [steps])
   const last = steps.length - 1
-  const [at, setAt] = useState(last)
+  const [picked, setAt] = useState(last)
   const [playing, setPlaying] = useState(false)
+  // Other steps without a remount (another run in the same panel): stay in range
+  const at = Math.max(0, Math.min(picked, last))
 
   useEffect(() => {
     if (!playing) return
     const timer = setInterval(() => {
       setAt((s) => {
-        if (s >= last) {
+        if (Math.min(s, last) >= last) {
           setPlaying(false)
           return s
         }
@@ -54,7 +56,7 @@ export function Exploration({ steps }: { steps: readonly EvalDigestStep[] }) {
     return () => clearInterval(timer)
   }, [playing, last])
 
-  if (rows.length === 0) {
+  if (rows.length === 0 || last < 0) {
     return <div className="text-[11px] text-slate-500">No file operations: every call went to the MCP server.</div>
   }
   const step = steps[at]

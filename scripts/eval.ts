@@ -179,20 +179,27 @@ async function compact(plan: EvalPlan, olderThan: number, dryRun: boolean) {
     console.log(`\n${candidates.length} runs${age} would keep only their digest, ${formatBytes(bytes)} freed`)
     return
   }
-  const freed = await compactRuns(candidates)
-  console.log(`\n${candidates.length} runs compacted, ${formatBytes(freed)} freed: they count as before, but can't be graded again`)
+  const { freed, failed } = await compactRuns(candidates)
+  const done = candidates.length - failed.length
+  console.log(`\n${done} runs compacted, ${formatBytes(freed)} freed: they count as before, but can't be graded again`)
+  for (const f of failed) console.log(`  not compacted: ${f}`)
 }
 
-/** Before `run` and `report`: runs older than the keep days lose all but their digest. */
+/**
+ * Before `report` and after a finished `run` (so `--regrade` and grading after a changed check come
+ * first, and a run refused for changed runs deletes nothing): settled runs older than the keep days
+ * lose all but their digest.
+ */
 async function autoCompact(plan: EvalPlan) {
   const days = keepDays()
   if (days === 0) return
   const candidates = await compactCandidates(plan, days)
   if (candidates.length === 0) return
-  const freed = await compactRuns(candidates)
+  const { freed, failed } = await compactRuns(candidates)
   console.log(
-    `compacted ${candidates.length} runs older than ${days} days (${formatBytes(freed)} freed; REPODECK_EVAL_KEEP_DAYS=0 keeps them whole)`,
+    `compacted ${candidates.length - failed.length} runs older than ${days} days (${formatBytes(freed)} freed; REPODECK_EVAL_KEEP_DAYS=0 keeps them whole)`,
   )
+  for (const f of failed) console.log(`  not compacted: ${f}`)
 }
 
 async function main() {
@@ -229,11 +236,10 @@ async function main() {
     }
     const days = keepDays()
     const due = days > 0 ? await compactCandidates(plan, days) : []
-    if (due.length) console.log(`${due.length} runs are older than ${days} days: run compacts them (keeps their digest)`)
+    if (due.length) console.log(`${due.length} runs are older than ${days} days: run compacts them when it is done (keeps their digest)`)
     if (maxRepeats(plan.experiment) > plan.experiment.repeats) printOutlook(plan, items)
     return
   }
-  await autoCompact(plan)
   const interrupt = new AbortController()
   process.once('SIGINT', () => {
     console.log('\nstopping ...')
@@ -264,6 +270,7 @@ async function main() {
       for (const d of decisions.filter((d) => d.unclear)) console.log(`  ${describeDecision(d, config)}`)
     },
   })
+  if (!interrupt.signal.aborted) await autoCompact(await planExperiment(file))
   await report(file)
 }
 

@@ -65,7 +65,8 @@ function relative(file: string, workDir: string | null): string {
   const abs = path.resolve(workDir, file)
   const rel = path.relative(workDir, abs)
   if (rel === '') return '.'
-  return rel.startsWith('..') || path.isAbsolute(rel) ? abs : rel
+  const outside = rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)
+  return outside ? abs : rel
 }
 
 const SHELL_TOOLS = new Set(['bash', 'shell', 'terminal', 'run_command', 'execute_command', 'exec', 'run_shell_command'])
@@ -121,7 +122,13 @@ function targetPath(t: Target): string | null {
  * (`rg -l x src | xargs sed -i ...`, `find src -exec rm {} +`) works on what that one looked through.
  */
 export function shellFiles(command: string, workDir: string | null): { summary: string; files: { path: string; op: EvalDigestFileOp }[] } {
-  const flow = parseShell(command, workDir ?? undefined)
+  let flow: ReturnType<typeof parseShell>
+  try {
+    flow = parseShell(command, workDir ?? undefined)
+  } catch {
+    // shlens never throws on a command, but a digest must never fail on one either
+    return { summary: cutLine(command, MAX_SUMMARY), files: [] }
+  }
   const steps = flow.steps()
   const byId = new Map(steps.map((s) => [s.id, s]))
   const out: { path: string; op: EvalDigestFileOp }[] = []
@@ -188,7 +195,8 @@ export function describeCall(
 ): Pick<EvalDigestStep, 'summary' | 'files' | 'shell'> {
   const name = toolName(call.name)
   const input = (call.input && typeof call.input === 'object' ? call.input : {}) as Record<string, unknown>
-  const lower = name.toLowerCase()
+  // A tool of an MCP server (`mcp__docs__grep`) is never the agent's own Grep or shell
+  const lower = /^mcp__/.test(call.name) ? '' : name.toLowerCase()
   const file = (p: string | null, op: EvalDigestFileOp) => (p ? [{ path: relative(p, workDir), op }] : [])
   const command = str(input.command) ?? (Array.isArray(input.command) ? input.command.join(' ') : null)
   if ((SHELL_TOOLS.has(lower) || call.kind === 'execute') && command) {
@@ -299,21 +307,39 @@ async function mtime(file: string): Promise<number | null> {
 /**
  * A run's digest: from `digest.json`, or made from `run.json` when there is none or the run file
  * is newer (written by an older RepoDeck), and saved. Null: not run.
+ *
+ * A digest without a run file is compacted, whatever its `compacted_at` says: the runner always
+ * writes the run file first, so only compaction leaves a digest alone. That also holds when a
+ * reader wrote a digest from the run file while it was being compacted.
  */
 export async function readDigest(dir: string): Promise<EvalDigest | null> {
   const digestFile = path.join(dir, DIGEST_FILE)
-  const [runTime, digestTime] = await Promise.all([mtime(path.join(dir, RUN_FILE)), mtime(digestFile)])
-  if (digestTime !== null && (runTime === null || runTime <= digestTime)) {
-    try {
-      return evalDigestSchema.parse(JSON.parse(await fs.readFile(digestFile, 'utf8')))
-    } catch (err) {
-      if (runTime === null) throw new Error(`${digestFile}: ${err instanceof Error ? err.message : String(err)}`)
+  const runFile = path.join(dir, RUN_FILE)
+  // Twice at most: the run file may go (compaction) between looking and reading
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [runTime, digestTime] = await Promise.all([mtime(runFile), mtime(digestFile)])
+    if (digestTime !== null && (runTime === null || runTime <= digestTime)) {
+      let digest: EvalDigest | null = null
+      try {
+        digest = evalDigestSchema.parse(JSON.parse(await fs.readFile(digestFile, 'utf8')))
+      } catch (err) {
+        if (runTime === null) throw new Error(`${digestFile}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+      if (digest) {
+        if (runTime === null && !digest.compacted_at) return { ...digest, compacted_at: new Date(digestTime).toISOString() }
+        return digest
+      }
+    }
+    if (runTime === null) return null
+    const run = await readFullRun(dir)
+    if (run) {
+      const digest = await writeDigest(dir, run)
+      // Compacted meanwhile: the digest just written stands alone now
+      if ((await mtime(runFile)) === null) return { ...digest, compacted_at: new Date().toISOString() }
+      return digest
     }
   }
-  if (runTime === null) return null
-  const run = await readFullRun(dir)
-  if (!run) return null
-  return writeDigest(dir, run)
+  return null
 }
 
 /** The full run file, null when not run or compacted. */
@@ -327,19 +353,22 @@ export async function readFullRun(dir: string): Promise<EvalRun | null> {
   return evalRunSchema.parse(JSON.parse(text))
 }
 
+/** Bytes under a path, one entry at a time; what can't be read counts as nothing (it's a size shown). */
 async function sizeOf(target: string): Promise<number> {
   const stat = await fs.lstat(target).catch(() => null)
   if (!stat) return 0
   if (!stat.isDirectory()) return stat.size
-  const entries = await fs.readdir(target)
-  const sizes = await Promise.all(entries.map((e) => sizeOf(path.join(target, e))))
-  return sizes.reduce((a, b) => a + b, 0)
+  const entries = await fs.readdir(target).catch(() => [])
+  let total = 0
+  for (const e of entries) total += await sizeOf(path.join(target, e))
+  return total
 }
 
 /** What compacting a run would free, in bytes (0: nothing left to delete). */
 export async function compactableBytes(dir: string): Promise<number> {
-  const sizes = await Promise.all(BULKY.map((f) => sizeOf(path.join(dir, f))))
-  return sizes.reduce((a, b) => a + b, 0)
+  let total = 0
+  for (const f of BULKY) total += await sizeOf(path.join(dir, f))
+  return total
 }
 
 /**

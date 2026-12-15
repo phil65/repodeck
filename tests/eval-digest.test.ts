@@ -28,6 +28,12 @@ describe('files of a call', () => {
     expect(of('Grep', { pattern: 'x' })).toEqual([{ path: '.', op: 'search' }])
     expect(of('Glob', { pattern: 'src/**/*.ts', path: W })).toEqual([{ path: 'src', op: 'list' }])
     expect(of('mcp__formcad__build_recipe', { recipe: {} })).toBeUndefined()
+    // An MCP server's own grep or shell tool is not the agent's
+    expect(describeCall({ name: 'mcp__docs__grep', input: { pattern: 'x' } }, W)).toEqual({ summary: 'pattern: x' })
+    expect(describeCall({ name: 'mcp__ci__run_command', input: { command: 'rm -rf x' } }, W).shell).toBeUndefined()
+    // In the run folder, however it starts
+    expect(of('Read', { file_path: `${W}/..env` })).toEqual([{ path: '..env', op: 'read' }])
+    expect(of('Read', { file_path: `${W}/../other/a` })).toEqual([{ path: '/tmp/other/a', op: 'read' }])
   })
 
   test('another agent: ACP locations by the kind of the call', () => {
@@ -140,6 +146,12 @@ describe('on disk', () => {
     expect(d?.compacted_at).toBeString()
     expect(d?.steps).toHaveLength(20)
   })
+
+  test('a digest without its run file counts as compacted', async () => {
+    const { compacted_at: _, ...digest } = makeDigest(await fixtureRun())
+    await fs.writeFile(path.join(dir, 'digest.json'), JSON.stringify(digest))
+    expect((await readDigest(dir))?.compacted_at).toBeString()
+  })
 })
 
 describe('compacted runs in an experiment', () => {
@@ -196,5 +208,25 @@ describe('compacted runs in an experiment', () => {
     await fs.writeFile(path.join(dir, 't', 'check-helper.txt'), 'new')
     const changed = await planExperiment(file)
     expect((await readItems(changed))[0].state).toBe('done')
+  })
+
+  test('only settled runs of the experiment as it is are candidates', async () => {
+    await runExperiment(await planExperiment(file))
+    expect(await compactCandidates(await planExperiment(file), 0)).toHaveLength(1)
+    // To be graded again after a changed check
+    await fs.writeFile(path.join(dir, 't', 'check-helper.txt'), 'new')
+    expect(await compactCandidates(await planExperiment(file), 0)).toEqual([])
+    await fs.rm(path.join(dir, 't', 'check-helper.txt'))
+    // Of an older prompt: the next run refuses, nothing may go before
+    const task = path.join(dir, 't', 'task.yaml')
+    const text = await fs.readFile(task, 'utf8')
+    await fs.writeFile(task, text.replace('initial_prompt: one', 'initial_prompt: two'))
+    expect(await compactCandidates(await planExperiment(file), 0)).toEqual([])
+    await fs.writeFile(task, text)
+    // An unknown start
+    const runDir = path.join(dir, 'results', 'e', 't', 'v1', 'a', '1')
+    const run = JSON.parse(await fs.readFile(path.join(runDir, 'run.json'), 'utf8'))
+    await fs.writeFile(path.join(runDir, 'run.json'), JSON.stringify({ ...run, started_at: 'yesterday' }))
+    expect(await compactCandidates(await planExperiment(file), 0)).toEqual([])
   })
 })
