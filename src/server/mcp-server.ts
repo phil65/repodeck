@@ -22,6 +22,7 @@ import {
 } from './deps'
 import { fetchForgeRepoDetail } from './forges'
 import { getHiddenRepoKeys } from './hidden-repos'
+import { getProviderBudgets } from './budgets'
 import { getQuotaOverview } from './quota'
 import { enqueueWorkItem, getWorkQueueOverview } from './queue'
 import {
@@ -730,6 +731,26 @@ const TOOLS: McpToolDefinition[] = [
         snapshots: overview.snapshots,
         historyPoints: overview.history.length,
       }
+    },
+  },
+  {
+    name: 'repodeck_budgets',
+    title: 'API Provider Budgets',
+    description:
+      'Prepaid balances and spend of API providers (OpenRouter, DeepSeek, Vercel AI Gateway, Tavily, Firecrawl, ...; OpenAI/Anthropic month-to-date cost with an admin key) plus balances the owner typed in for providers without an API (Mistral, Upstage, ...). Totals are per currency. API readings are cached for 30 minutes; refresh=true reads every provider again. Local RepoDeck only; key values are never returned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        refresh: {
+          type: 'boolean',
+          description: 'When true, call every provider API again instead of using cached readings.',
+        },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    handler: async (args) => {
+      const budgets = await getProviderBudgets({ refresh: boolArg(args, 'refresh') })
+      return { ...budgets }
     },
   },
   {

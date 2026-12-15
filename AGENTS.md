@@ -22,9 +22,10 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
 ## Layout
 
 - `src/server/`: the work. `collector.ts` builds the dashboard snapshot; `deps.ts`, `watchers.ts`,
-  `agent-setup.ts`, `published-mcp.ts`, `activity.ts`, `local-activity.ts` and `quota.ts` are one
-  sensor each (`local-activity.ts`: Claude Code sessions, worktrees, eval jobs; local instance only,
-  session files are read for metadata only, never message content);
+  `agent-setup.ts`, `published-mcp.ts`, `activity.ts`, `local-activity.ts`, `quota.ts` and
+  `budgets.ts` are one sensor each (`local-activity.ts`: Claude Code sessions, worktrees, eval jobs;
+  local instance only, session files are read for metadata only, never message content;
+  `budgets.ts`: provider balances, one entry per provider in `budget-providers.ts`);
   `forges.ts` talks to forges through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent
   runners.
 - `src/server/evals/`: runs MCP server evals (`scripts/eval.ts`): `plan.ts` reads the files, `agent.ts`

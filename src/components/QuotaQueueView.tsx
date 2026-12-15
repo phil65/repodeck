@@ -46,6 +46,7 @@ import type {
 import type { DispatchDraft } from '../lib/runner-types'
 import type { RepoRecord } from '../lib/types'
 import { cn, formatRelativeTime } from '../lib/utils'
+import { ProviderBudgetsSection } from './ProviderBudgetsSection'
 
 interface QuotaQueueViewProps {
   quota: QuotaOverviewResponse | undefined
@@ -857,6 +858,8 @@ export function QuotaQueueView({
           </div>
         )}
       </section>
+
+      <ProviderBudgetsSection />
 
       {/* Work Queue + Suggested Candidates */}
       <div className="grid gap-5 lg:grid-cols-12">
