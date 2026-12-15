@@ -55,6 +55,9 @@ export const evalTaskJudgeSchema = z.strictObject({
     .boolean()
     .default(true)
     .describe("Give the judge each run's summary.md from its digest: the flow of tool calls and the checks passed"),
+}).refine((j) => !(j.include_summary && j.inputs.includes('summary.md')), {
+  message: 'An input named summary.md would be replaced by the run summary: rename the artifact, or set include_summary: false',
+  path: ['inputs'],
 })
 
 export const evalTaskSchema = z.strictObject({

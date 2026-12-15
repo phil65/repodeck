@@ -144,9 +144,11 @@ bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--f
 - **Answer**: the judge writes `ranking.json`: `{"ranking": ["B", "A", ...], "reasons": {"A":
   "...", ...}}`, best first (JSON in its text answer counts too). Every letter must be there once;
   otherwise it is asked once more in the same conversation, then the batch is recorded as failed
-  and counts for nothing (the next `judge` tries again). Images (png, jpg, gif) are also attached
-  to the prompt when the agent advertises image prompts; other inputs (an animated webp) it opens
-  itself.
+  and counts for nothing (the next `judge` tries again); so does a judge stopped by a limit (a
+  draft ranking it wrote doesn't count) and a batch whose input files are gone. Images (png, jpg,
+  gif) are also attached to the prompt when the agent advertises image prompts, up to 15 MB per
+  prompt; other inputs (an animated webp) and the rest it opens itself. An input can't be named
+  `summary.md` while `include_summary` is on.
 - **Scores**: the rankings are fitted with a Plackett-Luce model (for pairs that is Bradley-Terry):
   each run gets a strength such that the chance it ranks first among some runs is its share of
   their strengths. A ranking of m runs counts as m - 1 choices (the best of all, the best of the
@@ -160,7 +162,9 @@ bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--f
 - **Stored**: `results/<experiment>/judgments/<task>.json` ([schema](../schema/eval-judgments.schema.json)):
   every batch (letters and runs, ranking, reasons, the judge's name, version and model, the hash of
   the rubric, time, tokens and cost) and the fitted scores. It needs only digests and `artifacts/`,
-  so compaction doesn't touch it.
+  so compaction doesn't touch it. A file that can't be read or parsed stops `judge` with an error
+  and stays as it is (its batches cost quota): fix it or move it away. A task named `judgments`
+  can't be judged (its results folder is that folder).
 - **Later**: new runs get their `rounds` batches with already judged ones; nothing else is judged
   again. A changed rubric, inputs or `include_summary`, another judge agent, or a run done again
   make the batches with it stale: kept, not counted, and judged anew. `--force` judges all runs

@@ -196,9 +196,15 @@ async function judgeState(plan: EvalPlan, items: RunItem[]) {
 /** The batches a run was in, from its side, newest first; and its score. */
 async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest) {
   const setup = await judgeSetup(plan)
-  if (!setup) return { judgments: [], judgeScore: null }
-  const [t] = await judgePlan(plan, setup, { taskId })
-  if (!t) return { judgments: [], judgeScore: null }
+  if (!setup) return { judgments: [], judgeScore: null, judgeProblem: null }
+  let t: JudgeTaskPlan | undefined
+  try {
+    ;[t] = await judgePlan(plan, setup, { taskId })
+  } catch (err) {
+    // A broken judgments file: the run panel still shows the run, and says why there's no judge
+    return { judgments: [], judgeScore: null, judgeProblem: err instanceof Error ? err.message : String(err) }
+  }
+  if (!t) return { judgments: [], judgeScore: null, judgeProblem: null }
   const key = runKeyOf(digest)
   const judgments: EvalRunJudgment[] = []
   for (const b of t.judgments.batches) {
@@ -219,7 +225,7 @@ async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest) 
       error: b.error ?? null,
     })
   }
-  return { judgments: judgments.reverse(), judgeScore: taskScores(t).get(key) ?? null }
+  return { judgments: judgments.reverse(), judgeScore: taskScores(t).get(key) ?? null, judgeProblem: null }
 }
 
 function adaptiveState(plan: EvalPlan, items: RunItem[]): EvalAdaptiveState | null {

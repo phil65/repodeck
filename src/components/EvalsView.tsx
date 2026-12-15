@@ -769,6 +769,7 @@ function RunPanel({
           </section>
         )}
         <Artifacts digest={d} url={url} />
+        {detail.judgeProblem && <p className="text-xs text-amber-300">Judge: {detail.judgeProblem}</p>}
         <JudgeSection score={detail.judgeScore} judgments={detail.judgments} onSelectRun={onSelectRun} />
         {d.steps.length > 0 && <Exploration steps={d.steps} />}
         {!run && <DigestFlow digest={d} prompts={prompts} />}
@@ -850,13 +851,14 @@ function JudgeNote({ judge }: { judge: EvalJudgeState }) {
   )
 }
 
-function JobControls({ repoKey, file, runs, adaptive, judge, command }: {
+function JobControls({ repoKey, file, runs, adaptive, judge, command, judgeCommand }: {
   repoKey: string
   file: string
   runs: EvalRunSummary[]
   adaptive: EvalAdaptiveState | null
   judge: EvalJudgeState | null
   command: string
+  judgeCommand: string
 }) {
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState<'run' | 'judge' | null>(null)
@@ -940,7 +942,7 @@ function JobControls({ repoKey, file, runs, adaptive, judge, command }: {
           <button
             type="button"
             disabled={judge.pendingCalls === 0 || start.isPending}
-            title={`Same as ${command.replace(' run ', ' judge ')}: ${judge.label} ranks graded runs of each task, ${judge.batchSize} at a time, each run in ${judge.rounds} batches`}
+            title={`Same as ${judgeCommand} in RepoDeck: ${judge.label} ranks graded runs of each task, ${judge.batchSize} at a time, each run in ${judge.rounds} batches`}
             onClick={() => setConfirming('judge')}
             className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-violet-500 disabled:bg-white/5 disabled:text-slate-500"
           >
@@ -1118,7 +1120,7 @@ export function EvalsView({
                   >
                     <Pencil className="h-3 w-3" /> Edit
                   </button>
-                  <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} adaptive={results.adaptive} judge={results.judge} command={command} />
+                  <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} adaptive={results.adaptive} judge={results.judge} command={command} judgeCommand={current ? `bun run eval judge ${current.file}` : ''} />
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">

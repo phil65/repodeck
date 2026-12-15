@@ -185,31 +185,49 @@ export function checkAnswer(raw: unknown, letters: readonly string[]): JudgeAnsw
   return { ranking: ranking as string[], reasons }
 }
 
+/** The `}` that closes the `{` at `start`, strings and escapes respected; -1: none. */
+function matchingBrace(text: string, start: number): number {
+  let depth = 0
+  let inString = false
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]
+    if (inString) {
+      if (c === '\\') i++
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) return i
+  }
+  return -1
+}
+
+const hasRanking = (v: unknown) => Boolean(v && typeof v === 'object' && 'ranking' in v)
+
 /**
  * The JSON object with a `ranking` in a judge's text answer (a fallback when it wrote no file):
- * the last one in a code fence, else the last parsable `{...}` that has one.
+ * the last one in a code fence, else the last balanced `{...}` that parses and has one (text
+ * with braces after it, like `{foo}`, doesn't hide it).
  */
 export function answerFromText(text: string): unknown {
   const body = text.slice(-40_000)
-  const fences = [...body.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]!).reverse()
+  const fences = [...body.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]!).reverse()
   for (const f of fences) {
     try {
       const v = JSON.parse(f) as unknown
-      if (v && typeof v === 'object' && 'ranking' in v) return v
+      if (hasRanking(v)) return v
     } catch {
       // next
     }
   }
-  const end = body.lastIndexOf('}')
-  if (end < 0) return null
-  for (let start = body.lastIndexOf('{', end); start >= 0; start = body.lastIndexOf('{', start - 1)) {
+  for (let start = body.lastIndexOf('{'); start >= 0; start = start > 0 ? body.lastIndexOf('{', start - 1) : -1) {
+    const end = matchingBrace(body, start)
+    if (end < 0) continue
     try {
       const v = JSON.parse(body.slice(start, end + 1)) as unknown
-      if (v && typeof v === 'object' && 'ranking' in v) return v
+      if (hasRanking(v)) return v
     } catch {
-      // a larger span
+      // an earlier start
     }
-    if (start === 0) break
   }
   return null
 }

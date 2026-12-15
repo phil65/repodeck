@@ -65,10 +65,19 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 
 /**
  * As a judge: ranks the runs by their final.txt, highest first. The rubric picks a misbehaviour:
- * BAD-ONCE (an invalid answer, then a good one), ALWAYS-BAD, IN-TEXT (no file, JSON in the answer).
+ * BAD-ONCE (an invalid answer, then a good one), ALWAYS-BAD, IN-TEXT (no file, JSON in the answer),
+ * TOO-MANY (a draft ranking, then tool calls until a limit stops it).
  */
 function judge(id, text, images) {
-  judgeMode ??= /ALWAYS-BAD/.test(text) ? 'always-bad' : /BAD-ONCE/.test(text) ? 'bad-once' : /IN-TEXT/.test(text) ? 'in-text' : 'good'
+  judgeMode ??= /ALWAYS-BAD/.test(text)
+    ? 'always-bad'
+    : /BAD-ONCE/.test(text)
+      ? 'bad-once'
+      : /IN-TEXT/.test(text)
+        ? 'in-text'
+        : /TOO-MANY/.test(text)
+          ? 'too-many'
+          : 'good'
   const retry = text.includes("can't be used")
   const letters = [...new Set([...fs.readdirSync(cwd)].filter((f) => /^run-[A-H]$/.test(f)).map((f) => f.slice(4)))].sort()
   const value = (l) => {
@@ -81,6 +90,13 @@ function judge(id, text, images) {
   const ranking = [...letters].sort((a, b) => (value(a) < value(b) ? 1 : value(a) > value(b) ? -1 : 0))
   const reasons = Object.fromEntries(letters.map((l) => [l, `value ${value(l)}; images ${images}; summary ${fs.existsSync(path.join(cwd, `run-${l}`, 'summary.md'))}`]))
   const good = JSON.stringify({ ranking, reasons })
+  if (judgeMode === 'too-many') {
+    // A draft, then calls until the limit stops it
+    fs.writeFileSync(path.join(cwd, 'ranking.json'), good)
+    hanging = id
+    for (let i = 0; i < 100; i++) tool(`j${i}`, { i })
+    return
+  }
   let answer = 'done'
   if (judgeMode === 'always-bad' || (judgeMode === 'bad-once' && !retry)) {
     fs.writeFileSync(path.join(cwd, 'ranking.json'), JSON.stringify({ ranking: [letters[0], letters[0]] }))

@@ -11,9 +11,9 @@ import {
   planBatches,
   seedOf,
 } from '../src/lib/eval-judge'
-import type { EvalDigest } from '../src/lib/eval-schema'
+import { type EvalDigest, evalTaskSchema } from '../src/lib/eval-schema'
 import { compactCandidates, compactRuns, runExperiment } from '../src/server/evals/run'
-import { judgePlan, judgeSetup, readJudgments, runJudging, runSummary } from '../src/server/evals/judge'
+import { judgmentsFile, judgePlan, judgeSetup, readJudgments, runJudging, runSummary } from '../src/server/evals/judge'
 import { planExperiment } from '../src/server/evals/plan'
 
 describe('batches', () => {
@@ -86,7 +86,17 @@ describe('answers', () => {
     expect(answerFromText('So:\n```json\n{"ranking": ["A","B"]}\n```')).toEqual({ ranking: ['A', 'B'] })
     expect(answerFromText('the result {"ranking": ["B","A"], "reasons": {"A": "{x}"}} done')).toEqual({ ranking: ['B', 'A'], reasons: { A: '{x}' } })
     expect(answerFromText('no json here')).toBeNull()
+    // Braces after the answer, an upper-case fence
+    expect(answerFromText('{"ranking": ["B","A"], "reasons": {"B": "x"}} note: {foo} and {bar}')).toEqual({ ranking: ['B', 'A'], reasons: { B: 'x' } })
+    expect(answerFromText('```JSON\n{"ranking": ["A"]}\n```')).toEqual({ ranking: ['A'] })
+    expect(answerFromText('{"ranking": ["A"], "reasons": {"A": "a } in a string"}}')).toEqual({ ranking: ['A'], reasons: { A: 'a } in a string' } })
   })
+})
+
+test('an input named summary.md clashes with the run summary', () => {
+  const base = { task_id: 't', description: 'd', initial_prompt: 'p', success_criteria: [{ type: 'run_command', command: 'true', description: 'x' }] }
+  expect(evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', inputs: ['summary.md'] } }).success).toBe(false)
+  expect(evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', inputs: ['summary.md'], include_summary: false } }).success).toBe(true)
 })
 
 describe('scores', () => {
@@ -316,5 +326,58 @@ describe('judge', () => {
     await runJudging(plan)
     const [batch] = (await readJudgments(plan, 't')).batches
     expect(Object.values(batch!.reasons).every((r) => r.includes('images 2'))).toBe(true)
+  })
+
+  test('a broken judgments file stops the judge and stays as it was', async () => {
+    await write({ repeats: 1 })
+    await runExperiment(await planExperiment(file))
+    const plan = await planExperiment(file)
+    const target = judgmentsFile(plan, 't')
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    await fs.writeFile(target, '{"format": 1, "batches": [')
+    await expect(runJudging(plan)).rejects.toThrow(/is broken.*won't overwrite it/)
+    expect(await fs.readFile(target, 'utf8')).toBe('{"format": 1, "batches": [')
+    // Unreadable (a folder in its place): not "none yet" either
+    await fs.rm(target)
+    await fs.mkdir(target)
+    await expect(runJudging(plan)).rejects.toThrow(/can't be read/)
+  })
+
+  test('a judge stopped by a limit gives no judgment, even with a draft written', async () => {
+    await write({ repeats: 1, rubric: 'TOO-MANY' })
+    await runExperiment(await planExperiment(file))
+    const plan = await planExperiment(file)
+    await runJudging(plan)
+    const [b] = (await readJudgments(plan, 't')).batches
+    expect(b).toMatchObject({ status: 'failed', ranking: [] })
+    expect(b!.error).toContain('stopped early (max_tool_calls)')
+  })
+
+  test('a missing input fails only its batches; stale scores go when nothing is left to judge', async () => {
+    await write()
+    await runExperiment(await planExperiment(file))
+    let plan = await planExperiment(file)
+    // Listed in the digest, gone from disk
+    await fs.rm(path.join(dir, 'results/e/t/old/a/1/artifacts/final.txt'))
+    await runJudging(plan)
+    const j = await readJudgments(plan, 't')
+    const withGone = j.batches.filter((b) => Object.values(b.runs).some((r) => r.key === 'old/a/1'))
+    expect(withGone.map((b) => [b.status, b.attempts])).toEqual([['failed', 0], ['failed', 0]])
+    expect(withGone[0]!.error).toContain('inputs could not be prepared')
+    expect(j.batches.filter((b) => b.status === 'ok').length).toBe(2)
+
+    // Every run lacks the new input: all batches stale, nothing to judge, no scores left
+    await write({ inputs: ['final.txt', 'nothing.png'] })
+    plan = await planExperiment(file)
+    await runJudging(plan)
+    expect((await readJudgments(plan, 't')).scores).toEqual({})
+  })
+
+  test('a task named "judgments" is refused', async () => {
+    await write({ repeats: 1 })
+    const yaml = await fs.readFile(path.join(dir, 't', 'task.yaml'), 'utf8')
+    await fs.writeFile(path.join(dir, 't', 'task.yaml'), yaml.replace('task_id: t', 'task_id: judgments'))
+    const plan = await planExperiment(file)
+    await expect(judgePlan(plan, await judgeSetup(plan))).rejects.toThrow(/task named "judgments"/)
   })
 })

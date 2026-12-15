@@ -145,6 +145,8 @@ export interface EvalRunDetail {
   /** The judge's batches with this run, newest first */
   judgments: EvalRunJudgment[]
   judgeScore: EvalRunJudgeScore | null
+  /** Why the judgments of the task can't be read */
+  judgeProblem: string | null
 }
 
 /** What the experiment editor offers for a repo. */
