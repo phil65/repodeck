@@ -10,6 +10,8 @@ export interface EvalExperimentRef {
   description: string | null
   /** Why the file can't be used, e.g. a schema error */
   problem: string | null
+  /** When `eval sync` sent it (a server's synced copy, read-only); null: read from the local repo */
+  syncedAt: string | null
 }
 
 export type EvalCellRunState = 'passed' | 'failed' | 'error' | 'missing' | 'to-grade' | 'outdated'
@@ -155,6 +157,28 @@ export interface EvalRunDetail {
   judgeScale: EvalScaleCriterion[] | null
   /** Why the judgments of the task can't be read */
   judgeProblem: string | null
+}
+
+/** The judge's side of a run, for its panel. */
+export type EvalRunJudging = Pick<EvalRunDetail, 'judgments' | 'judgeScore' | 'judgeScale' | 'judgeProblem'>
+
+/**
+ * What `eval sync` sends of an experiment (`<repo>/<file>/snapshot.json` in the synced folder,
+ * docs/evals.md "Remote"): the results as the local RepoDeck computed them, so a server without the
+ * task folders, local builds and manifests (which the hashes need) shows the same. The run files,
+ * digests and artifacts it names lie beside it in `runs/<task>/<server>/<variant>/<repeat>/`.
+ */
+export interface EvalSyncSnapshot {
+  format: 1
+  syncedAt: string
+  repoKey: string
+  /** As in the repo: `evals/<name>.yaml` */
+  file: string
+  results: EvalExperimentResults
+  /** Per task: the requests as the agent got them */
+  prompts: Record<string, string[]>
+  /** Per run (`<task>/<server>/<variant>/<repeat>`) that has a digest */
+  judging: Record<string, EvalRunJudging>
 }
 
 /** What the experiment editor offers for a repo. */

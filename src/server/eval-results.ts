@@ -9,6 +9,7 @@ import type {
   EvalJudgeState,
   EvalRunDetail,
   EvalRunJudgeScore,
+  EvalRunJudging,
   EvalRunJudgment,
   EvalRunSummary,
   EvalServerInfo,
@@ -51,6 +52,7 @@ async function describeExperiment(repoKey: string, repoPath: string, file: strin
     experimentId: typeof raw?.experiment_id === 'string' ? raw.experiment_id : null,
     description: typeof raw?.description === 'string' ? raw.description : null,
     problem: null,
+    syncedAt: null,
   }
   // Other YAML in evals/ (a task list, CI config) is no experiment: leave it out quietly
   if (!ref.experimentId) return ref
@@ -94,12 +96,27 @@ function cellState(planned: PlannedRun, run: EvalDigest | null): EvalCellRunStat
 }
 
 export async function getEvalExperimentResults(repoKey: string, file: string): Promise<EvalExperimentResults> {
-  const experimentFile = await resolveExperiment(repoKey, file)
+  return (await computeExperimentResults(repoKey, file, await resolveExperiment(repoKey, file))).results
+}
+
+/** What the results page shows, with what it was computed from (the sync reuses both). */
+export interface ComputedResults {
+  results: EvalExperimentResults
+  plan: EvalPlan
+  /** The runs of the experiment now (`experimentItems`) */
+  items: RunItem[]
+  /** Per task, for the run panel's judgments; null: no judge. A broken judgments file: `judgeProblem` */
+  judgeTasks: JudgeTaskPlan[] | null
+  judgeProblem: string | null
+}
+
+export async function computeExperimentResults(repoKey: string, file: string, experimentFile: string): Promise<ComputedResults> {
   const plan = await planExperiment(experimentFile)
   const { experiment } = plan
   const items = await readItems(plan)
   // Adaptive repeats beyond `repeats` show once started
-  const pairs = experimentItems(plan, items).map(({ planned: p, run }) => ({ p, run }))
+  const current = experimentItems(plan, items)
+  const pairs = current.map(({ planned: p, run }) => ({ p, run }))
   const judging = await judgeState(plan, items)
 
   const runs: EvalRunSummary[] = pairs.map(({ p, run }) => ({
@@ -133,8 +150,8 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
     }
   })
 
-  return {
-    ref: { repoKey, file, experimentId: experiment.experiment_id, description: experiment.description ?? null, problem: null },
+  const results: EvalExperimentResults = {
+    ref: { repoKey, file, experimentId: experiment.experiment_id, description: experiment.description ?? null, problem: null, syncedAt: null },
     experimentId: experiment.experiment_id,
     description: experiment.description ?? null,
     serverName: experiment.server_name,
@@ -150,6 +167,7 @@ export async function getEvalExperimentResults(repoKey: string, file: string): P
     runs,
     judge: judging?.state ?? null,
   }
+  return { results, plan, items: current, judgeTasks: judging?.tasks ?? null, judgeProblem: judging?.state.problem ?? null }
 }
 
 /** Scores from a task's current batches, by run key. */
@@ -170,7 +188,7 @@ async function judgeState(plan: EvalPlan, items: RunItem[]) {
     // A broken judgments file: said so, the rest of the results still show
     const problem = err instanceof Error ? err.message : String(err)
     const state: EvalJudgeState = { label: setup.label, batchSize: setup.batchSize, rounds: setup.rounds, pendingCalls: 0, tasks: [], problem }
-    return { state, scores: new Map<string, Map<string, EvalRunJudgeScore>>() }
+    return { state, scores: new Map<string, Map<string, EvalRunJudgeScore>>(), tasks: [] as JudgeTaskPlan[] }
   }
   const count = (t: JudgeTaskPlan, state: string) => t.judgments.batches.filter((b) => t.states.get(b.id) === state).length
   const state: EvalJudgeState = {
@@ -191,11 +209,11 @@ async function judgeState(plan: EvalPlan, items: RunItem[]) {
       pending: t.todo.length,
     })),
   }
-  return { state, scores: new Map(tasks.map((t) => [t.taskId, taskScores(t)])) }
+  return { state, scores: new Map(tasks.map((t) => [t.taskId, taskScores(t)])), tasks }
 }
 
 /** The batches a run was in, from its side, newest first; and its score. */
-async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest) {
+async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest): Promise<EvalRunJudging> {
   const setup = await judgeSetup(plan)
   if (!setup) return { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: null }
   let t: JudgeTaskPlan | undefined
@@ -205,6 +223,11 @@ async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest) 
     // A broken judgments file: the run panel still shows the run, and says why there's no judge
     return { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: err instanceof Error ? err.message : String(err) }
   }
+  return runJudgmentsIn(t, digest)
+}
+
+/** A run's side of its task's judgments (`t` undefined: the task is not judged). */
+export function runJudgmentsIn(t: JudgeTaskPlan | undefined, digest: EvalDigest): EvalRunJudging {
   if (!t) return { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: null }
   const key = runKeyOf(digest)
   const judgments: EvalRunJudgment[] = []
