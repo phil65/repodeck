@@ -9,6 +9,7 @@ bun run eval run <experiment.yaml>             # does what is missing
 bun run eval report <experiment.yaml>          # passed runs, medians and verdicts per agent and server
 bun run eval artifacts <experiment.yaml>       # post_run for finished runs without artifacts (no model runs)
 bun run eval judge <experiment.yaml> --dry-run # what the judge would compare (see Judge)
+bun run eval sync [experiment.yaml...]         # results to the server's read-only Evals tab (see Remote)
 ```
 
 Runs use real models on your logins and cost quota. They go one at a time.
@@ -249,9 +250,14 @@ Owner's direction (2026-12-15), not built yet:
 
 ## In RepoDeck
 
-The **Evals** tab (local RepoDeck only) lists the experiments of all local repos, from their
-`evals/*.yaml`:
+The **Evals** tab lists the experiments of all local repos, from their `evals/*.yaml` (a server
+shows what was synced to it, read-only: see Remote):
 
+- **Overview** (the tab's first page): per experiment its tasks, per task and agent the passed runs
+  of the graded ones on each server (its version beside the id), the judge's mean score (`j`, 50 a
+  typical run of the task) and points (`p`), the cost of the graded runs and when the last run
+  started; in the experiment's header the totals (and, on a server, when it was synced). Hover a
+  cell for broken and open runs. A click on the experiment opens it.
 - **Results**: per task a table of agents (rows) and servers (columns): passed runs of the graded
   ones, a dot per repeat (green passed, red failed, yellow broken, blue to grade again, grey of an
   older definition, empty not run), cost and time. A column header says when a server's tools differ
@@ -274,6 +280,50 @@ The **Evals** tab (local RepoDeck only) lists the experiments of all local repos
 - **+ texts** in the form adds a column with the same server whose tool texts you change; its
   "texts" button on the results page starts the server, shows its instructions, tool and parameter
   descriptions and saves what you change to the column's overrides file (see Overrides).
+
+### Remote
+
+Runs happen on a laptop (its logins, its quota); the RepoDeck on the server (`REPODECK_MIRROR=1`,
+phil65.cloud) shows their results read-only. Results are git-ignored, so its mirror of the repos
+never has them: they are sent.
+
+```bash
+bun run eval sync --dry-run                  # what would go, per experiment (files, bytes, deleted)
+bun run eval sync                            # every experiment of the workspace
+bun run eval sync evals/suite.yaml           # only these (the others on the server stay)
+bun run eval run evals/suite.yaml --sync     # after the run (also `judge --sync`)
+```
+
+- **Transport: rsync over SSH** into `/opt/repodeck/eval-sync/` on the server, which compose mounts
+  read-only at `/data/evals` (`REPODECK_EVALS_DIR`). It uses the SSH access deploys already need:
+  no upload endpoint, no token, nothing on the server can write results. Target:
+  `REPODECK_EVAL_SYNC_TARGET` (default `phil65-cloud:/opt/repodeck/eval-sync`) or `--to
+  <host:path>` (a local folder works too). SSH runs in batch mode (a missing key fails, it never
+  asks). `REPODECK_EVAL_SYNC=1` makes every `run` and `judge` sync afterwards, also the ones the
+  local Evals tab starts; a failed sync fails the command, the results stay.
+- **What goes**, per experiment, to `<repo>/<file>/`: `snapshot.json` (the results as the local
+  RepoDeck computes them: cells, verdict inputs, adaptive and judge state, the prompts, each run's
+  judgments) and per run `runs/<task>/<server>/<variant>/<repeat>/` with `digest.json`, `run.json`
+  (without `work_dir`; compacted runs have none) and the `artifacts/` its digest lists. Not sent:
+  `log.jsonl`, `work/`, task folders and check scripts, experiment and overrides files, judge batch
+  folders, environments, `results/_archive` or anything else not in the experiment now. Agent and
+  judge labels lose the value of flags that sound like secrets (`--api-key ***`) and the home folder
+  (`~`). A run file does keep the tool calls' inputs and outputs as the agent saw them.
+- **Why a snapshot** and not the experiment files: the run hash covers files the server doesn't have
+  (local builds and manifests among the arguments, every file of a task folder), so computing the
+  states there would call every run outdated. The server shows what the laptop showed at the sync.
+- **Incremental**: a local staging copy (`<REPODECK_CACHE_DIR>/eval-sync/`) is rewritten only where
+  something changed, and rsync sends only changed files (a second sync sends the snapshots).
+  `--delete` keeps the server equal to the staging copy, inside the experiments sent; a sync of all
+  experiments also removes the ones gone here. formcad's five experiments: 425 files, 19 MB at first.
+- **The server's tab**: the overview, results tables, dots, verdicts, run panels with artifacts and
+  judge scores, "synced 2h ago" per experiment. No New, Edit, Run, Judge or texts buttons, no server
+  starts. Experiments, runs and artifacts are found by scanning the synced folder and named by repo,
+  file, run key and a name the digest lists, never by a path from the browser.
+
+**Step 2 (planned, not built):** start runs from the server. It sends a job to a registered runner
+that has the logins: the laptop (when it's online), or a runner on phil65.cloud limited to one job
+at a time (the box has 4 cores and also runs CI runners and docler). The runner syncs back when done.
 
 ## Files
 

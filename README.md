@@ -18,7 +18,7 @@ Built with **TanStack Start (Vite)**, **TanStack Router / Query / Table**, **`@x
 - **Hidden repos**: Leave repos out of every view, the MCP tools and the server mirror (`Hide` in the repo drawer, or the `Hidden` dialog for many at once). Nothing changes on the forge.
 - **Pluggable Agent Dispatch (ACP + T3 Network)**: Dispatch drifted specs or repo tasks directly to ACP servers (`acp-web` live streaming drawer, permissions, steer/queue, detached `session/resume`) or paired T3 Code hubs (multi-machine routing via `environmentId`, isolated worktrees, 1-click local auto-pair & silent token renewal).
 - **Built-in MCP Server (stdio + Streamable HTTP)**: Expose workspace health, upstream spec drift, outdated deps, dependency blast radius / release order, and task dispatch to any MCP-compatible agent.
-- **MCP server evals** ([docs/evals.md](./docs/evals.md)): run real agents on a task with one MCP server, check the result with a script, and compare server versions, agents and models (command line for now).
+- **MCP server evals** ([docs/evals.md](./docs/evals.md)): run real agents on a task with one MCP server, check the result with a script, and compare server versions, agents and models. The Evals tab opens on an overview (pass rate per task, agent and server, judge score, cost, last run); `bun run eval sync` sends results over SSH to the server's RepoDeck, which shows them read-only.
 
 ## Quick Start
 
