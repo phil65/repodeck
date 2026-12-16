@@ -458,9 +458,8 @@ function DashboardPage() {
       badge: issueTotal > 0 ? issueTotal : undefined,
       badgeTone: 'bg-cyan-500/20 text-cyan-300',
     },
-    ...(!isServerMirror
-      ? [{ id: 'evals' as const, label: 'Evals', icon: <FlaskConical className="h-3.5 w-3.5" /> }]
-      : []),
+    // A server shows the results synced from a laptop, read-only (docs/evals.md, "Remote")
+    { id: 'evals' as const, label: 'Evals', icon: <FlaskConical className="h-3.5 w-3.5" /> },
   ]
 
   return (

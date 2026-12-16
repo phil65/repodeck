@@ -11,26 +11,33 @@ import {
   stopEvalJob,
 } from '../server/eval-editor'
 import { getEvalExperimentResults, getEvalOverview, getEvalRunDetail, listEvalExperiments } from '../server/eval-results'
+import { getSyncedResults, getSyncedRunDetail, listSyncedExperiments, listSyncedResults } from '../server/eval-synced'
+import { experimentOverview } from '../lib/eval-overview'
 import { isServerMirrorMode } from '../server/workspaces'
 
 const experimentInput = z.object({ repoKey: z.string().min(1), file: z.string().min(1) })
 
-export const listEvalExperimentsFn = createServerFn({ method: 'GET' }).handler(() => {
-  localOnly()
-  return listEvalExperiments()
-})
+/*
+ * Reading results works in both modes: a local RepoDeck reads the repos' `evals/`, a server
+ * (`REPODECK_MIRROR=1`) the read-only copy `eval sync` sent (`server/eval-synced.ts`). Editing,
+ * running and judging stay local.
+ */
 
-export const getEvalOverviewFn = createServerFn({ method: 'GET' }).handler(() => {
-  localOnly()
-  return getEvalOverview()
-})
+export const listEvalExperimentsFn = createServerFn({ method: 'GET' }).handler(() =>
+  isServerMirrorMode() ? listSyncedExperiments() : listEvalExperiments(),
+)
+
+export const getEvalOverviewFn = createServerFn({ method: 'GET' }).handler(async () =>
+  isServerMirrorMode()
+    ? (await listSyncedResults()).map((r) => ({ ref: r.ref, overview: experimentOverview(r), problem: null }))
+    : getEvalOverview(),
+)
 
 export const getEvalExperimentResultsFn = createServerFn({ method: 'GET' })
   .validator(experimentInput)
-  .handler(({ data }) => {
-    localOnly()
-    return getEvalExperimentResults(data.repoKey, data.file)
-  })
+  .handler(({ data }) =>
+    isServerMirrorMode() ? getSyncedResults(data.repoKey, data.file) : getEvalExperimentResults(data.repoKey, data.file),
+  )
 
 export const getEvalRunDetailFn = createServerFn({ method: 'GET' })
   .validator(
@@ -41,10 +48,7 @@ export const getEvalRunDetailFn = createServerFn({ method: 'GET' })
       repeat: z.number().int().positive(),
     }),
   )
-  .handler(({ data }) => {
-    localOnly()
-    return getEvalRunDetail(data.repoKey, data.file, data)
-  })
+  .handler(({ data }) => (isServerMirrorMode() ? getSyncedRunDetail(data.repoKey, data.file, data) : getEvalRunDetail(data.repoKey, data.file, data)))
 
 const jobInput = z.object({ repoKey: z.string().min(1), file: z.string().min(1) })
 

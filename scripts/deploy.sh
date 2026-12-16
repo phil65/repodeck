@@ -48,6 +48,9 @@ if ! git merge-base --is-ancestor "$COMMIT" origin/main 2>/dev/null; then
   exit 1
 fi
 git reset -q --hard "$COMMIT"
+# Eval results from `bun run eval sync` (compose mounts it read-only): made here, by this user,
+# so Docker doesn't make it as root on the first start
+mkdir -p eval-sync
 APP_COMMIT=$(git rev-parse --short HEAD)
 export APP_COMMIT
 echo "deploy: building and starting $APP_COMMIT on $(hostname)"

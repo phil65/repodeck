@@ -5,12 +5,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { artifactKind } from '../lib/eval-artifacts'
 import { getEvalArtifact } from '../server/eval-results'
+import { getSyncedArtifact } from '../server/eval-synced'
 import { isServerMirrorMode } from '../server/workspaces'
 
 /**
  * An artifact of an eval run (an image, animation or video a task's post_run made), for the run
  * panel's <img> and <video>. The run is named by its key and the file by a name its digest lists
- * (`getEvalArtifact`): no path from the client is read. Local RepoDeck only, like the Evals tab.
+ * (`getEvalArtifact`): no path from the client is read. A server (`REPODECK_MIRROR=1`) serves the
+ * synced copy the same way (`getSyncedArtifact`).
  */
 
 const query = z.object({
@@ -48,12 +50,12 @@ export const Route = createFileRoute('/api/eval-artifact')({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        if (isServerMirrorMode()) return notFound()
         const url = new URL(request.url)
         const parsed = query.safeParse(Object.fromEntries(url.searchParams))
         if (!parsed.success) return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain' } })
         const { repoKey, file, name, ...key } = parsed.data
-        const artifact = await getEvalArtifact(repoKey, file, key, name).catch(() => null)
+        const find = isServerMirrorMode() ? getSyncedArtifact : getEvalArtifact
+        const artifact = await find(repoKey, file, key, name).catch(() => null)
         if (!artifact) return notFound()
         const stat = await fs.lstat(artifact.path).catch(() => null)
         if (!stat?.isFile()) return notFound()

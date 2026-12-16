@@ -10,6 +10,7 @@ import {
   Loader2,
   Pencil,
   Play,
+  RefreshCw,
   Scale,
   Plus,
   LayoutGrid,
@@ -1089,7 +1090,7 @@ function ExperimentList({
                 key={key}
                 type="button"
                 onClick={() => onSelect(key)}
-                title={e.problem ?? e.description ?? e.file}
+                title={[e.problem ?? e.description ?? e.file, e.syncedAt ? `synced ${new Date(e.syncedAt).toLocaleString()}` : null].filter(Boolean).join('\n')}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition',
                   selected === key ? 'bg-sky-500/15 text-sky-200' : 'text-slate-300 hover:bg-white/5',
@@ -1097,6 +1098,7 @@ function ExperimentList({
               >
                 {e.problem ? <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" /> : <FlaskConical className="h-3 w-3 shrink-0 text-slate-500" />}
                 <span className="truncate font-mono">{e.experimentId}</span>
+                {e.syncedAt && <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-600">{formatRelativeTime(e.syncedAt)}</span>}
               </button>
             )
           })}
@@ -1123,7 +1125,6 @@ export function EvalsView({
   const listQuery = useQuery({
     queryKey: ['eval-experiments'],
     queryFn: () => listEvalExperimentsFn(),
-    enabled: !isServerMirror,
     staleTime: 30_000,
   })
   const experiments = listQuery.data ?? []
@@ -1133,7 +1134,7 @@ export function EvalsView({
   const overviewQuery = useQuery({
     queryKey: ['eval-overview'],
     queryFn: () => getEvalOverviewFn(),
-    enabled: !isServerMirror && !current && experiments.length > 0,
+    enabled: !current && experiments.length > 0,
     staleTime: 30_000,
     refetchInterval: 60_000,
   })
@@ -1162,34 +1163,38 @@ export function EvalsView({
     enabled: Boolean(current && selection.run),
   })
 
-  if (isServerMirror) {
-    return (
-      <div className="rounded-xl border border-white/8 bg-[#111622] p-6 text-sm text-slate-400">
-        Evals read results from local checkouts: not available in server mirror mode.
-      </div>
-    )
-  }
-
   const command = current ? `bun run eval run ${current.file}` : ''
   return (
     <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
       <aside className="rounded-xl border border-white/8 bg-[#111622] p-2">
-        <button
-          type="button"
-          onClick={() => setEditor({ repoKey: null, file: null })}
-          className="mb-2 flex w-full items-center gap-1.5 rounded-md border border-dashed border-white/10 px-2 py-1.5 text-xs text-slate-400 hover:border-sky-500/40 hover:text-sky-200"
-        >
-          <Plus className="h-3 w-3" /> New experiment
-        </button>
+        {isServerMirror ? (
+          <p className="mb-2 px-2 py-1 text-[10px] leading-relaxed text-slate-500">
+            Read-only: results synced from a laptop (<code>bun run eval sync</code>). Runs start there.
+          </p>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEditor({ repoKey: null, file: null })}
+            className="mb-2 flex w-full items-center gap-1.5 rounded-md border border-dashed border-white/10 px-2 py-1.5 text-xs text-slate-400 hover:border-sky-500/40 hover:text-sky-200"
+          >
+            <Plus className="h-3 w-3" /> New experiment
+          </button>
+        )}
         {listQuery.isLoading ? (
           <div className="flex items-center gap-2 p-2 text-xs text-slate-500">
             <Loader2 className="h-3 w-3 animate-spin" /> Looking for evals/…
           </div>
         ) : experiments.length === 0 ? (
-          <p className="p-2 text-xs leading-relaxed text-slate-500">
-            No experiments yet. An experiment is a YAML file in a repo's <code>evals/</code> folder; see RepoDeck's{' '}
-            <code>docs/evals.md</code>.
-          </p>
+          isServerMirror ? (
+            <p className="p-2 text-xs leading-relaxed text-slate-500">
+              Nothing synced yet. On the machine with the results: <code>bun run eval sync</code> (docs/evals.md, "Remote").
+            </p>
+          ) : (
+            <p className="p-2 text-xs leading-relaxed text-slate-500">
+              No experiments yet. An experiment is a YAML file in a repo's <code>evals/</code> folder; see RepoDeck's{' '}
+              <code>docs/evals.md</code>.
+            </p>
+          )
         ) : (
           <ExperimentList experiments={experiments} selected={currentKey} onSelect={(key) => onChange({ experiment: key })} />
         )}
@@ -1228,16 +1233,25 @@ export function EvalsView({
                     {results.description ?? `${results.serverName}: ${results.tasks.length} tasks × ${results.servers.length} servers × ${results.variants.length} agents × ${results.adaptive ? `${results.repeats}–${results.adaptive.maxRepeats}` : results.repeats}`}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditor({ repoKey: current!.repoKey, file: current!.file })}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/5"
+                {isServerMirror ? (
+                  <span
+                    className="inline-flex items-center gap-1 font-mono text-[10px] text-sky-300"
+                    title={`Read-only copy, sent with bun run eval sync ${results.ref.syncedAt ? new Date(results.ref.syncedAt).toLocaleString() : ''}`}
                   >
-                    <Pencil className="h-3 w-3" /> Edit
-                  </button>
-                  <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} adaptive={results.adaptive} judge={results.judge} command={command} judgeCommand={current ? `bun run eval judge ${current.file}` : ''} />
-                </div>
+                    <RefreshCw className="h-3 w-3" /> synced {formatRelativeTime(results.ref.syncedAt)}
+                  </span>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditor({ repoKey: current!.repoKey, file: current!.file })}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/5"
+                    >
+                      <Pencil className="h-3 w-3" /> Edit
+                    </button>
+                    <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} adaptive={results.adaptive} judge={results.judge} command={command} judgeCommand={current ? `bun run eval judge ${current.file}` : ''} />
+                  </div>
+                )}
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span className="mr-1 text-[10px] uppercase tracking-wide text-slate-500">Show</span>
@@ -1320,7 +1334,7 @@ export function EvalsView({
                   taskId={t.id}
                   selectedRun={selection.run}
                   onSelectRun={(r) => onChange({ experiment: currentKey, run: runKey(r) })}
-                  onEditTexts={(serverId) => setTexts({ repoKey: current!.repoKey, file: current!.file, serverId })}
+                  onEditTexts={isServerMirror ? undefined : (serverId) => setTexts({ repoKey: current!.repoKey, file: current!.file, serverId })}
                   view={view}
                   baselineId={baselineId}
                 />

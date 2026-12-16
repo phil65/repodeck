@@ -19,6 +19,7 @@ services:
       REPODECK_CACHE_DIR: /data/cache
       REPODECK_ROOT: /data/workspace
       REPODECK_MIRROR: ${REPODECK_MIRROR:-1}
+      REPODECK_EVALS_DIR: /data/evals
       APP_COMMIT: ${APP_COMMIT:-}
     ports:
       # Loopback only (Docker bypasses ufw). Tailscale Serve proxies to this port.
@@ -26,6 +27,9 @@ services:
     volumes:
       - cache:/data/cache
       - workspace:/data/workspace
+      # Eval results sent from a laptop with `bun run eval sync` (rsync over SSH into
+      # /opt/repodeck/eval-sync, docs/evals.md "Remote"); the app only reads them.
+      - ./eval-sync:/data/evals:ro
     init: true
     restart: unless-stopped
     cap_drop: [ALL]

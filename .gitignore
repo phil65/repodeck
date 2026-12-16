@@ -12,3 +12,6 @@ dist-ssr
 __unconfig*
 todos.json
 .repodeck-cache
+
+# eval results sent by `bun run eval sync` (server side, compose bind mount)
+/eval-sync
