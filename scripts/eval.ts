@@ -7,6 +7,7 @@
  *   bun run eval compact <experiment.yaml> [--dry-run] [--older-than <days>]
  *   bun run eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run]
  *   bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run]
+ *   bun run eval sync [experiment.yaml...] [--dry-run] [--to <host:path>]
  *
  * `run` does what is missing: finished runs stay, broken ones are done again, and runs whose check
  * changed are graded again without the agent. `run` and `report` compact runs older than
@@ -14,6 +15,8 @@
  * `artifacts` runs the tasks' post_run commands for graded runs that have none yet (`--force`: again).
  * `judge` has the experiment's judge rank graded runs of each task, blind and a few at a time, by
  * the task's rubric; only batches that are missing (`--force`: all again).
+ * `sync` sends results to the server's read-only Evals tab over SSH (rsync); `run` and `judge` do it
+ * afterwards with `--sync` or `REPODECK_EVAL_SYNC=1` (docs/evals.md, "Remote").
  */
 import { parseArgs } from 'node:util'
 import { digestMetrics, EVAL_METRICS, type EvalMetricKey, formatChange, formatMetric, median, metricCell } from '../src/lib/eval-metrics'
@@ -34,6 +37,7 @@ import { keepDays } from '../src/server/evals/digest'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from '../src/server/evals/plan'
 import { fitScores, judgePlan, judgeSetup, type JudgeTaskPlan, runJudging } from '../src/server/evals/judge'
 import { describeArtifacts, makeArtifacts } from '../src/server/evals/post-run'
+import { syncExperiments, syncTarget } from '../src/server/evals/sync'
 import {
   adaptiveConfig,
   adaptiveSummary,
@@ -48,7 +52,7 @@ import {
 } from '../src/server/evals/run'
 
 const USAGE =
-  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run] | eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run]'
+  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] [--sync] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run] | eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run] [--sync] | eval sync [experiment.yaml...] [--dry-run] [--to <host:path>]'
 
 const label = (r: PlannedRun) => `${r.task.task.task_id}  ${r.server.id}  ${r.variantId}  #${r.repeat}`
 const cost = (usd: number | null) => (usd === null ? 'cost unknown' : `$${usd.toFixed(3)}`)
@@ -271,6 +275,7 @@ async function judge(file: string, options: { taskId?: string; batch?: number; r
   for (const t of tasks) if (t.config) printTaskScores(t)
   const done = tasks.reduce((n, t) => n + t.todo.length, 0)
   if (done) console.log(`\njudge cost: ${costKnown ? '' : 'at least '}$${cost.toFixed(3)}`)
+  return !interrupt.signal.aborted
 }
 
 /** Adaptive repeats: where they stand (judged on all finished runs), and what comes next. */
@@ -366,6 +371,26 @@ async function artifacts(plan: EvalPlan, options: { taskId?: string; force: bool
   if (options.dryRun) console.log(`\n${sel.todo.length} runs would get artifacts`)
 }
 
+/** `sync`: the experiments (all of the workspace without files) to the server, or what would go. */
+async function sync(files: string[], options: { dryRun: boolean; target?: string }) {
+  const { staged, code } = await syncExperiments(files, { ...options, onLine: (line) => console.log(line) })
+  if (staged.length === 0) console.log('no experiment to sync')
+  if (code !== 0) throw new Error(`rsync to ${options.target ?? syncTarget()} failed (exit ${code})`)
+  if (!options.dryRun && staged.length) console.log(`synced ${staged.length} experiments`)
+}
+
+/** After `run` or `judge`, when asked: a failed sync is said and fails the command, the results stay. */
+async function syncAfter(file: string, asked: boolean | undefined) {
+  if (!asked && process.env.REPODECK_EVAL_SYNC !== '1') return
+  console.log('')
+  try {
+    await sync([file], { dryRun: false })
+  } catch (err) {
+    console.error(`sync failed: ${err instanceof Error ? err.message : String(err)}`)
+    process.exitCode = 1
+  }
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -377,9 +402,12 @@ async function main() {
       force: { type: 'boolean' },
       batch: { type: 'string' },
       rounds: { type: 'string' },
+      sync: { type: 'boolean' },
+      to: { type: 'string' },
     },
   })
   const [command, file] = positionals
+  if (command === 'sync') return sync(positionals.slice(1), { dryRun: Boolean(values['dry-run']), target: values.to })
   if (!file || !['run', 'report', 'compact', 'artifacts', 'judge'].includes(command)) throw new Error(USAGE)
   if (command === 'judge') {
     const int = (name: string, raw: string | undefined, min: number, max: number) => {
@@ -388,13 +416,16 @@ async function main() {
       if (!Number.isInteger(n) || n < min || n > max) throw new Error(`--${name} takes a whole number from ${min} to ${max}`)
       return n
     }
-    return judge(file, {
+    const dryRun = Boolean(values['dry-run'])
+    const done = await judge(file, {
       taskId: values.task,
       batch: int('batch', values.batch, JUDGE_BATCH_MIN, JUDGE_BATCH_MAX),
       rounds: int('rounds', values.rounds, 1, 10),
       force: Boolean(values.force),
-      dryRun: Boolean(values['dry-run']),
+      dryRun,
     })
+    if (!dryRun && done) await syncAfter(file, values.sync)
+    return
   }
   if (command === 'artifacts') {
     return artifacts(await planExperiment(file), {
@@ -469,6 +500,7 @@ async function main() {
   })
   if (!interrupt.signal.aborted) await autoCompact(await planExperiment(file))
   await report(file)
+  if (!interrupt.signal.aborted) await syncAfter(file, values.sync)
 }
 
 main().catch((err: unknown) => {
