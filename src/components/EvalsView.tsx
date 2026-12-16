@@ -12,6 +12,7 @@ import {
   Play,
   Scale,
   Plus,
+  LayoutGrid,
   Square,
   Wrench,
   X,
@@ -21,12 +22,14 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   getEvalExperimentResultsFn,
   getEvalJobStatusFn,
+  getEvalOverviewFn,
   getEvalRunDetailFn,
   listEvalExperimentsFn,
   startEvalJobFn,
   stopEvalJobFn,
 } from '../functions/evals'
 import { ExperimentEditor, TextsEditor } from './EvalEditors'
+import { EvalOverview } from './EvalOverview'
 import type {
   EvalAdaptiveState,
   EvalCellRunState,
@@ -69,7 +72,7 @@ import {
 import { cn, formatRelativeTime } from '../lib/utils'
 
 export interface EvalSelection {
-  /** `repoKey::file` */
+  /** `repoKey::file`; none: the overview */
   experiment?: string
   /** `taskId::serverId::variantId::repeat` */
   run?: string
@@ -1055,8 +1058,9 @@ function ExperimentList({
   onSelect,
 }: {
   experiments: EvalExperimentRef[]
+  /** none: the overview */
   selected?: string
-  onSelect: (key: string) => void
+  onSelect: (key: string | undefined) => void
 }) {
   const byRepo = useMemo(() => {
     const map = new Map<string, EvalExperimentRef[]>()
@@ -1065,6 +1069,16 @@ function ExperimentList({
   }, [experiments])
   return (
     <nav className="space-y-3">
+      <button
+        type="button"
+        onClick={() => onSelect(undefined)}
+        className={cn(
+          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition',
+          selected === undefined ? 'bg-sky-500/15 text-sky-200' : 'text-slate-300 hover:bg-white/5',
+        )}
+      >
+        <LayoutGrid className="h-3 w-3 shrink-0 text-slate-500" /> Overview
+      </button>
       {byRepo.map(([repo, list]) => (
         <div key={repo}>
           <div className="px-2 pb-1 font-mono text-[10px] uppercase tracking-wide text-slate-500">{repo}</div>
@@ -1113,8 +1127,16 @@ export function EvalsView({
     staleTime: 30_000,
   })
   const experiments = listQuery.data ?? []
-  const current = experiments.find((e) => [e.repoKey, e.file].join(SEP) === selection.experiment) ?? experiments.find((e) => !e.problem)
+  // None picked (or one that is gone): the overview
+  const current = selection.experiment ? experiments.find((e) => [e.repoKey, e.file].join(SEP) === selection.experiment) : undefined
   const currentKey = current ? [current.repoKey, current.file].join(SEP) : undefined
+  const overviewQuery = useQuery({
+    queryKey: ['eval-overview'],
+    queryFn: () => getEvalOverviewFn(),
+    enabled: !isServerMirror && !current && experiments.length > 0,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  })
 
   const resultsQuery = useQuery({
     queryKey: ['eval-results', currentKey],
@@ -1174,6 +1196,17 @@ export function EvalsView({
       </aside>
 
       <main className="min-w-0 space-y-4">
+        {!current && overviewQuery.data && (
+          <EvalOverview entries={overviewQuery.data} isServerMirror={isServerMirror} onOpen={(key) => onChange({ experiment: key })} />
+        )}
+        {!current && overviewQuery.isLoading && (
+          <div className="flex items-center gap-2 p-2 text-xs text-slate-500">
+            <Loader2 className="h-3 w-3 animate-spin" /> Summing up the experiments…
+          </div>
+        )}
+        {!current && overviewQuery.error && (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">{overviewQuery.error.message}</div>
+        )}
         {current?.problem && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-100">
             <div className="mb-1 font-semibold">{current.file} can't be read</div>
@@ -1185,7 +1218,7 @@ export function EvalsView({
             {resultsQuery.error.message}
           </div>
         )}
-        {results && (
+        {current && results && (
           <>
             <header className="rounded-xl border border-white/8 bg-[#111622] px-4 py-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1306,6 +1339,7 @@ export function EvalsView({
             setEditor(null)
             void queryClient.invalidateQueries({ queryKey: ['eval-experiments'] })
             void queryClient.invalidateQueries({ queryKey: ['eval-results'] })
+            void queryClient.invalidateQueries({ queryKey: ['eval-overview'] })
             onChange({ experiment: [repoKey, file].join(SEP) })
           }}
         />

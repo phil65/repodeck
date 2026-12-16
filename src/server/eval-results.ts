@@ -15,6 +15,7 @@ import type {
   EvalServerInfo,
 } from '../lib/eval-results-types'
 import { artifactType, isArtifactName } from '../lib/eval-artifacts'
+import { experimentOverview, type EvalOverviewEntry } from '../lib/eval-overview'
 import { digestMetrics } from '../lib/eval-metrics'
 import type { EvalDigest } from '../lib/eval-schema'
 import { agentLabel, type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
@@ -75,6 +76,27 @@ export async function listEvalExperiments(): Promise<EvalExperimentRef[]> {
     }),
   )
   return found.flat().filter((ref) => ref.experimentId !== null)
+}
+
+/** The overview: every experiment of the local repos, summed up (`lib/eval-overview.ts`). */
+export async function getEvalOverview(): Promise<EvalOverviewEntry[]> {
+  const refs = await listEvalExperiments()
+  const out: EvalOverviewEntry[] = []
+  // A few at a time: planning hashes the task folders
+  for (let i = 0; i < refs.length; i += 4) {
+    const batch = await Promise.all(
+      refs.slice(i, i + 4).map(async (ref): Promise<EvalOverviewEntry> => {
+        if (ref.problem) return { ref, overview: null, problem: ref.problem }
+        try {
+          return { ref, overview: experimentOverview(await getEvalExperimentResults(ref.repoKey, ref.file)), problem: null }
+        } catch (err) {
+          return { ref, overview: null, problem: err instanceof Error ? err.message : String(err) }
+        }
+      }),
+    )
+    out.push(...batch)
+  }
+  return out
 }
 
 /** The experiment's file on disk, if the repo has it in `evals/`. */

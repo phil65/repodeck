@@ -10,7 +10,7 @@ import {
   startEvalJob,
   stopEvalJob,
 } from '../server/eval-editor'
-import { getEvalExperimentResults, getEvalRunDetail, listEvalExperiments } from '../server/eval-results'
+import { getEvalExperimentResults, getEvalOverview, getEvalRunDetail, listEvalExperiments } from '../server/eval-results'
 import { isServerMirrorMode } from '../server/workspaces'
 
 const experimentInput = z.object({ repoKey: z.string().min(1), file: z.string().min(1) })
@@ -18,6 +18,11 @@ const experimentInput = z.object({ repoKey: z.string().min(1), file: z.string().
 export const listEvalExperimentsFn = createServerFn({ method: 'GET' }).handler(() => {
   localOnly()
   return listEvalExperiments()
+})
+
+export const getEvalOverviewFn = createServerFn({ method: 'GET' }).handler(() => {
+  localOnly()
+  return getEvalOverview()
 })
 
 export const getEvalExperimentResultsFn = createServerFn({ method: 'GET' })
