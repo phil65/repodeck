@@ -58,7 +58,8 @@ const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.l
 export function overviewCell(runs: readonly EvalRunSummary[]): EvalOverviewCell {
   const graded = runs.filter((r) => r.state === 'passed' || r.state === 'failed')
   const costs = graded.flatMap((r) => (r.costUsd === null ? [] : [r.costUsd]))
-  const judged = runs.flatMap((r) => (r.judge ? [r.judge] : []))
+  // On the same basis as the pass rate: the judge only ranks graded runs anyway
+  const judged = graded.flatMap((r) => (r.judge ? [r.judge] : []))
   return {
     passed: graded.filter((r) => r.state === 'passed').length,
     graded: graded.length,

@@ -10,7 +10,7 @@ import { readYaml, resolveCommand } from './evals/plan'
 import { readRepoFile } from './agent-setup'
 import { experimentFiles } from './eval-results'
 import { getStoredRunner, listRunnerSummaries } from './runners'
-import { listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
+import { isServerMirrorMode, listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
 
 /**
  * Writes experiments into `<repo>/evals/` and runs them. Files are named by repo and experiment id;
@@ -18,6 +18,15 @@ import { listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
  */
 
 const EVALS_DIR = 'evals'
+
+/**
+ * Editing, running and judging belong to a local RepoDeck; a server (`REPODECK_MIRROR=1`) shows
+ * synced results only. Checked here as well as in `functions/evals.ts`.
+ */
+function assertLocal(): void {
+  if (isServerMirrorMode()) throw new Error('Evals run on a local RepoDeck only')
+}
+
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 async function repoPath(repoKey: string): Promise<string> {
@@ -96,6 +105,7 @@ async function readPackages(root: string): Promise<{ packages: EvalEditorData['p
 
 /** Local repos an experiment can be made in: with an `evals/` folder or an MCP `server.json`. */
 export async function listEvalRepos(): Promise<string[]> {
+  assertLocal()
   const repos = await listLocalRepoPaths()
   const has = async (p: string) => fs.stat(p).then(() => true, () => false)
   const found = await Promise.all(
@@ -107,6 +117,7 @@ export async function listEvalRepos(): Promise<string[]> {
 }
 
 export async function getEvalEditorData(repoKey: string, file: string | null): Promise<EvalEditorData> {
+  assertLocal()
   const root = await repoPath(repoKey)
   const [tasks, { packages, name }, runners] = await Promise.all([listTasks(root), readPackages(root), listRunnerSummaries()])
   let experimentJson: string | null = null
@@ -127,6 +138,7 @@ export async function getEvalEditorData(repoKey: string, file: string | null): P
  * the file being edited (renamed when the id changed); another existing file is never overwritten.
  */
 export async function saveEvalExperiment(repoKey: string, input: unknown, previousFile: string | null): Promise<{ file: string }> {
+  assertLocal()
   const root = await repoPath(repoKey)
   const draft = structuredClone(input) as {
     experiment_id?: unknown
@@ -213,6 +225,7 @@ async function savedServer(repoKey: string, file: string, serverId: string) {
  * the experiment's file says (never a command from the client).
  */
 export async function getEvalServerTexts(repoKey: string, file: string, serverId: string): Promise<EvalServerTexts> {
+  assertLocal()
   const { root, server } = await savedServer(repoKey, file, serverId)
   const plain = resolveCommand(server, path.join(root, EVALS_DIR))
   // Outside the repo, as in a run: in it, `npx formcad` would take the repo's own unbuilt package
@@ -243,6 +256,7 @@ export async function getEvalServerTexts(repoKey: string, file: string, serverId
 
 /** Writes a server's overrides file (only texts that differ from the server's own belong in it). */
 export async function saveEvalOverrides(repoKey: string, file: string, serverId: string, overrides: unknown): Promise<void> {
+  assertLocal()
   const { root, server } = await savedServer(repoKey, file, serverId)
   if (!server.overrides) throw new Error(`Server "${serverId}" has no overrides file`)
   const parsed = evalOverridesSchema.safeParse(overrides)
@@ -282,6 +296,7 @@ export type EvalJobCommand = 'run' | 'judge'
  * Ctrl-C on RepoDeck stops it too, and the runner ends its agents itself.
  */
 export async function startEvalJob(repoKey: string, file: string, command: EvalJobCommand = 'run'): Promise<EvalJobStatus> {
+  assertLocal()
   const key = jobKey(repoKey, file)
   const running = jobs.get(key)
   if (running && running.exitCode === null) throw new Error('This experiment is running already')
@@ -356,6 +371,7 @@ export function listEvalJobs(): Array<{
 }
 
 export function getEvalJobStatus(repoKey: string, file: string): EvalJobStatus {
+  assertLocal()
   return statusOf(jobs.get(jobKey(repoKey, file)))
 }
 
@@ -364,6 +380,7 @@ export function getEvalJobStatus(repoKey: string, file: string): EvalJobStatus {
  * runner that doesn't end within 30 s is killed.
  */
 export function stopEvalJob(repoKey: string, file: string): EvalJobStatus {
+  assertLocal()
   const job = jobs.get(jobKey(repoKey, file))
   if (job && job.exitCode === null) {
     job.child.kill('SIGINT')

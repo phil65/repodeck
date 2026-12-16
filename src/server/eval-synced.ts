@@ -7,6 +7,7 @@ import type {
   EvalSyncSnapshot,
 } from '../lib/eval-results-types'
 import { artifactType, isArtifactName } from '../lib/eval-artifacts'
+import { experimentOverview, type EvalOverviewEntry } from '../lib/eval-overview'
 import { evalDigestSchema, evalRunSchema } from '../lib/eval-schema'
 import { RUNS_DIR, SNAPSHOT_FILE, syncRunPath, type SyncRunKey } from '../lib/eval-sync'
 import type { EvalArtifactFile } from './eval-results'
@@ -31,17 +32,37 @@ interface Found {
 
 const cache = new Map<string, { mtimeMs: number; size: number; snapshot: EvalSyncSnapshot | null }>()
 
+const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * The shape the tab reads, checked down to what the overview and the tables index by: a snapshot
+ * of another format (an older RepoDeck on the laptop) is left out instead of breaking the page.
+ */
 function isSnapshot(raw: unknown): raw is EvalSyncSnapshot {
-  if (!raw || typeof raw !== 'object') return false
+  if (!isObject(raw)) return false
   const s = raw as Partial<EvalSyncSnapshot>
+  const r = s.results as Partial<EvalExperimentResults> | undefined
   return (
     s.format === 1 &&
     typeof s.syncedAt === 'string' &&
     typeof s.repoKey === 'string' &&
     typeof s.file === 'string' &&
-    Boolean(s.results && Array.isArray(s.results.runs) && Array.isArray(s.results.servers)) &&
-    Boolean(s.prompts && typeof s.prompts === 'object') &&
-    Boolean(s.judging && typeof s.judging === 'object')
+    isObject(r) &&
+    isObject(r.ref) &&
+    typeof r.experimentId === 'string' &&
+    typeof r.serverName === 'string' &&
+    Array.isArray(r.tasks) &&
+    r.tasks.every((t) => isObject(t) && typeof t.id === 'string') &&
+    Array.isArray(r.servers) &&
+    r.servers.every((v) => isObject(v) && typeof v.id === 'string' && Array.isArray(v.tools) && Array.isArray(v.toolsHashes)) &&
+    Array.isArray(r.variants) &&
+    r.variants.every((v) => isObject(v) && typeof v.id === 'string') &&
+    Array.isArray(r.runs) &&
+    r.runs.every(
+      (x) => isObject(x) && typeof x.taskId === 'string' && typeof x.serverId === 'string' && typeof x.variantId === 'string' && typeof x.repeat === 'number' && typeof x.state === 'string',
+    ) &&
+    isObject(s.prompts) &&
+    isObject(s.judging)
   )
 }
 
@@ -66,15 +87,20 @@ async function readSnapshot(file: string): Promise<EvalSyncSnapshot | null> {
 async function findSnapshots(): Promise<Found[]> {
   const root = getSyncedEvalsDir()
   const out: Found[] = []
+  const seen = new Set<string>()
   for (const repo of await fs.readdir(root, { withFileTypes: true }).catch(() => [])) {
     if (!repo.isDirectory() || repo.name.startsWith('.')) continue
     for (const exp of await fs.readdir(path.join(root, repo.name), { withFileTypes: true }).catch(() => [])) {
       if (!exp.isDirectory() || exp.name.startsWith('.')) continue
       const dir = path.join(root, repo.name, exp.name)
-      const snapshot = await readSnapshot(path.join(dir, SNAPSHOT_FILE))
+      const file = path.join(dir, SNAPSHOT_FILE)
+      seen.add(file)
+      const snapshot = await readSnapshot(file)
       if (snapshot) out.push({ dir, snapshot })
     }
   }
+  // Experiments removed by a sync leave the cache too
+  for (const file of cache.keys()) if (!seen.has(file)) cache.delete(file)
   // Directory order is the file system's: by repo and file, as a local RepoDeck lists them
   return out.sort((a, b) => a.snapshot.repoKey.localeCompare(b.snapshot.repoKey) || a.snapshot.file.localeCompare(b.snapshot.file))
 }
@@ -97,9 +123,16 @@ export async function getSyncedResults(repoKey: string, file: string): Promise<E
   return resultsOf((await findSnapshot(repoKey, file)).snapshot)
 }
 
-/** All synced experiments' results (the overview). */
-export async function listSyncedResults(): Promise<EvalExperimentResults[]> {
-  return (await findSnapshots()).map((f) => resultsOf(f.snapshot))
+/** The overview of the synced experiments; one that can't be summed up says why, the rest show. */
+export async function getSyncedOverview(): Promise<EvalOverviewEntry[]> {
+  return (await findSnapshots()).map(({ snapshot }) => {
+    const results = resultsOf(snapshot)
+    try {
+      return { ref: results.ref, overview: experimentOverview(results), problem: null }
+    } catch (err) {
+      return { ref: results.ref, overview: null, problem: err instanceof Error ? err.message : String(err) }
+    }
+  })
 }
 
 /** The run's folder, for a run the snapshot lists as done. */

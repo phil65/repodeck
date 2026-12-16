@@ -7,7 +7,7 @@
  *   bun run eval compact <experiment.yaml> [--dry-run] [--older-than <days>]
  *   bun run eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run]
  *   bun run eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run]
- *   bun run eval sync [experiment.yaml...] [--dry-run] [--to <host:path>]
+ *   bun run eval sync [experiment.yaml...] [--dry-run] [--digests-only] [--to <host:path>]
  *
  * `run` does what is missing: finished runs stay, broken ones are done again, and runs whose check
  * changed are graded again without the agent. `run` and `report` compact runs older than
@@ -52,7 +52,7 @@ import {
 } from '../src/server/evals/run'
 
 const USAGE =
-  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] [--sync] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run] | eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run] [--sync] | eval sync [experiment.yaml...] [--dry-run] [--to <host:path>]'
+  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] [--sync] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run] | eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run] [--sync] | eval sync [experiment.yaml...] [--dry-run] [--digests-only] [--to <host:path>]'
 
 const label = (r: PlannedRun) => `${r.task.task.task_id}  ${r.server.id}  ${r.variantId}  #${r.repeat}`
 const cost = (usd: number | null) => (usd === null ? 'cost unknown' : `$${usd.toFixed(3)}`)
@@ -372,7 +372,7 @@ async function artifacts(plan: EvalPlan, options: { taskId?: string; force: bool
 }
 
 /** `sync`: the experiments (all of the workspace without files) to the server, or what would go. */
-async function sync(files: string[], options: { dryRun: boolean; target?: string }) {
+async function sync(files: string[], options: { dryRun: boolean; target?: string; digestsOnly?: boolean }) {
   const { staged, code } = await syncExperiments(files, { ...options, onLine: (line) => console.log(line) })
   if (staged.length === 0) console.log('no experiment to sync')
   if (code !== 0) throw new Error(`rsync to ${options.target ?? syncTarget()} failed (exit ${code})`)
@@ -404,10 +404,13 @@ async function main() {
       rounds: { type: 'string' },
       sync: { type: 'boolean' },
       to: { type: 'string' },
+      'digests-only': { type: 'boolean' },
     },
   })
   const [command, file] = positionals
-  if (command === 'sync') return sync(positionals.slice(1), { dryRun: Boolean(values['dry-run']), target: values.to })
+  if (command === 'sync') {
+    return sync(positionals.slice(1), { dryRun: Boolean(values['dry-run']), target: values.to, digestsOnly: values['digests-only'] })
+  }
   if (!file || !['run', 'report', 'compact', 'artifacts', 'judge'].includes(command)) throw new Error(USAGE)
   if (command === 'judge') {
     const int = (name: string, raw: string | undefined, min: number, max: number) => {

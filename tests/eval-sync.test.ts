@@ -4,14 +4,16 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { stringify } from 'yaml'
-import { experimentOverview } from '../src/lib/eval-overview'
-import { redactCommandLine, syncFolderName, syncRunPath } from '../src/lib/eval-sync'
+import { experimentOverview, overviewCell } from '../src/lib/eval-overview'
+import type { EvalRunSummary } from '../src/lib/eval-results-types'
+import { isSyncTarget, scrubText, syncAgentLabel, syncFolderName, syncJudgeLabel, syncRunPath } from '../src/lib/eval-sync'
 import { saveAccounts } from '../src/server/accounts'
 import { getEvalExperimentResults } from '../src/server/eval-results'
-import { getSyncedArtifact, getSyncedResults, getSyncedRunDetail, listSyncedExperiments } from '../src/server/eval-synced'
+import * as editor from '../src/server/eval-editor'
+import { getSyncedArtifact, getSyncedOverview, getSyncedResults, getSyncedRunDetail, listSyncedExperiments } from '../src/server/eval-synced'
 import { planExperiment } from '../src/server/evals/plan'
 import { runExperiment } from '../src/server/evals/run'
-import { rsyncArgs, summarizeRsync, syncExperiments } from '../src/server/evals/sync'
+import { rsyncArgs, stagingDir, summarizeRsync, syncExperiments } from '../src/server/evals/sync'
 import { invalidateRepoPathIndex } from '../src/server/workspaces'
 
 const FIXTURES = path.join(import.meta.dir, 'fixtures')
@@ -84,14 +86,16 @@ describe('eval sync', () => {
     expect((await fs.readdir(runFolder(target))).sort()).toEqual(['artifacts', 'digest.json', 'run.json'])
     const run = JSON.parse(await fs.readFile(path.join(runFolder(target), 'run.json'), 'utf8'))
     expect(run.work_dir).toBeUndefined()
+    // No command lines: the agent by its command's name, no arguments; no home folder
     const snapshot = await fs.readFile(path.join(target, 'acme_app', 'exp.yaml', 'snapshot.json'), 'utf8')
     expect(snapshot).not.toContain('sk-123')
-    expect(snapshot).toContain('--api-key ***')
+    expect(snapshot).not.toContain('--api-key')
+    expect(snapshot).not.toContain('fake-acp-agent')
 
     // A second sync sends only the snapshot (its time changed)
     lines.length = 0
     await syncExperiments([], { target, onLine: (l) => lines.push(l) })
-    expect(lines.some((l) => l.includes('acme_app/exp.yaml: sent 1 files'))).toBe(true)
+    expect(lines.filter((l) => l.includes('acme_app/exp.yaml: sent'))).toEqual([expect.stringContaining('sent 1 files')])
 
     // The server reads it
     process.env.REPODECK_MIRROR = '1'
@@ -102,7 +106,7 @@ describe('eval sync', () => {
     const remote = await getSyncedResults('acme/app', 'evals/exp.yaml')
     expect(remote.runs).toEqual(local.runs)
     expect(experimentOverview(remote).rows).toEqual(experimentOverview(local).rows)
-    expect(remote.variants[0]!.label).toContain('--api-key ***')
+    expect(remote.variants[0]!.label).toBe(path.basename(process.execPath))
 
     const detail = await getSyncedRunDetail('acme/app', 'evals/exp.yaml', key)
     expect(detail.digest.status).toBe('passed')
@@ -126,6 +130,71 @@ describe('eval sync', () => {
     await expect(syncExperiments([path.join(evals, 't', 'task.yaml')], { target })).rejects.toThrow('not an experiment file')
   })
 
+  test('a full sync keeps an experiment it cannot read, and refuses to run with none found', async () => {
+    await syncExperiments([], { target })
+    const sent = path.join(target, 'acme_app', 'exp.yaml', 'snapshot.json')
+    // A second experiment, so the full sync has something to send
+    await fs.writeFile(path.join(evals, 'two.yaml'), await fs.readFile(path.join(evals, 'exp.yaml'), 'utf8'))
+    await fs.writeFile(path.join(evals, 'exp.yaml'), 'experiment_id: e\ntasks: [nope\n')
+    invalidateRepoPathIndex()
+    const lines: string[] = []
+    await syncExperiments([], { target, onLine: (l) => lines.push(l) })
+    expect(await fs.stat(sent).catch(() => null)).not.toBeNull()
+    expect(lines).toContain("kept acme/app evals/exp.yaml: can't be read now")
+    // Its file deleted: then it goes
+    await fs.rm(path.join(evals, 'exp.yaml'))
+    await syncExperiments([], { target })
+    expect(await fs.stat(sent).catch(() => null)).toBeNull()
+    // No repos found (a wrong REPODECK_ROOT): nothing is sent, nothing deleted
+    process.env.REPODECK_ROOT = path.join(root, 'empty')
+    await fs.mkdir(process.env.REPODECK_ROOT)
+    invalidateRepoPathIndex()
+    await expect(syncExperiments([], { target })).rejects.toThrow('found no experiment')
+    expect(await fs.stat(path.join(target, 'acme_app', 'two.yaml', 'snapshot.json')).catch(() => null)).not.toBeNull()
+  })
+
+  test('one sync at a time; a lock of a process that is gone is taken over', async () => {
+    const lock = `${stagingDir()}.lock`
+    await fs.mkdir(path.dirname(lock), { recursive: true })
+    await fs.writeFile(lock, String(process.pid))
+    await expect(syncExperiments([], { target })).rejects.toThrow('another eval sync is running')
+    await fs.writeFile(lock, '2147483646')
+    expect((await syncExperiments([], { target })).code).toBe(0)
+    expect(await fs.stat(lock).catch(() => null)).toBeNull()
+  })
+
+  test('--digests-only sends no run files', async () => {
+    await runExperiment(await planExperiment(path.join(evals, 'exp.yaml')))
+    await syncExperiments([], { target, digestsOnly: true })
+    expect((await fs.readdir(runFolder(target))).sort()).toEqual(['artifacts', 'digest.json'])
+  })
+
+  test('the server: a snapshot of another shape is left out, the others show', async () => {
+    await syncExperiments([], { target })
+    await fs.mkdir(path.join(target, 'acme_old', 'x.yaml'), { recursive: true })
+    await fs.writeFile(
+      path.join(target, 'acme_old', 'x.yaml', 'snapshot.json'),
+      JSON.stringify({ format: 1, syncedAt: 'x', repoKey: 'acme/old', file: 'evals/x.yaml', results: { runs: [], servers: [] }, prompts: {}, judging: {} }),
+    )
+    process.env.REPODECK_MIRROR = '1'
+    process.env.REPODECK_EVALS_DIR = target
+    expect((await listSyncedExperiments()).map((r) => r.repoKey)).toEqual(['acme/app'])
+    expect((await getSyncedOverview()).map((e) => [e.ref.repoKey, e.problem])).toEqual([['acme/app', null]])
+  })
+
+  test('the server refuses editing, running, judging and starting servers', async () => {
+    process.env.REPODECK_MIRROR = '1'
+    const refused = 'local RepoDeck only'
+    await expect(editor.listEvalRepos()).rejects.toThrow(refused)
+    await expect(editor.getEvalEditorData('acme/app', 'evals/exp.yaml')).rejects.toThrow(refused)
+    await expect(editor.saveEvalExperiment('acme/app', {}, null)).rejects.toThrow(refused)
+    await expect(editor.getEvalServerTexts('acme/app', 'evals/exp.yaml', 'v1')).rejects.toThrow(refused)
+    await expect(editor.saveEvalOverrides('acme/app', 'evals/exp.yaml', 'v1', {})).rejects.toThrow(refused)
+    await expect(editor.startEvalJob('acme/app', 'evals/exp.yaml')).rejects.toThrow(refused)
+    expect(() => editor.getEvalJobStatus('acme/app', 'evals/exp.yaml')).toThrow(refused)
+    expect(() => editor.stopEvalJob('acme/app', 'evals/exp.yaml')).toThrow(refused)
+  })
+
   test('a full sync removes experiments gone here; a partial one leaves the others', async () => {
     await syncExperiments([], { target })
     // Another experiment on the server, not in the staging folder
@@ -144,19 +213,39 @@ describe('names', () => {
     expect(syncRunPath(key)).toBe('t/v1/a/1')
     expect(syncRunPath({ ...key, serverId: '..' })).toBeNull()
     expect(syncRunPath({ ...key, repeat: 0 })).toBeNull()
-    expect(redactCommandLine('agentpool serve-acp ./a.yaml --token=abc --agent x --api-key k', '/home/me')).toBe(
-      'agentpool serve-acp ./a.yaml --token=*** --agent x --api-key ***',
-    )
-    expect(redactCommandLine('bun /home/me/a.ts', '/home/me')).toBe('bun ~/a.ts')
+    expect(syncAgentLabel({ type: 'acp', command: '/usr/bin/agentpool', model: 'sonnet' })).toBe('agentpool · sonnet')
+    expect(syncAgentLabel({ type: 'claude-code', model: 'haiku' })).toBe('Claude Code · haiku')
+    expect(syncJudgeLabel({ name: 'claude-agent-acp', version: '1.0', model: 'haiku' })).toBe('claude-agent-acp 1.0 (haiku)')
+    expect(
+      scrubText('/home/me/x OPENAI_API_KEY=sk-1 --api-key=sk-2 Authorization: Bearer abc123def456ghi https://u:p@h/x Basic information', '/home/me'),
+    ).toBe('~/x OPENAI_API_KEY=*** --api-key=*** Authorization: Bearer *** https://***@h/x Basic information')
+    // Stays valid JSON: no match takes a quote
+    expect(JSON.parse(scrubText(JSON.stringify({ a: 'TOKEN=abc"x', b: '/home/me/y' }), '/home/me'))).toEqual({ a: 'TOKEN=***"x', b: '~/y' })
   })
 
   test('rsync arguments and its summary', () => {
-    expect(() => rsyncArgs('/s', '-e evil')).toThrow('not a sync target')
+    for (const bad of ['-e evil', 'u@-oProxyCommand=id:/x', 'host::module', 'rsync://h/m', ' ', 'relative/dir', 'h:', '']) {
+      expect(isSyncTarget(bad)).toBe(false)
+      expect(() => rsyncArgs('/s', bad)).toThrow('not a sync target')
+    }
+    for (const good of ['phil65-cloud:/opt/repodeck/eval-sync', 'root@h.example:/x', '/tmp/x']) expect(isSyncTarget(good)).toBe(true)
+    expect(() => rsyncArgs('/s', 'h:/x', { folders: [] })).toThrow('no experiment folder')
+    expect(rsyncArgs('/s', 'h:/x')).toContain('-s')
+    expect(rsyncArgs('/s', 'h:/x').slice(-3)).toEqual(['--', '/s/', 'h:/x/'])
     const partial = rsyncArgs('/s', 'host:/x', { folders: ['r/e.yaml'], dryRun: true })
-    expect(partial.slice(-3)).toEqual(['--relative', '/s/./r/e.yaml', 'host:/x/'])
+    expect(partial.slice(-4)).toEqual(['--relative', '--', '/s/./r/e.yaml', 'host:/x/'])
     expect(partial).toContain('--dry-run')
     const { folders, other } = summarizeRsync(['cd+++++++++ 40 r/e.yaml/', '>f+++++++++ 100 r/e.yaml/snapshot.json', '*deleting   0 r/e.yaml/runs/x', 'rsync: oops'])
     expect(folders.get('r/e.yaml')).toEqual({ sent: 1, bytes: 100, deleted: 1 })
     expect(other).toEqual(['rsync: oops'])
+  })
+})
+
+describe('overview', () => {
+  test('judge scores count on the graded basis, as the pass rate', () => {
+    const run = (state: EvalRunSummary['state'], score: number): EvalRunSummary =>
+      ({ state, costUsd: 0.1, judge: { score, rank: 1, of: 2, wins: 1, comparisons: 1, batches: 1 } }) as EvalRunSummary
+    const cell = overviewCell([run('passed', 1), run('to-grade', 5)])
+    expect([cell.graded, cell.judged, cell.judge]).toEqual([1, 1, 1])
   })
 })

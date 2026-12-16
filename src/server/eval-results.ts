@@ -17,7 +17,7 @@ import type {
 import { artifactType, isArtifactName } from '../lib/eval-artifacts'
 import { experimentOverview, type EvalOverviewEntry } from '../lib/eval-overview'
 import { digestMetrics } from '../lib/eval-metrics'
-import type { EvalDigest } from '../lib/eval-schema'
+import type { EvalDigest, JudgeBatch } from '../lib/eval-schema'
 import { agentLabel, type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
 import { ARTIFACTS_DIR, isArtifactsFolder, readDigest, readFullRun } from './evals/digest'
 import { fitScores, judgePlan, judgeSetup, type JudgeTaskPlan, runKeyOf } from './evals/judge'
@@ -248,8 +248,15 @@ async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest):
   return runJudgmentsIn(t, digest)
 }
 
-/** A run's side of its task's judgments (`t` undefined: the task is not judged). */
-export function runJudgmentsIn(t: JudgeTaskPlan | undefined, digest: EvalDigest): EvalRunJudging {
+/**
+ * A run's side of its task's judgments (`t` undefined: the task is not judged). `judgeLabel` names
+ * a batch's judge (default: its label and model; the sync sends no command lines).
+ */
+export function runJudgmentsIn(
+  t: JudgeTaskPlan | undefined,
+  digest: EvalDigest,
+  judgeLabel: (judge: JudgeBatch['judge']) => string = (j) => (j.model ? `${j.label} (${j.model})` : j.label),
+): EvalRunJudging {
   if (!t) return { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: null }
   const key = runKeyOf(digest)
   const judgments: EvalRunJudgment[] = []
@@ -265,7 +272,7 @@ export function runJudgmentsIn(t: JudgeTaskPlan | undefined, digest: EvalDigest)
       reason: b.reasons[letter] ?? null,
       points: b.status === 'ok' ? (b.points?.[letter] ?? null) : null,
       ranking: order.map((l, i) => ({ letter: l, key: b.runs[l]!.key, place: b.status === 'ok' ? i + 1 : null })),
-      judge: b.judge.model ? `${b.judge.label} (${b.judge.model})` : b.judge.label,
+      judge: judgeLabel(b.judge),
       at: b.started_at,
       durationMs: b.duration_ms,
       costUsd: b.cost_usd,

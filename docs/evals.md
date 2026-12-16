@@ -291,6 +291,7 @@ never has them: they are sent.
 bun run eval sync --dry-run                  # what would go, per experiment (files, bytes, deleted)
 bun run eval sync                            # every experiment of the workspace
 bun run eval sync evals/suite.yaml           # only these (the others on the server stay)
+bun run eval sync --digests-only             # without run files: no tool inputs and outputs
 bun run eval run evals/suite.yaml --sync     # after the run (also `judge --sync`)
 ```
 
@@ -298,28 +299,38 @@ bun run eval run evals/suite.yaml --sync     # after the run (also `judge --sync
   read-only at `/data/evals` (`REPODECK_EVALS_DIR`). It uses the SSH access deploys already need:
   no upload endpoint, no token, nothing on the server can write results. Target:
   `REPODECK_EVAL_SYNC_TARGET` (default `phil65-cloud:/opt/repodeck/eval-sync`) or `--to
-  <host:path>` (a local folder works too). SSH runs in batch mode (a missing key fails, it never
-  asks). `REPODECK_EVAL_SYNC=1` makes every `run` and `judge` sync afterwards, also the ones the
+  <host:path>`: `[user@]host:/path` or an absolute local folder, nothing else (no rsync daemon, no
+  option-like host). SSH runs in batch mode (a missing key fails, it never asks); paths go to the
+  remote side unsplit (`-s`). One sync at a time (a lock file beside the staging copy). `REPODECK_EVAL_SYNC=1` makes every `run` and `judge` sync afterwards, also the ones the
   local Evals tab starts; a failed sync fails the command, the results stay.
 - **What goes**, per experiment, to `<repo>/<file>/`: `snapshot.json` (the results as the local
   RepoDeck computes them: cells, verdict inputs, adaptive and judge state, the prompts, each run's
   judgments) and per run `runs/<task>/<server>/<variant>/<repeat>/` with `digest.json`, `run.json`
   (without `work_dir`; compacted runs have none) and the `artifacts/` its digest lists. Not sent:
   `log.jsonl`, `work/`, task folders and check scripts, experiment and overrides files, judge batch
-  folders, environments, `results/_archive` or anything else not in the experiment now. Agent and
-  judge labels lose the value of flags that sound like secrets (`--api-key ***`) and the home folder
-  (`~`). A run file does keep the tool calls' inputs and outputs as the agent saw them.
+  folders, environments, `results/_archive` or anything else not in the experiment now, and no
+  command lines: agents and the judge go by type and model (`Claude Code · haiku`, `agentpool ·
+  sonnet`), a recorded judge by the name and version it reported, an overrides file by its name.
+  Everything written is scrubbed: the home folder becomes `~`, and obvious secret shapes are masked
+  (`API_KEY=...`, `--token=...`, `Bearer ...`, `user:pass@` in URLs). That is a safety net, not a
+  filter: a run file keeps the tool calls' inputs and outputs as the agent saw them (the server is
+  the owner's, tailnet-only); `--digests-only` leaves run files out.
 - **Why a snapshot** and not the experiment files: the run hash covers files the server doesn't have
   (local builds and manifests among the arguments, every file of a task folder), so computing the
   states there would call every run outdated. The server shows what the laptop showed at the sync.
 - **Incremental**: a local staging copy (`<REPODECK_CACHE_DIR>/eval-sync/`) is rewritten only where
-  something changed, and rsync sends only changed files (a second sync sends the snapshots).
-  `--delete` keeps the server equal to the staging copy, inside the experiments sent; a sync of all
-  experiments also removes the ones gone here. formcad's five experiments: 425 files, 19 MB at first.
+  something changed, and rsync sends only files whose content changed (a second sync sends the
+  snapshots). `--delete` keeps the server equal to the staging copy, inside the experiments sent. A
+  sync of all experiments also removes an experiment whose file is gone from its repo; one that
+  can't be read now (a YAML error) or whose repo isn't found keeps what was sent, and a sync of all
+  that finds no experiment at all (a wrong `REPODECK_ROOT`) stops before sending anything.
+  formcad's five experiments: 425 files, 19 MB at first.
 - **The server's tab**: the overview, results tables, dots, verdicts, run panels with artifacts and
   judge scores, "synced 2h ago" per experiment. No New, Edit, Run, Judge or texts buttons, no server
-  starts. Experiments, runs and artifacts are found by scanning the synced folder and named by repo,
-  file, run key and a name the digest lists, never by a path from the browser.
+  starts (the server functions behind them refuse in mirror mode). Experiments, runs and artifacts
+  are found by scanning the synced folder and named by repo, file, run key and a name the digest
+  lists, never by a path from the browser. A snapshot of another shape (an older RepoDeck on the
+  laptop) is left out; the others show.
 
 **Step 2 (planned, not built):** start runs from the server. It sends a job to a registered runner
 that has the logins: the laptop (when it's online), or a runner on phil65.cloud limited to one job

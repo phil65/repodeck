@@ -11,8 +11,7 @@ import {
   stopEvalJob,
 } from '../server/eval-editor'
 import { getEvalExperimentResults, getEvalOverview, getEvalRunDetail, listEvalExperiments } from '../server/eval-results'
-import { getSyncedResults, getSyncedRunDetail, listSyncedExperiments, listSyncedResults } from '../server/eval-synced'
-import { experimentOverview } from '../lib/eval-overview'
+import { getSyncedOverview, getSyncedResults, getSyncedRunDetail, listSyncedExperiments } from '../server/eval-synced'
 import { isServerMirrorMode } from '../server/workspaces'
 
 const experimentInput = z.object({ repoKey: z.string().min(1), file: z.string().min(1) })
@@ -27,10 +26,8 @@ export const listEvalExperimentsFn = createServerFn({ method: 'GET' }).handler((
   isServerMirrorMode() ? listSyncedExperiments() : listEvalExperiments(),
 )
 
-export const getEvalOverviewFn = createServerFn({ method: 'GET' }).handler(async () =>
-  isServerMirrorMode()
-    ? (await listSyncedResults()).map((r) => ({ ref: r.ref, overview: experimentOverview(r), problem: null }))
-    : getEvalOverview(),
+export const getEvalOverviewFn = createServerFn({ method: 'GET' }).handler(() =>
+  isServerMirrorMode() ? getSyncedOverview() : getEvalOverview(),
 )
 
 export const getEvalExperimentResultsFn = createServerFn({ method: 'GET' })
