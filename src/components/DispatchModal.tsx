@@ -2,13 +2,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   Bot,
+  CircleDot,
   Cpu,
   Download,
   FolderGit2,
   GitBranch,
+  GitPullRequest,
   Loader2,
   Network,
   Play,
+  Scale,
   Server,
   Settings,
   X,
@@ -21,16 +24,21 @@ import {
   dispatchT3TaskFn,
   getRunners,
 } from '../functions/runners'
-import { cn } from '../lib/utils'
-import type {
-  AgentRunRecord,
-  DispatchDraft,
-  RunnerSummary,
-  T3ProjectInfo,
+import {
+  applyDispatchOptionsToPrompt,
+  isRemoteDispatchTarget,
+  type AgentRunRecord,
+  type DispatchDeliveryMode,
+  type DispatchDraft,
+  type DispatchSyncStrategy,
+  type RunnerSummary,
+  type T3ProjectInfo,
 } from '../lib/runner-types'
+import { cn } from '../lib/utils'
 
 interface DispatchModalProps {
   draft: DispatchDraft | null
+  isServerMirror?: boolean
   onClose: () => void
   onOpenRunnersSettings: () => void
   onLaunched: (run: AgentRunRecord) => void
@@ -55,6 +63,7 @@ function guessMatchingProject(
 
 export function DispatchModal({
   draft,
+  isServerMirror = false,
   onClose,
   onOpenRunnersSettings,
   onLaunched,
@@ -64,6 +73,9 @@ export function DispatchModal({
   const [title, setTitle] = useState('')
   const [prompt, setPrompt] = useState('')
   const [acpCwd, setAcpCwd] = useState('')
+  const [syncStrategy, setSyncStrategy] = useState<DispatchSyncStrategy>('triage')
+  const [deliveryMode, setDeliveryMode] = useState<DispatchDeliveryMode>('local')
+  const [deliveryTouched, setDeliveryTouched] = useState(false)
 
   // T3-specific selection state
   const [t3EnvId, setT3EnvId] = useState<string>('')
@@ -86,17 +98,30 @@ export function DispatchModal({
   })
 
   const runners: RunnerSummary[] = (runnersQuery.data ?? []).filter((r) => r.enabled)
+  const hasSyncStrategy = draft?.kind === 'sync' || draft?.kind === 'deps'
 
   useEffect(() => {
     if (!draft) return
+    const initialStrategy: DispatchSyncStrategy | null =
+      draft.kind === 'sync' || draft.kind === 'deps' ? 'triage' : null
+    const initialDelivery: DispatchDeliveryMode = isServerMirror ? 'draft-pr' : 'local'
     setTitle(draft.title)
-    setPrompt(draft.prompt)
+    setSyncStrategy('triage')
+    setDeliveryMode(initialDelivery)
+    setDeliveryTouched(false)
+    setPrompt(
+      applyDispatchOptionsToPrompt(draft.prompt, {
+        kind: draft.kind,
+        strategy: initialStrategy,
+        delivery: initialDelivery,
+      }),
+    )
     setAcpCwd(draft.localPath ?? '')
     setClonePanelOpen(false)
     setCloneDestPath(draft.localPath ?? `~/dev/oss/${draft.repoKey}`)
     setCloneSkipGit(Boolean(draft.localPath))
     setError(null)
-  }, [draft])
+  }, [draft, isServerMirror])
 
   useEffect(() => {
     if (!draft || runners.length === 0) return
@@ -134,6 +159,32 @@ export function DispatchModal({
       t3Discovery.environments.find((e) => e.online) ?? t3Discovery.environments[0]
     setT3EnvId(firstOnline.environmentId)
   }, [t3Discovery, t3EnvId])
+
+  const activeT3Env = useMemo(
+    () => t3Discovery?.environments.find((e) => e.environmentId === t3EnvId) ?? null,
+    [t3Discovery, t3EnvId],
+  )
+
+  const isRemoteTarget = isRemoteDispatchTarget({
+    isServerMirror,
+    runner: selectedRunner,
+    t3Env: selectedRunner?.kind === 't3' ? activeT3Env : null,
+  })
+
+  // Auto-select Draft PR for remote runners / machines (e.g. phil65.cloud) until the user overrides
+  useEffect(() => {
+    if (!draft || deliveryTouched) return
+    const autoDelivery: DispatchDeliveryMode = isRemoteTarget ? 'draft-pr' : 'local'
+    if (deliveryMode === autoDelivery) return
+    setDeliveryMode(autoDelivery)
+    setPrompt((prev) =>
+      applyDispatchOptionsToPrompt(prev, {
+        kind: draft.kind,
+        strategy: hasSyncStrategy ? syncStrategy : null,
+        delivery: autoDelivery,
+      }),
+    )
+  }, [draft, deliveryTouched, isRemoteTarget, deliveryMode, hasSyncStrategy, syncStrategy])
 
   const envProjects = useMemo(
     () => (t3EnvId && t3Discovery ? t3Discovery.projectsByEnv[t3EnvId] ?? [] : []),
@@ -675,6 +726,120 @@ export function DispatchModal({
               )}
             </>
           )}
+
+          {/* Sync Strategy & Delivery controls */}
+          <div className="space-y-3 rounded-xl border border-white/8 bg-[#111622]/70 p-3.5">
+            {hasSyncStrategy && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Sync Strategy
+                  </label>
+                  <span className="text-[10px] text-slate-500">
+                    {syncStrategy === 'triage'
+                      ? 'Safe bumps → code/PR · breaking/major → GitHub issue'
+                      : syncStrategy === 'implement-all'
+                        ? 'Attempt full upgrade end-to-end'
+                        : 'Read-only analysis · opens/updates GitHub issue only'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['triage', 'Triage', Scale],
+                      ['implement-all', 'Implement All', Play],
+                      ['issue-only', 'Issue Only', CircleDot],
+                    ] as const
+                  ).map(([val, lbl, Icon]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => {
+                        setSyncStrategy(val)
+                        setPrompt((prev) =>
+                          applyDispatchOptionsToPrompt(prev, {
+                            kind: draft.kind,
+                            strategy: val,
+                            delivery: deliveryMode,
+                          }),
+                        )
+                      }}
+                      className={cn(
+                        'flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition',
+                        syncStrategy === val
+                          ? 'border-amber-400/50 bg-amber-500/15 text-amber-100'
+                          : 'border-white/8 bg-[#0b0e14] text-slate-400 hover:border-white/15 hover:text-slate-200',
+                      )}
+                    >
+                      <Icon className="h-3 w-3 shrink-0" />
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Delivery
+                </label>
+                <span className="text-[10px] text-slate-500">
+                  {hasSyncStrategy && syncStrategy === 'issue-only'
+                    ? 'Read-only — no branch or PR created'
+                    : !deliveryTouched
+                      ? isRemoteTarget
+                        ? 'auto: remote target → Draft PR'
+                        : 'auto: local target → keep local'
+                      : deliveryMode === 'local'
+                        ? 'Leave changes in local working tree / worktree'
+                        : deliveryMode === 'draft-pr'
+                          ? 'Commit on branch, push & open Draft PR'
+                          : 'Commit on branch, push & open Ready PR'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['local', 'Local Only', GitBranch],
+                    ['draft-pr', 'Draft PR', GitPullRequest],
+                    ['pr', 'Ready PR', GitPullRequest],
+                  ] as const
+                ).map(([val, lbl, Icon]) => {
+                  const disabled = Boolean(hasSyncStrategy && syncStrategy === 'issue-only')
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        setDeliveryTouched(true)
+                        setDeliveryMode(val)
+                        setPrompt((prev) =>
+                          applyDispatchOptionsToPrompt(prev, {
+                            kind: draft.kind,
+                            strategy: hasSyncStrategy ? syncStrategy : null,
+                            delivery: val,
+                          }),
+                        )
+                      }}
+                      className={cn(
+                        'flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition',
+                        disabled
+                          ? 'cursor-not-allowed border-white/5 bg-[#0b0e14]/50 text-slate-600 opacity-50'
+                          : deliveryMode === val
+                            ? 'border-sky-400/50 bg-sky-500/15 text-sky-100'
+                            : 'border-white/8 bg-[#0b0e14] text-slate-400 hover:border-white/15 hover:text-slate-200',
+                      )}
+                    >
+                      <Icon className="h-3 w-3 shrink-0" />
+                      {lbl}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
 
           {/* Title & Prompt */}
           <div>

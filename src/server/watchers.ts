@@ -72,6 +72,17 @@ function getByDotPath(obj: unknown, dotPath: string): unknown {
   return cur
 }
 
+function describePinSource(item: WatchItem): string | null {
+  if (item.type === 'http-schema' && item.pin_sha256) return '.repodeck.toml (pin_sha256)'
+  if (item.pin) return '.repodeck.toml (pin)'
+  if (item.pin_file) return item.pin_file
+  if (item.pin_toml) return item.pin_toml
+  if (item.pin_json) return item.pin_json
+  if (item.pin_regex) return `${item.pin_regex.file} (regex)`
+  if (item.type === 'manual' && item.last_checked) return '.repodeck.toml (last_checked)'
+  return null
+}
+
 async function resolvePin(
   repoPath: string,
   item: WatchItem,
@@ -424,6 +435,7 @@ async function runWatchCheck(
     source: 'manifest',
     type: item.type,
     pinned,
+    pinSource: describePinSource(item),
     upstreamUrl: item.url ?? null,
     diffUrl: null,
     code: item.code ?? [],
@@ -794,7 +806,7 @@ async function saveTaskRun(record: TaskRunRecord): Promise<void> {
   })
 }
 
-const WATCHERS_CACHE_KEY = 'watchers_snapshot_v2'
+const WATCHERS_CACHE_KEY = 'watchers_snapshot_v3'
 let inFlightWatchers: Promise<WatchersSnapshot> | null = null
 
 async function withLatestTaskRuns(snapshot: WatchersSnapshot): Promise<WatchersSnapshot> {
@@ -934,6 +946,7 @@ async function computeWatchersSnapshot(options?: {
         type: 'copier-template',
         status: !copierLatestTag ? 'unknown' : drifted ? 'drifted' : 'ok',
         pinned: copier.commit,
+        pinSource: '.copier-answers.yml (_commit)',
         latest: copierLatestTag,
         summary: drifted
           ? `Template behind: ${copier.commit} → ${copierLatestTag}`
@@ -963,6 +976,7 @@ async function computeWatchersSnapshot(options?: {
         type: 'agents-spec',
         status: 'unconfigured',
         pinned: spec.targets || null,
+        pinSource: 'AGENTS.md',
         latest: null,
         summary: spec.updateCheck
           ? `AGENTS.md spec · check: ${spec.updateCheck}`

@@ -972,6 +972,7 @@ function DashboardPage() {
       />
       <DispatchModal
         draft={dispatchDraft}
+        isServerMirror={isServerMirror}
         onClose={() => setDispatchDraft(null)}
         onOpenRunnersSettings={() => setRunnersOpen(true)}
         onLaunched={(run) => {

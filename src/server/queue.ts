@@ -213,10 +213,17 @@ export async function buildSuggestedCandidates(
   if (watchersSnap) {
     for (const w of watchersSnap.watchers) {
       if (w.status !== 'drifted' && w.status !== 'overdue') continue
-      const task = watchersSnap.tasks.find(
-        (t) => t.repoKey === w.repoKey && t.watch === w.id.split('::')[1],
+      const linkedTasks = watchersSnap.tasks.filter(
+        (t) =>
+          t.repoKey === w.repoKey &&
+          (w.linkedTaskIds.includes(t.id) ||
+            t.watch?.toLowerCase() === w.name.toLowerCase()),
       )
-      const draft = buildWatcherDispatchDraft(w, task ?? null, task?.localPath ?? null)
+      const task = linkedTasks.find((t) => t.kind === 'sync') ?? linkedTasks[0] ?? null
+      const verifyCmds = linkedTasks.filter((t) => Boolean(t.cmd)).map((t) => t.cmd!)
+      const draft = buildWatcherDispatchDraft(w, task, task?.localPath ?? null, null, {
+        verifyCmds,
+      })
       const dedupeKey = `watcher:${w.id}:${w.latest ?? 'latest'}`
       const versionInfo =
         w.pinned && w.latest ? `${w.pinned} → ${w.latest}` : (w.summary ?? 'upstream behind')

@@ -541,6 +541,12 @@ export function QuotaQueueView({
       watcherId: item.watcherId ?? null,
       taskId: item.taskId ?? null,
       queueItemId: item.id,
+      kind:
+        item.source === 'watcher'
+          ? 'sync'
+          : item.source === 'deps'
+            ? 'deps'
+            : 'repo',
       title: item.title,
       prompt: item.prompt,
     })

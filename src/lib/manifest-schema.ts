@@ -195,6 +195,8 @@ export interface WatchCheckResult {
   type: WatchItem['type'] | 'copier-template' | 'agents-spec'
   status: WatchStatus
   pinned: string | null
+  /** Human-readable pin location (e.g. `schema/v1/VERSION`, `.repodeck.toml (pin)`). */
+  pinSource?: string | null
   latest: string | null
   summary: string
   upstreamUrl: string | null

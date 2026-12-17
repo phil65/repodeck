@@ -414,6 +414,7 @@ export function DepsView({
                           )
                           onDispatch({
                             ...base,
+                            kind: 'deps',
                             title: `Update ${entries.length} outdated dep(s) in ${repo.key}`,
                             prompt: `Update outdated direct dependencies in \`${repo.fullName}\`, run the test suite & typechecks, and verify nothing breaks:\n\n${depLines}`,
                           })

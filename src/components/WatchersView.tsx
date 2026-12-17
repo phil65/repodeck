@@ -17,6 +17,7 @@ import {
 import { useMemo, useState } from 'react'
 import { getWatchersSnapshot, runRepoTask } from '../functions/watchers'
 import {
+  applyDispatchOptionsToPrompt,
   buildTaskDispatchDraft,
   buildWatcherDispatchDraft,
   type AgentRunRecord,
@@ -36,24 +37,16 @@ import type { RepoRecord } from '../lib/types'
 type SourceFilter = 'all' | 'manifest' | 'copier' | 'agents-md'
 type StatusFilter = 'all' | 'actionable' | 'ok' | 'unconfigured'
 
-function buildAgentSyncBrief(watch: WatchCheckResult, task?: ResolvedTask | null): string {
-  const lines = [
-    `# Upstream Sync Brief: ${watch.repoKey} — ${watch.name}`,
-    '',
-    `- **Repo**: \`${watch.repoFullName}\``,
-    `- **Spec / Upstream**: ${watch.name} (\`${watch.type}\`)`,
-    watch.pinned ? `- **Current pin**: \`${watch.pinned}\`` : null,
-    watch.latest ? `- **Latest upstream**: \`${watch.latest}\`` : null,
-    watch.diffUrl ? `- **Diff**: ${watch.diffUrl}` : null,
-    watch.upstreamUrl ? `- **Upstream URL**: ${watch.upstreamUrl}` : null,
-    watch.code.length > 0 ? `- **Code paths**: ${watch.code.map((c) => `\`${c}\``).join(', ')}` : null,
-    watch.playbook ? `- **Playbook**: \`${watch.playbook}\`` : null,
-    '',
-    task?.prompt
-      ? `## Task\n${task.prompt}`
-      : `## Task\nReview the upstream changes for **${watch.name}**, update \`${watch.repoKey}\` to \`${watch.latest ?? 'latest'}\`, run the test suite, and update the pin / \`AGENTS.md\`.`,
-  ]
-  return lines.filter((l): l is string => l !== null).join('\n')
+function buildAgentSyncBrief(
+  watch: WatchCheckResult,
+  task?: ResolvedTask | null,
+  verifyCmds?: string[],
+): string {
+  const draft = buildWatcherDispatchDraft(watch, task, null, null, { verifyCmds })
+  return applyDispatchOptionsToPrompt(draft.prompt, {
+    kind: 'sync',
+    strategy: 'triage',
+  })
 }
 
 export function WatchStatusPill({ status }: { status: WatchCheckResult['status'] }) {
@@ -504,12 +497,17 @@ export function WatchersView({
           <div className="divide-y divide-white/6 overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
             {filteredWatchers.map((w) => {
               const repo = repoByKey.get(w.repoKey)
-              const linkedTask =
+              const linkedTasks =
                 w.linkedTaskIds.length > 0
-                  ? filteredTasks.find(
-                      (t) => t.repoKey === w.repoKey && t.id === w.linkedTaskIds[0],
+                  ? (snapshot?.tasks ?? []).filter(
+                      (t) => t.repoKey === w.repoKey && w.linkedTaskIds.includes(t.id),
                     )
-                  : null
+                  : []
+              const linkedTask =
+                linkedTasks.find((t) => t.kind === 'sync') ?? linkedTasks[0] ?? null
+              const verifyCmds = linkedTasks
+                .filter((t) => Boolean(t.cmd))
+                .map((t) => t.cmd!)
               return (
                 <div
                   key={w.id}
@@ -589,6 +587,7 @@ export function WatchersView({
                                 linkedTask,
                                 isServerMirror ? null : (repo?.local?.localPath ?? null),
                                 repo?.url ?? null,
+                                { verifyCmds },
                               ),
                             )
                           }
@@ -600,7 +599,7 @@ export function WatchersView({
                         </button>
                         <button
                           type="button"
-                          onClick={() => copyBrief(w.id, buildAgentSyncBrief(w, linkedTask))}
+                          onClick={() => copyBrief(w.id, buildAgentSyncBrief(w, linkedTask, verifyCmds))}
                           title="Copy agent sync brief to clipboard"
                           className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:border-white/20 hover:text-white"
                         >
