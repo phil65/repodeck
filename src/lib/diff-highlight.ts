@@ -111,6 +111,19 @@ export function highlightCodeLine(line: string, lang: string): string {
   }
 }
 
+/** Highlights a fenced code block for `acp-web/ui`'s `createMarkdownView` (`null` -> plain text). */
+export function highlightCodeBlock(code: string, language: string): string | null {
+  const key = language.trim().toLowerCase()
+  const resolved = EXT_TO_LANG[key] ?? key
+  if (!resolved || resolved === 'plaintext' || code.length > 50_000) return null
+  if (!hljs.getLanguage(resolved)) return null
+  try {
+    return hljs.highlight(code, { language: resolved, ignoreIllegals: true }).value
+  } catch {
+    return null
+  }
+}
+
 export interface WordDiffSpan {
   text: string
   changed: boolean

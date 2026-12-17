@@ -1,16 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AcpClient,
   createHttpSseTransport,
   createWebSocketTransport,
-  type AcpUiMessage,
   type CreateElicitationRequest,
   type CreateElicitationResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
-  type SessionUpdate,
+  type ToolCallDiff,
 } from 'acp-web'
 import { useAcpSession } from 'acp-web/react'
+import { createMarkdownView, renderDiffView, type MarkdownView } from 'acp-web/ui'
 import {
   AlertTriangle,
   Bot,
@@ -53,6 +52,7 @@ import {
   isUrlElicitation,
   observeElicitationComplete,
 } from '../lib/acp-elicitation'
+import { highlightCodeBlock } from '../lib/diff-highlight'
 import { cn, formatRelativeTime } from '../lib/utils'
 import type {
   AcpRunnerSummary,
@@ -534,90 +534,41 @@ export function RunStatusBadge({ status }: { status: AgentRunStatus }) {
 }
 
 // ---------------------------------------------------------------------------
-// Live ACP Run View (powered by `acp-web` + `acp-web/react`)
+// Live ACP Run View (powered by `acp-web` + `acp-web/react` + `acp-web/ui`)
 // ---------------------------------------------------------------------------
 
-function foldSessionUpdate(prev: AcpUiMessage[], update: SessionUpdate): AcpUiMessage[] {
-  const next = prev.slice()
-  const ensureAssistant = (): AcpUiMessage => {
-    const last = next[next.length - 1]
-    if (last && last.role === 'assistant') {
-      const clone = { ...last, toolCalls: last.toolCalls.slice() }
-      next[next.length - 1] = clone
-      return clone
+function AcpMarkdownMessage({ text, streaming }: { text: string; streaming: boolean }) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const viewRef = useRef<MarkdownView | null>(null)
+
+  useEffect(() => {
+    const el = hostRef.current
+    if (!el) return
+    const view = createMarkdownView(el, { highlightCode: highlightCodeBlock })
+    viewRef.current = view
+    return () => {
+      view.dispose()
+      viewRef.current = null
     }
-    const created: AcpUiMessage = {
-      id: `resumed-asst-${next.length}`,
-      role: 'assistant',
-      text: '',
-      thoughts: '',
-      toolCalls: [],
-      images: [],
-      createdAt: Date.now(),
-    }
-    next.push(created)
-    return created
-  }
+  }, [])
 
-  if (update.sessionUpdate === 'user_message_chunk') {
-    const chunk = update.content.type === 'text' ? update.content.text : ''
-    if (!chunk) return prev
-    const last = next[next.length - 1]
-    if (last && last.role === 'user') {
-      next[next.length - 1] = { ...last, text: last.text + chunk }
-    } else {
-      next.push({
-        id: `resumed-user-${next.length}`,
-        role: 'user',
-        text: chunk,
-        thoughts: '',
-        toolCalls: [],
-        images: [],
-        createdAt: Date.now(),
-      })
-    }
-    return next
-  }
+  useEffect(() => {
+    viewRef.current?.update(text, streaming)
+  }, [text, streaming])
 
-  if (update.sessionUpdate === 'agent_message_chunk') {
-    const chunk = update.content.type === 'text' ? update.content.text : ''
-    if (!chunk) return prev
-    const target = ensureAssistant()
-    target.text += chunk
-    return next
-  }
+  return <div ref={hostRef} className="acp-md text-xs leading-relaxed text-slate-200" />
+}
 
-  if (update.sessionUpdate === 'agent_thought_chunk') {
-    const chunk = update.content.type === 'text' ? update.content.text : ''
-    if (!chunk) return prev
-    const target = ensureAssistant()
-    target.thoughts += chunk
-    return next
-  }
+function AcpDiffBlock({ diff }: { diff: ToolCallDiff }) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
 
-  if (update.sessionUpdate === 'tool_call_update') {
-    const target = ensureAssistant()
-    const idx = target.toolCalls.findIndex((t) => t.toolCallId === update.toolCallId)
-    if (idx >= 0) {
-      target.toolCalls[idx] = {
-        ...target.toolCalls[idx],
-        title: update.title ?? target.toolCalls[idx].title,
-        status: update.status ?? target.toolCalls[idx].status,
-      }
-    } else {
-      target.toolCalls.push({
-        toolCallId: update.toolCallId,
-        name: update.name ?? null,
-        title: update.title ?? update.name ?? update.toolCallId,
-        kind: update.kind ?? null,
-        status: update.status ?? 'in_progress',
-        content: [],
-      })
-    }
-    return next
-  }
+  useEffect(() => {
+    const el = hostRef.current
+    if (!el) return
+    renderDiffView(diff, el)
+  }, [diff])
 
-  return prev
+  return <div ref={hostRef} className="acp-diff" />
 }
 
 function deriveAcpTurnStatus(
@@ -642,22 +593,19 @@ function AcpRunSessionView({
   const [pendingPerms, setPendingPerms] = useState<PendingPermission[]>([])
   const [pendingElicits, setPendingElicits] = useState<PendingElicitation[]>([])
   const [openThoughts, setOpenThoughts] = useState<Record<string, boolean>>({})
-  const [resumedState, setResumedState] = useState<{
-    status: 'idle' | 'connecting' | 'ready' | 'streaming' | 'error'
-    messages: AcpUiMessage[]
-    error: string | null
-  }>({ status: 'idle', messages: [], error: null })
-  const resumedClientRef = useRef<AcpClient | null>(null)
-  const resumedMessagesRef = useRef<AcpUiMessage[]>([])
+  const [resumedSession, setResumedSession] = useState(false)
   const autoResumedForRef = useRef<Set<string>>(new Set())
   const sentInitialForRunRef = useRef<Set<string>>(new Set())
   const cancelledByUserRef = useRef(false)
   const mountedRunIdRef = useRef(run.id)
+  const prevStatusRef = useRef<string>('idle')
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     mountedRunIdRef.current = run.id
     cancelledByUserRef.current = false
+    setResumedSession(false)
+    prevStatusRef.current = 'idle'
     return () => {
       mountedRunIdRef.current = ''
     }
@@ -814,112 +762,57 @@ function AcpRunSessionView({
     })()
   }, [run.id, run.status, run.prompt, runner, acp, queryClient])
 
+  const persistRunIdle = useCallback(() => {
+    if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
+    const snap = acp.store.getSnapshot()
+    const lastAssistant = [...snap.messages].reverse().find((m) => m.role === 'assistant')
+    const finalStatus = deriveAcpTurnStatus(
+      lastAssistant?.stopReason,
+      snap.error,
+      cancelledByUserRef.current,
+    )
+    cancelledByUserRef.current = false
+    void updateAgentRunFn({
+      data: {
+        id: run.id,
+        status: finalStatus,
+        lastMessagePreview: lastAssistant?.text.slice(0, 220) ?? null,
+        error: snap.error ?? null,
+      },
+    }).then(() => queryClient.invalidateQueries({ queryKey: ['agent-runs'] }))
+  }, [acp.store, run.id, queryClient])
+
   const handleResumeDetached = useCallback(async () => {
     if (!runner || !run.acpSessionId) return
-    resumedClientRef.current?.dispose()
-    resumedMessagesRef.current = []
-    setResumedState({ status: 'connecting', messages: [], error: null })
+    setResumedSession(true)
     try {
-      const client = new AcpClient(createRawTransport(), {
-        clientInfo: { name: 'repodeck', version: '0.1.0' },
-        onPermissionRequest: handlePermissionRequest,
-        onElicitationRequest: handleElicitationRequest,
-      })
-      client.onElicitationComplete((n) => handleElicitationComplete(n.elicitationId))
-      client.onQuotaStatus((snap) => {
-        const key = JSON.stringify(snap.pools)
-        if (key === lastRecordedQuotaRef.current) return
-        lastRecordedQuotaRef.current = key
-        void recordLiveQuotaFn({
-          data: {
-            runnerId: runner.id,
-            pools: snap.pools,
-            agentName: client.agentInfo?.name ?? null,
-            agentVersion: client.agentInfo?.version ?? null,
-          },
-        })
-          .then(() => queryClient.invalidateQueries({ queryKey: ['quota-overview'] }))
-          .catch(() => {})
-      })
-      resumedClientRef.current = client
-      let sawRunningState = false
-      const persistResumedIdle = (msgs: AcpUiMessage[]) => {
-        if (mountedRunIdRef.current !== run.id) return
-        const lastAssistant = [...msgs].reverse().find((m) => m.role === 'assistant')
-        const finalStatus = deriveAcpTurnStatus(
-          lastAssistant?.stopReason,
-          null,
-          cancelledByUserRef.current,
-        )
-        cancelledByUserRef.current = false
-        void updateAgentRunFn({
-          data: {
-            id: run.id,
-            status: finalStatus,
-            lastMessagePreview: lastAssistant?.text.slice(0, 220) ?? null,
-            error: null,
-          },
-        }).then(() => queryClient.invalidateQueries({ queryKey: ['agent-runs'] }))
+      await acp.resume(run.acpSessionId, { replayFrom: { type: 'start' } })
+      if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
+      // If the replayed session is already idle after reload, sync the stored run status too.
+      if (
+        acp.store.getSnapshot().status === 'ready' &&
+        (run.status === 'running' || run.status === 'waiting')
+      ) {
+        persistRunIdle()
       }
-      client.onUpdate((notif) => {
-        if (notif.sessionId !== run.acpSessionId) return
-        const nextMsgs = foldSessionUpdate(resumedMessagesRef.current, notif.update)
-        resumedMessagesRef.current = nextMsgs
-        const isIdleUpdate =
-          notif.update.sessionUpdate === 'state_update' && notif.update.state === 'idle'
-        const isRunningUpdate =
-          notif.update.sessionUpdate === 'state_update' && notif.update.state === 'running'
-        if (isRunningUpdate) sawRunningState = true
-        setResumedState((prev) => ({
-          ...prev,
-          status: isIdleUpdate ? 'ready' : isRunningUpdate ? 'streaming' : prev.status,
-          messages: nextMsgs,
-        }))
-        if (isIdleUpdate) {
-          persistResumedIdle(nextMsgs)
-        }
-      })
-      await client.initialize()
-      await client.resumeSession({
-        sessionId: run.acpSessionId,
-        cwd: run.acpCwd ?? '/',
-        replayFrom: { type: 'start' },
-      })
-      setResumedState((prev) => ({
-        ...prev,
-        status: prev.status === 'connecting' ? 'ready' : prev.status,
-      }))
-      // If the replayed session is already idle after reload, sync the stored run status too
-      if (!sawRunningState && (run.status === 'running' || run.status === 'waiting')) {
-        persistResumedIdle(resumedMessagesRef.current)
-      }
-    } catch (err) {
-      setResumedState((prev) => ({
-        ...prev,
-        status: 'error',
-        error: err instanceof Error ? err.message : String(err),
-      }))
+    } catch {
+      // Failure is captured on `acp.error` / `acp.status === 'error'`.
     }
-  }, [
-    runner,
-    run.id,
-    run.status,
-    run.acpSessionId,
-    run.acpCwd,
-    createRawTransport,
-    handlePermissionRequest,
-    handleElicitationRequest,
-    handleElicitationComplete,
-    queryClient,
-  ])
+  }, [runner, run.id, run.status, run.acpSessionId, acp, persistRunIdle])
 
-  // Dispose resumed ACP client when switching runs or unmounting
+  // Sync persisted run status when a resumed in-flight turn finishes (`streaming` -> `ready`).
   useEffect(() => {
-    return () => {
-      resumedClientRef.current?.dispose()
-      resumedClientRef.current = null
+    const prev = prevStatusRef.current
+    prevStatusRef.current = acp.status
+    if (
+      resumedSession &&
+      prev === 'streaming' &&
+      acp.status === 'ready' &&
+      (run.status === 'running' || run.status === 'waiting')
+    ) {
+      persistRunIdle()
     }
-  }, [run.id])
+  }, [resumedSession, acp.status, run.status, persistRunIdle])
 
   // Auto-resume detached ACP sessions that were running/waiting across a page reload
   useEffect(() => {
@@ -933,17 +826,12 @@ function AcpRunSessionView({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [acp.messages, resumedState.messages, pendingPerms.length, pendingElicits.length])
+  }, [acp.messages, pendingPerms.length, pendingElicits.length])
 
   const modelOption = useMemo(
     () => acp.configOptions.find((o) => o.configId === 'model' || o.category === 'model'),
     [acp.configOptions],
   )
-
-  const usingResumed = Boolean(resumedClientRef.current && resumedState.status !== 'idle')
-  const displayMessages = usingResumed ? resumedState.messages : acp.messages
-  const effectiveStatus = usingResumed ? resumedState.status : acp.status
-  const effectiveError = usingResumed ? resumedState.error : acp.error
 
   const handleSendFollowUp = async (delivery?: 'steer' | 'queue') => {
     const text = followUp.trim()
@@ -953,45 +841,6 @@ function AcpRunSessionView({
       cancelledByUserRef.current = false
       await updateAgentRunFn({ data: { id: run.id, status: 'running', error: null } })
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
-      if (usingResumed && resumedClientRef.current && run.acpSessionId) {
-        const userMsg: AcpUiMessage = {
-          id: `resumed-user-${Date.now()}`,
-          role: 'user',
-          text,
-          thoughts: '',
-          toolCalls: [],
-          images: [],
-          createdAt: Date.now(),
-        }
-        resumedMessagesRef.current = [...resumedMessagesRef.current, userMsg]
-        setResumedState((prev) => ({
-          ...prev,
-          status: 'streaming',
-          error: null,
-          messages: [...prev.messages, userMsg],
-        }))
-        const turn = await resumedClientRef.current.prompt(run.acpSessionId, text, {
-          delivery,
-        })
-        if (mountedRunIdRef.current !== run.id) return
-        const finalStatus = deriveAcpTurnStatus(
-          turn.stopReason,
-          null,
-          cancelledByUserRef.current,
-        )
-        cancelledByUserRef.current = false
-        setResumedState((prev) => ({ ...prev, status: 'ready' }))
-        await updateAgentRunFn({
-          data: {
-            id: run.id,
-            status: finalStatus,
-            lastMessagePreview: turn.text.slice(0, 220) || null,
-            error: null,
-          },
-        })
-        queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
-        return
-      }
       await acp.store.send(text, delivery ? { delivery } : undefined)
       if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
       const snap = acp.store.getSnapshot()
@@ -1014,9 +863,6 @@ function AcpRunSessionView({
     } catch (err) {
       if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
       const msg = err instanceof Error ? err.message : String(err)
-      if (usingResumed) {
-        setResumedState((prev) => ({ ...prev, status: 'error', error: msg }))
-      }
       await updateAgentRunFn({
         data: {
           id: run.id,
@@ -1037,7 +883,7 @@ function AcpRunSessionView({
     )
   }
 
-  const isBusy = effectiveStatus === 'streaming' || effectiveStatus === 'connecting'
+  const isBusy = acp.status === 'streaming' || acp.status === 'connecting'
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1051,16 +897,16 @@ function AcpRunSessionView({
           <span
             className={cn(
               'rounded px-1.5 py-0.5 font-mono text-[10px]',
-              effectiveStatus === 'streaming'
+              acp.status === 'streaming'
                 ? 'bg-sky-500/20 text-sky-200'
-                : effectiveStatus === 'ready'
+                : acp.status === 'ready'
                   ? 'bg-emerald-500/15 text-emerald-300'
-                  : effectiveStatus === 'error'
+                  : acp.status === 'error'
                     ? 'bg-rose-500/20 text-rose-300'
                     : 'bg-white/6 text-slate-400',
             )}
           >
-            {usingResumed ? `resumed · ${effectiveStatus}` : effectiveStatus}
+            {resumedSession ? `resumed · ${acp.status}` : acp.status}
           </span>
           {acp.agentInfo && (
             <span className="font-mono text-[10px] text-slate-400">
@@ -1101,7 +947,7 @@ function AcpRunSessionView({
             </select>
           )}
 
-          {effectiveStatus === 'idle' && run.acpSessionId && (
+          {acp.status === 'idle' && run.acpSessionId && (
             <button
               type="button"
               onClick={() => void handleResumeDetached()}
@@ -1110,7 +956,7 @@ function AcpRunSessionView({
               Resume Session
             </button>
           )}
-          {effectiveStatus === 'idle' && !run.acpSessionId && (
+          {acp.status === 'idle' && !run.acpSessionId && (
             <button
               type="button"
               onClick={() => void acp.connect()}
@@ -1124,11 +970,7 @@ function AcpRunSessionView({
               type="button"
               onClick={() => {
                 cancelledByUserRef.current = true
-                if (usingResumed && resumedClientRef.current && run.acpSessionId) {
-                  void resumedClientRef.current.cancel(run.acpSessionId)
-                } else {
-                  void acp.cancel()
-                }
+                void acp.cancel()
               }}
               className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-200 hover:bg-rose-500/25"
             >
@@ -1141,13 +983,13 @@ function AcpRunSessionView({
 
       {/* Transcript stream */}
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-        {displayMessages.length === 0 && !effectiveError && (
+        {acp.messages.length === 0 && !acp.error && (
           <div className="rounded-xl border border-white/8 bg-[#111622] p-3.5 text-xs text-slate-400">
             <div className="font-semibold text-slate-200">Initial Task Prompt</div>
             <pre className="mt-2 whitespace-pre-wrap font-mono text-[11px] text-slate-400">
               {run.prompt}
             </pre>
-            {effectiveStatus === 'idle' && (
+            {acp.status === 'idle' && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {run.acpSessionId && (
                   <button
@@ -1172,7 +1014,7 @@ function AcpRunSessionView({
           </div>
         )}
 
-        {displayMessages.map((msg) => (
+        {acp.messages.map((msg, msgIdx) => (
           <div
             key={msg.id}
             className={cn(
@@ -1245,25 +1087,10 @@ function AcpRunSessionView({
                       </span>
                     </div>
                     {tc.diffs && tc.diffs.length > 0 && (
-                      <div className="mt-1.5 space-y-1">
-                        {tc.diffs.map((d, i) => {
-                          const paths = d.changes
-                            .map((c) => c.toPath ?? c.fromPath)
-                            .filter((p): p is string => Boolean(p))
-                          return (
-                            <div
-                              key={`${tc.toolCallId}-diff-${i}`}
-                              className="rounded bg-white/5 px-2 py-1 font-mono text-[10px] text-amber-200"
-                            >
-                              <div>diff: {paths.length > 0 ? paths.join(', ') : 'patch'}</div>
-                              {d.patch?.content && (
-                                <pre className="mt-1 max-h-36 overflow-auto whitespace-pre-wrap text-[10px] text-slate-300">
-                                  {d.patch.content.slice(0, 1200)}
-                                </pre>
-                              )}
-                            </div>
-                          )
-                        })}
+                      <div className="mt-1.5 space-y-1.5">
+                        {tc.diffs.map((d, i) => (
+                          <AcpDiffBlock key={`${tc.toolCallId}-diff-${i}`} diff={d} />
+                        ))}
                       </div>
                     )}
                   </div>
@@ -1271,11 +1098,17 @@ function AcpRunSessionView({
               </div>
             )}
 
-            {msg.text && (
-              <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-slate-200">
-                {msg.text}
-              </pre>
-            )}
+            {msg.text &&
+              (msg.role === 'assistant' ? (
+                <AcpMarkdownMessage
+                  text={msg.text}
+                  streaming={acp.status === 'streaming' && msgIdx === acp.messages.length - 1}
+                />
+              ) : (
+                <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-slate-100">
+                  {msg.text}
+                </pre>
+              ))}
           </div>
         ))}
 
@@ -1352,9 +1185,9 @@ function AcpRunSessionView({
           </div>
         )}
 
-        {(effectiveError || run.error) && (
+        {(acp.error || run.error) && (
           <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
-            {effectiveError ?? run.error}
+            {acp.error ?? run.error}
           </div>
         )}
 

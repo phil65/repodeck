@@ -55,66 +55,333 @@
   display: none !important;
 }
 
-/* Git Diff syntax highlighting (GitHub Dark / Tokyo Night inspired) */
-.git-diff-code .hljs-comment,
-.git-diff-code .hljs-quote {
+/* Git Diff & ACP Markdown syntax highlighting (GitHub Dark / Tokyo Night inspired) */
+:is(.git-diff-code, .acp-md) .hljs-comment,
+:is(.git-diff-code, .acp-md) .hljs-quote {
   color: #6b7b93;
   font-style: italic;
 }
 
-.git-diff-code .hljs-keyword,
-.git-diff-code .hljs-selector-tag,
-.git-diff-code .hljs-subst,
-.git-diff-code .hljs-meta-keyword {
+:is(.git-diff-code, .acp-md) .hljs-keyword,
+:is(.git-diff-code, .acp-md) .hljs-selector-tag,
+:is(.git-diff-code, .acp-md) .hljs-subst,
+:is(.git-diff-code, .acp-md) .hljs-meta-keyword {
   color: #f472b6;
 }
 
-.git-diff-code .hljs-string,
-.git-diff-code .hljs-doctag,
-.git-diff-code .hljs-regexp {
+:is(.git-diff-code, .acp-md) .hljs-string,
+:is(.git-diff-code, .acp-md) .hljs-doctag,
+:is(.git-diff-code, .acp-md) .hljs-regexp {
   color: #86efac;
 }
 
-.git-diff-code .hljs-title,
-.git-diff-code .hljs-section,
-.git-diff-code .hljs-selector-id {
+:is(.git-diff-code, .acp-md) .hljs-title,
+:is(.git-diff-code, .acp-md) .hljs-section,
+:is(.git-diff-code, .acp-md) .hljs-selector-id {
   color: #93c5fd;
 }
 
-.git-diff-code .hljs-type,
-.git-diff-code .hljs-built_in,
-.git-diff-code .hljs-class .hljs-title,
-.git-diff-code .hljs-title.class_ {
+:is(.git-diff-code, .acp-md) .hljs-type,
+:is(.git-diff-code, .acp-md) .hljs-built_in,
+:is(.git-diff-code, .acp-md) .hljs-class .hljs-title,
+:is(.git-diff-code, .acp-md) .hljs-title.class_ {
   color: #fcd34d;
 }
 
-.git-diff-code .hljs-number,
-.git-diff-code .hljs-literal,
-.git-diff-code .hljs-variable,
-.git-diff-code .hljs-template-variable,
-.git-diff-code .hljs-tag .hljs-attr,
-.git-diff-code .hljs-attr {
+:is(.git-diff-code, .acp-md) .hljs-number,
+:is(.git-diff-code, .acp-md) .hljs-literal,
+:is(.git-diff-code, .acp-md) .hljs-variable,
+:is(.git-diff-code, .acp-md) .hljs-template-variable,
+:is(.git-diff-code, .acp-md) .hljs-tag .hljs-attr,
+:is(.git-diff-code, .acp-md) .hljs-attr {
   color: #7dd3fc;
 }
 
-.git-diff-code .hljs-symbol,
-.git-diff-code .hljs-bullet,
-.git-diff-code .hljs-meta {
+:is(.git-diff-code, .acp-md) .hljs-symbol,
+:is(.git-diff-code, .acp-md) .hljs-bullet,
+:is(.git-diff-code, .acp-md) .hljs-meta {
   color: #c4b5fd;
 }
 
-.git-diff-code .hljs-property,
-.git-diff-code .hljs-attribute {
+:is(.git-diff-code, .acp-md) .hljs-property,
+:is(.git-diff-code, .acp-md) .hljs-attribute {
   color: #bae6fd;
 }
 
-.git-diff-code .hljs-tag,
-.git-diff-code .hljs-name {
+:is(.git-diff-code, .acp-md) .hljs-tag,
+:is(.git-diff-code, .acp-md) .hljs-name {
   color: #7dd3fc;
 }
 
-.git-diff-code .hljs-params {
+:is(.git-diff-code, .acp-md) .hljs-params {
   color: #fdba74;
+}
+
+/* ACP RunDrawer Markdown (`acp-web/ui` `createMarkdownView`) */
+.acp-md {
+  overflow-wrap: anywhere;
+}
+.acp-md[data-markdown-fallback] {
+  white-space: pre-wrap;
+}
+.acp-md > :first-child {
+  margin-top: 0;
+}
+.acp-md > :last-child {
+  margin-bottom: 0;
+}
+.acp-md p,
+.acp-md ul,
+.acp-md ol,
+.acp-md blockquote,
+.acp-md table,
+.acp-md [data-markdown="code-block"],
+.acp-md hr {
+  margin: 0 0 0.65em;
+}
+.acp-md h1,
+.acp-md h2,
+.acp-md h3,
+.acp-md h4,
+.acp-md h5,
+.acp-md h6 {
+  margin: 0.9em 0 0.4em;
+  line-height: 1.3;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+.acp-md h1 {
+  font-size: 1.25em;
+}
+.acp-md h2 {
+  font-size: 1.15em;
+}
+.acp-md h3 {
+  font-size: 1.05em;
+}
+.acp-md ul {
+  list-style: disc;
+  padding-left: 1.35em;
+}
+.acp-md ol {
+  list-style: decimal;
+  padding-left: 1.35em;
+}
+.acp-md li {
+  margin: 0.15em 0;
+}
+.acp-md a {
+  color: #7dd3fc;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.acp-md a:not([href]) {
+  color: inherit;
+  text-decoration: none;
+}
+.acp-md blockquote {
+  padding: 0 0 0 10px;
+  border-left: 3px solid rgba(255, 255, 255, 0.16);
+  color: #94a3b8;
+}
+.acp-md hr {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.acp-md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.92em;
+}
+.acp-md :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: #0b0e14;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+.acp-md table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.95em;
+  max-width: 100%;
+}
+.acp-md th,
+.acp-md td {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 4px 8px;
+  text-align: left;
+}
+.acp-md th {
+  background: rgba(255, 255, 255, 0.04);
+  font-weight: 600;
+}
+.acp-md [data-markdown="code-block"] {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: #0b0e14;
+  overflow: hidden;
+}
+.acp-md [data-markdown="code-header"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px 3px 10px;
+  font: 10.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #94a3b8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.acp-md [data-markdown="code-header"] button {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  color: #cbd5e1;
+  background: transparent;
+  cursor: pointer;
+}
+.acp-md [data-markdown="code-header"] button:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.acp-md pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.acp-md pre code {
+  font-size: inherit;
+  white-space: pre;
+}
+.acp-md [data-markdown-incomplete] {
+  opacity: 0.85;
+}
+
+/* ACP RunDrawer Diffs (`acp-web/ui` `renderDiffView`) */
+.acp-diff .diff {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.acp-diff .diff-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font: 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.acp-diff .diff-files li,
+.acp-diff div.diff-files {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.acp-diff .diff-op {
+  flex-shrink: 0;
+  width: 16px;
+  text-align: center;
+  border-radius: 4px;
+  font-weight: 600;
+  font-size: 10px;
+  color: #94a3b8;
+  background: #0b0e14;
+}
+.acp-diff .diff-op.add {
+  color: #34d399;
+}
+.acp-diff .diff-op.delete {
+  color: #fb7185;
+}
+.acp-diff .diff-op.modify,
+.acp-diff .diff-op.rename,
+.acp-diff .diff-op.copy {
+  color: #fbbf24;
+}
+.acp-diff .diff-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: #cbd5e1;
+}
+.acp-diff .diff-type {
+  color: #64748b;
+}
+.acp-diff .diff-file {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0b0e14;
+}
+.acp-diff .diff-file > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  cursor: pointer;
+  font: 10.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background: rgba(255, 255, 255, 0.03);
+}
+.acp-diff .diff-file > summary .diff-path {
+  flex: 1;
+}
+.acp-diff .diff-stat {
+  font-size: 10px;
+}
+.acp-diff .diff-stat.add {
+  color: #34d399;
+}
+.acp-diff .diff-stat.del {
+  color: #fb7185;
+}
+.acp-diff .diff-body {
+  overflow: auto;
+  max-height: 280px;
+  font: 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.acp-diff .diff-line {
+  white-space: pre;
+  padding: 0 8px;
+  min-width: max-content;
+  color: #cbd5e1;
+}
+.acp-diff .diff-line.add {
+  background: rgba(52, 211, 153, 0.14);
+}
+.acp-diff .diff-line.del {
+  background: rgba(251, 113, 133, 0.14);
+}
+.acp-diff .diff-line.hunk {
+  color: #94a3b8;
+  background: rgba(56, 189, 248, 0.1);
+}
+.acp-diff .diff-line.note {
+  color: #64748b;
+  font-style: italic;
+}
+.acp-diff .diff-sign {
+  display: inline-block;
+  width: 1.2em;
+  color: #64748b;
+  user-select: none;
+}
+.acp-diff .diff-line.add .diff-sign {
+  color: #34d399;
+}
+.acp-diff .diff-line.del .diff-sign {
+  color: #fb7185;
+}
+.acp-diff .diff-text {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 260px;
+  overflow: auto;
+  font: 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: pre;
+  color: #cbd5e1;
 }
 
 .git-diff-filler {
