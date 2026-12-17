@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
+import { AcpClient, createHttpSseTransport } from 'acp-web'
 import { z } from 'zod'
 import { getCacheDir } from './config'
 import {
@@ -404,4 +405,79 @@ export async function deleteAgentRun(id: string): Promise<void> {
     const next = runs.filter((r) => r.id !== id)
     return { next, result: undefined, skipWrite: next.length === runs.length }
   })
+}
+
+export async function probeHttpAcpRunner(runner: StoredAcpRunner): Promise<{
+  ok: boolean
+  detail: string
+  protocolVersion?: number
+  agentName?: string
+  agentVersion?: string | null
+  supportsQuota?: boolean
+  authMethods?: string[]
+}> {
+  if (runner.transport !== 'http-sse' || !runner.url) {
+    return { ok: false, detail: 'Not an HTTP/SSE ACP runner' }
+  }
+
+  const token = resolveAcpBearerToken(runner)
+  const transport = createHttpSseTransport(runner.url, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  })
+  const client = new AcpClient(transport, {
+    clientInfo: { name: 'repodeck-probe', version: '0.1.0' },
+  })
+
+  try {
+    const init = await new Promise<Awaited<ReturnType<AcpClient['initialize']>>>(
+      (resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error('Timed out after 8s waiting for ACP initialize')),
+          8000,
+        )
+        client.initialize().then(
+          (v) => {
+            clearTimeout(timer)
+            resolve(v)
+          },
+          (err) => {
+            clearTimeout(timer)
+            reject(err)
+          },
+        )
+      },
+    )
+
+    const agentName = init.info?.name ?? runner.label
+    const agentVersion = init.info?.version ?? null
+    const supportsQuota = client.supportsQuota
+    const authMethods = (init.authMethods ?? []).map((m) => m.name || 'auth')
+
+    const parts = [
+      `${agentName}${agentVersion ? ` ${agentVersion}` : ''}`,
+      `ACP v${init.protocolVersion}`,
+      transport.connectionId ? 'Streamable HTTP' : 'HTTP/SSE',
+      supportsQuota ? 'quota ✓' : 'no quota',
+      authMethods.length > 0 ? `auth: ${authMethods.join(', ')}` : null,
+    ].filter(Boolean)
+
+    return {
+      ok: true,
+      protocolVersion: init.protocolVersion,
+      agentName,
+      agentVersion,
+      supportsQuota,
+      authMethods,
+      detail: parts.join(' · '),
+    }
+  } catch (err) {
+    return { ok: false, detail: err instanceof Error ? err.message : String(err) }
+  } finally {
+    try {
+      client.dispose()
+    } catch {
+      // Ignore
+    }
+    await transport.closed.catch(() => {})
+  }
 }

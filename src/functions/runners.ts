@@ -20,8 +20,8 @@ import {
   getStoredRunner,
   listRunnerSummaries,
   loadAgentRuns,
+  probeHttpAcpRunner,
   removeStoredRunner,
-  resolveAcpBearerToken,
   savePairedT3Runner,
   saveT3NativeCredentials,
   updateAgentRun,
@@ -249,48 +249,7 @@ export const testAcpRunnerFn = createServerFn({ method: 'POST' })
       }
     }
 
-    // HTTP/SSE: send an ACP `initialize` probe
-    const headers: Record<string, string> = {
-      accept: 'text/event-stream, application/json',
-      'content-type': 'application/json',
-    }
-    const token = resolveAcpBearerToken(runner)
-    if (token) headers.authorization = `Bearer ${token}`
-    try {
-      const res = await fetch(runner.url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-          params: {
-            protocolVersion: 2,
-            clientInfo: { name: 'repodeck', version: '0.1.0' },
-            capabilities: {},
-          },
-        }),
-        signal: AbortSignal.timeout(8000),
-      })
-      if (!res.ok) {
-        const body = await res.text().catch(() => '')
-        return { ok: false, detail: `HTTP ${res.status}: ${body.slice(0, 180)}` }
-      }
-      const connId = res.headers.get('acp-connection-id')
-      const text = await res.text()
-      if (connId) {
-        const deleteHeaders: Record<string, string> = { 'acp-connection-id': connId }
-        if (token) deleteHeaders.authorization = `Bearer ${token}`
-        await fetch(runner.url, {
-          method: 'DELETE',
-          headers: deleteHeaders,
-          signal: AbortSignal.timeout(5000),
-        }).catch(() => {})
-      }
-      return { ok: true, detail: `ACP initialize OK (${text.slice(0, 140)})` }
-    } catch (err) {
-      return { ok: false, detail: err instanceof Error ? err.message : String(err) }
-    }
+    return probeHttpAcpRunner(runner)
   })
 
 export const discoverT3HubFn = createServerFn({ method: 'GET' })
