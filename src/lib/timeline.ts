@@ -1,4 +1,5 @@
-import type { ActivityItem, LocalWorktreeInfo } from './types'
+import type { AgentRunRecord } from './runner-types'
+import type { ActivityItem, LocalWorktreeInfo, RepoDetail, RepoRecord } from './types'
 
 /**
  * Pure logic of the Activity tab's timeline: item times, lanes, quiet folding, window filtering,
@@ -366,4 +367,253 @@ export function runningNow(items: ActivityItem[]): ActivityItem[] {
   return items
     .filter(isRunning)
     .sort((a, b) => (a.startTimestamp ?? a.timestamp).localeCompare(b.startTimestamp ?? b.timestamp))
+}
+
+/** Room right of "now" while following, so running bars' ends stay visible */
+export function padFor(span: number): number {
+  return Math.max(30_000, span * 0.025)
+}
+
+/** Window anchored to `now` (plus right padding) spanning `span` ms. */
+export function followWindow(span: number, now: number): TimeWindow {
+  const end = now + padFor(span)
+  return { start: end - span, end }
+}
+
+const ACTIVE_CI_STATUSES = new Set([
+  'in_progress',
+  'running',
+  'queued',
+  'waiting',
+  'requested',
+  'pending',
+  'created',
+  'preparing',
+  'waiting_for_resource',
+  'scheduled',
+  'blocked',
+])
+const QUEUED_CI_STATUSES = new Set([
+  'queued',
+  'waiting',
+  'requested',
+  'pending',
+  'created',
+  'preparing',
+  'waiting_for_resource',
+  'scheduled',
+  'blocked',
+])
+
+/**
+ * Builds the activity stream for a single repo by filtering workspace/local activity items to
+ * `repo` and supplementing with repo-specific `detail` (workflow runs, unreleased commits,
+ * releases), `runs` (agent runs), and open PRs/issues when not already represented.
+ */
+export function mergeRepoActivityItems(
+  repo: RepoRecord,
+  activityItems: ActivityItem[],
+  detail?: RepoDetail | null,
+  runs: AgentRunRecord[] = [],
+): ActivityItem[] {
+  const fullLower = repo.fullName.toLowerCase()
+  const out: ActivityItem[] = []
+
+  const seenIds = new Set<string>()
+  const seenUrls = new Set<string>()
+  const seenCommitShas = new Set<string>()
+  const seenReleaseTags = new Set<string>()
+  const seenRunIds = new Set<string>()
+
+  const track = (it: ActivityItem) => {
+    seenIds.add(it.id)
+    if (it.url) seenUrls.add(it.url)
+    if (it.runId) seenRunIds.add(it.runId)
+    if (it.kind === 'release' && it.ref) seenReleaseTags.add(it.ref)
+    if (it.commits) {
+      for (const c of it.commits) seenCommitShas.add(c.sha.slice(0, 7).toLowerCase())
+    }
+  }
+
+  for (const it of activityItems) {
+    if (it.repoKey !== repo.key && it.repoFullName.toLowerCase() !== fullLower) continue
+    if (seenIds.has(it.id)) continue
+    track(it)
+    out.push(it)
+  }
+
+  // Supplement with Agent runs for this repo
+  for (const run of runs) {
+    if (run.repoKey !== repo.key) continue
+    if (seenRunIds.has(run.id) || seenIds.has(`run:${run.id}`)) continue
+    const active = run.status === 'starting' || run.status === 'running' || run.status === 'waiting'
+    const tone: ActivityItem['tone'] =
+      run.status === 'completed'
+        ? 'success'
+        : run.status === 'failed'
+          ? 'danger'
+          : run.status === 'waiting'
+            ? 'warning'
+            : 'violet'
+    const item: ActivityItem = {
+      id: `run:${run.id}`,
+      kind: 'agent_run',
+      timestamp: run.updatedAt || run.createdAt,
+      repoKey: repo.key,
+      repoFullName: run.repoFullName || repo.fullName,
+      accountId: repo.accountId,
+      actor: run.t3EnvironmentLabel
+        ? `${run.runnerLabel} (${run.t3EnvironmentLabel})`
+        : run.runnerLabel,
+      isBot: false,
+      action: `${run.runnerKind.toUpperCase()} run · ${run.status}`,
+      title: run.title,
+      subtitle: run.lastMessagePreview || run.error || null,
+      url: repo.url,
+      tone,
+      runId: run.id,
+      startTimestamp: run.createdAt,
+      endTimestamp: active ? null : run.updatedAt || run.createdAt,
+      status: active ? 'running' : 'done',
+      source: 'agent_runs',
+    }
+    track(item)
+    out.push(item)
+  }
+
+  if (detail) {
+    // Supplement workflow runs (e.g. for repos outside activity's top-30 poll)
+    for (const run of detail.workflowRuns) {
+      const ghRunId = `ghrun:${run.id}`
+      if (seenIds.has(ghRunId) || (run.url && seenUrls.has(run.url))) continue
+      const status = run.status.toLowerCase()
+      const conclusion = run.conclusion?.toLowerCase() ?? null
+      const active = !conclusion && ACTIVE_CI_STATUSES.has(status)
+      const tone: ActivityItem['tone'] =
+        conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'startup_failure'
+          ? 'danger'
+          : conclusion === 'success'
+            ? 'success'
+            : active
+              ? 'warning'
+              : 'neutral'
+      const item: ActivityItem = {
+        id: ghRunId,
+        kind: 'ci',
+        timestamp: run.updatedAt || run.createdAt,
+        repoKey: repo.key,
+        repoFullName: repo.fullName,
+        accountId: repo.accountId,
+        actor: repo.owner,
+        isBot: false,
+        action: conclusion ? `workflow ${conclusion}` : `workflow ${status}`,
+        title: `${run.name} #${run.runNumber}`,
+        subtitle: run.displayTitle && run.displayTitle !== run.name ? run.displayTitle : null,
+        url: run.url,
+        ref: run.headBranch || repo.defaultBranch,
+        tone,
+        startTimestamp: run.createdAt || null,
+        endTimestamp: active ? null : run.updatedAt || run.createdAt,
+        status: active ? (QUEUED_CI_STATUSES.has(status) ? 'queued' : 'running') : 'done',
+        source: 'github_runs',
+      }
+      track(item)
+      out.push(item)
+    }
+
+    // Supplement unreleased commits
+    for (const c of detail.unreleasedCommits) {
+      const short = c.shortOid.slice(0, 7).toLowerCase()
+      if (seenCommitShas.has(short) || (c.url && seenUrls.has(c.url))) continue
+      const item: ActivityItem = {
+        id: `detail:commit:${repo.key}:${short}`,
+        kind: 'commit',
+        timestamp: c.committedDate,
+        repoKey: repo.key,
+        repoFullName: repo.fullName,
+        accountId: repo.accountId,
+        actor: c.author || repo.owner,
+        isBot: false,
+        action: 'committed',
+        title: c.headline,
+        url: c.url,
+        ref: repo.defaultBranch,
+        tone: 'info',
+        commits: [{ sha: c.shortOid, message: c.headline, url: c.url }],
+        source: 'snapshot',
+      }
+      track(item)
+      out.push(item)
+    }
+
+    // Supplement recent releases
+    for (const rel of detail.recentReleases) {
+      if (seenReleaseTags.has(rel.tagName) || (rel.url && seenUrls.has(rel.url))) continue
+      const item: ActivityItem = {
+        id: `detail:rel:${repo.key}:${rel.tagName}`,
+        kind: 'release',
+        timestamp: rel.publishedAt,
+        repoKey: repo.key,
+        repoFullName: repo.fullName,
+        accountId: repo.accountId,
+        actor: repo.owner,
+        isBot: false,
+        action: 'published release',
+        title: rel.name && rel.name !== rel.tagName ? `${rel.tagName} — ${rel.name}` : rel.tagName,
+        subtitle: rel.isPrerelease ? 'prerelease' : null,
+        url: rel.url,
+        ref: rel.tagName,
+        tone: 'success',
+        source: 'snapshot',
+      }
+      track(item)
+      out.push(item)
+    }
+  }
+
+  // Supplement open PRs & issues if activity snapshot hasn't loaded them yet
+  for (const pr of repo.openPrs) {
+    if (seenUrls.has(pr.url)) continue
+    const item: ActivityItem = {
+      id: `snap:pr:${repo.fullName}#${pr.number}`,
+      kind: 'pr',
+      timestamp: pr.updatedAt,
+      repoKey: repo.key,
+      repoFullName: repo.fullName,
+      accountId: repo.accountId,
+      actor: pr.author,
+      isBot: pr.isBot,
+      action: pr.isDraft ? `draft PR #${pr.number}` : `open PR #${pr.number}`,
+      title: pr.title,
+      url: pr.url,
+      tone: 'info',
+      source: 'snapshot',
+    }
+    track(item)
+    out.push(item)
+  }
+
+  for (const iss of repo.openIssues) {
+    if (seenUrls.has(iss.url)) continue
+    const item: ActivityItem = {
+      id: `snap:iss:${repo.fullName}#${iss.number}`,
+      kind: 'issue',
+      timestamp: iss.updatedAt,
+      repoKey: repo.key,
+      repoFullName: repo.fullName,
+      accountId: repo.accountId,
+      actor: iss.author,
+      isBot: false,
+      action: `open issue #${iss.number}`,
+      title: iss.title,
+      url: iss.url,
+      tone: 'warning',
+      source: 'snapshot',
+    }
+    track(item)
+    out.push(item)
+  }
+
+  out.sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+  return out
 }

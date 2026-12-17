@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, FolderGit2, Folder, GitBranch, GitPullReques
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   DAY_MS,
+  HOUR_MS,
   RANGE_MS,
   densityBins,
   formatDuration,
@@ -18,6 +19,14 @@ import type { ActivityItem } from '../lib/types'
 
 export const LANE_H = 20
 const SUB_LANE_H = 16
+
+export const TIMELINE_PRESETS: Array<{ label: string; span: number }> = [
+  { label: '1h', span: HOUR_MS },
+  { label: '6h', span: 6 * HOUR_MS },
+  { label: '24h', span: DAY_MS },
+  { label: '3d', span: 3 * DAY_MS },
+  { label: '7d', span: RANGE_MS },
+]
 
 /** Fill of a bar or dot by kind and tone. */
 export function markColor(item: ActivityItem): string {
@@ -274,38 +283,45 @@ function SubLaneIcon({ sub }: { sub: SubLane }) {
 // Lanes
 
 export interface TimelineLanesProps {
-  lanes: Lane[]
-  quiet: string[]
+  lanes?: Lane[]
+  /** Single-repo mode: render branches / worktrees / PRs directly as top-level swimlanes. */
+  subLanes?: SubLane[]
+  quiet?: string[]
+  headerLabel?: string
   win: TimeWindow
   bounds: TimeWindow
   now: number
   following: boolean
   labelWidth: number
-  expanded: ReadonlySet<string>
+  expanded?: ReadonlySet<string>
   highlightIds: Set<string>
   /** Scroll this item's mark into view; a new `seq` asks again */
   focus: { id: string; seq: number } | null
-  labelOf: (repoKey: string) => string
-  onToggleLane: (key: string) => void
+  labelOf?: (repoKey: string) => string
+  onToggleLane?: (key: string) => void
   onWindowChange: (win: TimeWindow) => void
   onHoverItem: (item: ActivityItem | null) => void
   onSelect: (item: ActivityItem, at: { x: number; y: number }) => void
   onClearSelection: () => void
 }
 
+const EMPTY_SET: ReadonlySet<string> = new Set()
+
 export function TimelineLanes(props: TimelineLanesProps) {
   const {
-    lanes,
-    quiet,
+    lanes = [],
+    subLanes,
+    quiet = [],
+    headerLabel,
     win,
     bounds,
     now,
     following,
     labelWidth,
-    expanded,
+    expanded = EMPTY_SET,
     highlightIds,
     focus,
-    labelOf,
+    labelOf = (k) => k,
     onToggleLane,
     onWindowChange,
     onHoverItem,
@@ -355,7 +371,7 @@ export function TimelineLanes(props: TimelineLanesProps) {
     if (!el) return
     scrolledFocus.current = focus.seq
     scrollChildIntoView(scrollRef.current, el)
-  }, [focus, lanes])
+  }, [focus, lanes, subLanes])
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return
@@ -456,8 +472,11 @@ export function TimelineLanes(props: TimelineLanesProps) {
 
         {/* Axis */}
         <div className="sticky top-0 z-40 flex h-5 border-b border-white/8 bg-[#111622]/95 backdrop-blur">
-          <div className="shrink-0 px-2 text-[10px] leading-5 text-slate-500" style={{ width: labelWidth }}>
-            {lanes.length} active
+          <div className="shrink-0 truncate px-2 text-[10px] leading-5 text-slate-500" style={{ width: labelWidth }}>
+            {headerLabel ??
+              (subLanes
+                ? `${subLanes.length} ${subLanes.length === 1 ? 'lane' : 'lanes'}`
+                : `${lanes.length} active`)}
           </div>
           <div ref={axisPlotRef} className="relative flex-1 overflow-hidden">
             {tickTimes.map((t) => (
@@ -483,53 +502,83 @@ export function TimelineLanes(props: TimelineLanesProps) {
           </div>
         </div>
 
-        {lanes.length === 0 && (
+        {(subLanes ? subLanes.length === 0 : lanes.length === 0) && (
           <div className="px-3 py-6 text-center text-[11px] text-slate-500">No activity in this window.</div>
         )}
 
-        {lanes.map((lane) => {
-          const isOpen = expanded.has(lane.key)
-          return (
-            <div key={lane.key}>
-              <div className="relative flex border-b border-white/[0.04] hover:bg-white/[0.02]" style={{ height: LANE_H }}>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onToggleLane(lane.key)
-                  }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="flex shrink-0 cursor-pointer items-center gap-1 truncate border-r border-white/6 bg-[#111622] px-1.5 text-left font-mono text-[11px] text-slate-300 hover:text-sky-300"
+        {subLanes
+          ? subLanes.map((sub) => (
+              <div
+                key={sub.key}
+                className="relative flex border-b border-white/[0.04] hover:bg-white/[0.02]"
+                style={{ height: LANE_H + 2 }}
+              >
+                <div
+                  className="flex shrink-0 items-center gap-1.5 truncate border-r border-white/6 bg-[#111622] px-2 font-mono text-[11px] text-slate-300"
                   style={{ width: labelWidth }}
-                  title={`${lane.repoKey ?? lane.label}: ${lane.entries.length} item${lane.entries.length === 1 ? '' : 's'} in window. Click for branches / worktrees`}
+                  title={sub.kind === 'worktree' && sub.branch ? `${sub.label} (${sub.branch})` : sub.label}
                 >
-                  {isOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-500" /> : <ChevronRight className="h-3 w-3 shrink-0 text-slate-600" />}
-                  <span className="truncate">{lane.label}</span>
-                  <span className="ml-auto shrink-0 text-[9px] text-slate-600">{lane.entries.length}</span>
-                </button>
-                <MarkRow entries={lane.entries} win={win} laneH={LANE_H} highlightIds={highlightIds} onHover={onHover} onSelect={select} />
+                  <SubLaneIcon sub={sub} />
+                  <span className="truncate">{sub.label}</span>
+                  {sub.kind === 'worktree' && sub.branch && sub.branch !== sub.label && (
+                    <span className="truncate text-[9px] text-slate-600">{sub.branch}</span>
+                  )}
+                  <span className="ml-auto shrink-0 text-[9px] text-slate-600">{sub.entries.length}</span>
+                </div>
+                <MarkRow
+                  entries={sub.entries}
+                  win={win}
+                  laneH={LANE_H + 2}
+                  highlightIds={highlightIds}
+                  onHover={onHover}
+                  onSelect={select}
+                  line
+                />
               </div>
-              {isOpen &&
-                (lane.subLanes ?? []).map((sub, i, all) => (
-                  <div key={sub.key} className="relative flex border-b border-white/[0.03] bg-white/[0.012]" style={{ height: SUB_LANE_H }}>
-                    <div
-                      className="flex shrink-0 items-center gap-1 truncate border-r border-white/6 bg-[#0f1420] pl-3 pr-1.5 font-mono text-[10px] text-slate-400"
+            ))
+          : lanes.map((lane) => {
+              const isOpen = expanded.has(lane.key)
+              return (
+                <div key={lane.key}>
+                  <div className="relative flex border-b border-white/[0.04] hover:bg-white/[0.02]" style={{ height: LANE_H }}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onToggleLane?.(lane.key)
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="flex shrink-0 cursor-pointer items-center gap-1 truncate border-r border-white/6 bg-[#111622] px-1.5 text-left font-mono text-[11px] text-slate-300 hover:text-sky-300"
                       style={{ width: labelWidth }}
-                      title={sub.kind === 'worktree' && sub.branch ? `${sub.label} (${sub.branch})` : sub.label}
+                      title={`${lane.repoKey ?? lane.label}: ${lane.entries.length} item${lane.entries.length === 1 ? '' : 's'} in window. Click for branches / worktrees`}
                     >
-                      <span className="shrink-0 text-slate-600">{i === all.length - 1 ? '└' : '├'}</span>
-                      <SubLaneIcon sub={sub} />
-                      <span className="truncate">{sub.label}</span>
-                      {sub.kind === 'worktree' && sub.branch && sub.branch !== sub.label && (
-                        <span className="truncate text-[9px] text-slate-600">{sub.branch}</span>
-                      )}
-                    </div>
-                    <MarkRow entries={sub.entries} win={win} laneH={SUB_LANE_H} highlightIds={highlightIds} onHover={onHover} onSelect={select} line />
+                      {isOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-500" /> : <ChevronRight className="h-3 w-3 shrink-0 text-slate-600" />}
+                      <span className="truncate">{lane.label}</span>
+                      <span className="ml-auto shrink-0 text-[9px] text-slate-600">{lane.entries.length}</span>
+                    </button>
+                    <MarkRow entries={lane.entries} win={win} laneH={LANE_H} highlightIds={highlightIds} onHover={onHover} onSelect={select} />
                   </div>
-                ))}
-            </div>
-          )
-        })}
+                  {isOpen &&
+                    (lane.subLanes ?? []).map((sub, i, all) => (
+                      <div key={sub.key} className="relative flex border-b border-white/[0.03] bg-white/[0.012]" style={{ height: SUB_LANE_H }}>
+                        <div
+                          className="flex shrink-0 items-center gap-1 truncate border-r border-white/6 bg-[#0f1420] pl-3 pr-1.5 font-mono text-[10px] text-slate-400"
+                          style={{ width: labelWidth }}
+                          title={sub.kind === 'worktree' && sub.branch ? `${sub.label} (${sub.branch})` : sub.label}
+                        >
+                          <span className="shrink-0 text-slate-600">{i === all.length - 1 ? '└' : '├'}</span>
+                          <SubLaneIcon sub={sub} />
+                          <span className="truncate">{sub.label}</span>
+                          {sub.kind === 'worktree' && sub.branch && sub.branch !== sub.label && (
+                            <span className="truncate text-[9px] text-slate-600">{sub.branch}</span>
+                          )}
+                        </div>
+                        <MarkRow entries={sub.entries} win={win} laneH={SUB_LANE_H} highlightIds={highlightIds} onHover={onHover} onSelect={select} line />
+                      </div>
+                    ))}
+                </div>
+              )
+            })}
 
         {quiet.length > 0 && (
           <>

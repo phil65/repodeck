@@ -18,8 +18,10 @@ import {
   densityBins,
   entryOf,
   filterItemsInWindow,
+  followWindow,
   formatDuration,
   localMidnights,
+  mergeRepoActivityItems,
   packRows,
   panWindow,
   runningNow,
@@ -29,7 +31,8 @@ import {
   zoomWindow,
 } from '../src/lib/timeline'
 import { ciRunTiming } from '../src/server/activity'
-import type { ActivityItem } from '../src/lib/types'
+import type { AgentRunRecord } from '../src/lib/runner-types'
+import type { ActivityItem, RepoDetail, RepoRecord } from '../src/lib/types'
 
 const SECRET = 'TOP-SECRET-PROMPT-TEXT'
 
@@ -389,4 +392,180 @@ test('ciRunTiming: active statuses of GitHub, GitLab and Gitea runs', () => {
   expect(ciRunTiming({ ...base, status: 'queued' }).endTimestamp).toBeNull()
   const done = ciRunTiming({ ...base, status: 'COMPLETED', conclusion: 'FAILURE' })
   expect([done.status, done.tone, done.endTimestamp]).toEqual(['done', 'danger', '2026-12-15T10:05:00Z'])
+})
+
+describe('mergeRepoActivityItems', () => {
+  const baseRepo = {
+    key: 'app',
+    name: 'app',
+    fullName: 'u/app',
+    owner: 'u',
+    accountId: 'gh-u',
+    forge: 'github',
+    url: 'https://github.com/u/app',
+    defaultBranch: 'main',
+    openPrs: [
+      {
+        repoFullName: 'u/app',
+        repoKey: 'app',
+        number: 12,
+        title: 'Add feature',
+        url: 'https://github.com/u/app/pull/12',
+        isDraft: false,
+        isBot: false,
+        updatedAt: '2026-12-15T08:00:00Z',
+        author: 'u',
+        reviewDecision: null,
+        ciState: 'SUCCESS',
+      },
+    ],
+    openIssues: [],
+  } as unknown as RepoRecord
+
+  test('filters to repo, supplements from detail/runs, and deduplicates', () => {
+    const existing: ActivityItem[] = [
+      {
+        id: 'ghrun:101',
+        kind: 'ci',
+        timestamp: '2026-12-15T10:05:00Z',
+        repoKey: 'app',
+        repoFullName: 'u/app',
+        accountId: 'gh-u',
+        actor: 'u',
+        isBot: false,
+        action: 'workflow success',
+        title: 'CI #5',
+        url: 'https://github.com/u/app/actions/runs/101',
+        ref: 'main',
+        tone: 'success',
+        startTimestamp: '2026-12-15T10:00:00Z',
+        endTimestamp: '2026-12-15T10:05:00Z',
+        status: 'done',
+        source: 'github_runs',
+      },
+      {
+        id: 'other-repo-ev',
+        kind: 'commit',
+        timestamp: '2026-12-15T11:00:00Z',
+        repoKey: 'other',
+        repoFullName: 'u/other',
+        accountId: 'gh-u',
+        actor: 'u',
+        isBot: false,
+        action: 'committed',
+        title: 'Not this repo',
+        url: 'https://github.com/u/other/commit/1111111',
+        source: 'github_events',
+      },
+      {
+        id: 'local-session',
+        kind: 'session',
+        timestamp: '2026-12-15T09:30:00Z',
+        repoKey: 'app',
+        repoFullName: 'u/app',
+        accountId: null,
+        actor: 'claude',
+        isBot: false,
+        action: 'session',
+        title: 'Claude session',
+        url: null,
+        ref: 'feat/x',
+        startTimestamp: '2026-12-15T09:00:00Z',
+        endTimestamp: '2026-12-15T09:30:00Z',
+        status: 'done',
+        source: 'local',
+      },
+    ]
+
+    const detail: RepoDetail = {
+      fullName: 'u/app',
+      fetchedAt: '2026-12-15T12:00:00Z',
+      unreleasedTotal: 1,
+      workflowRuns: [
+        {
+          id: 101, // already present in existing
+          name: 'CI',
+          runNumber: 5,
+          event: 'push',
+          status: 'completed',
+          conclusion: 'success',
+          headBranch: 'main',
+          headSha: 'aaaaaaa',
+          url: 'https://github.com/u/app/actions/runs/101',
+          createdAt: '2026-12-15T10:00:00Z',
+          updatedAt: '2026-12-15T10:05:00Z',
+          displayTitle: 'CI',
+        },
+        {
+          id: 102, // missing from existing -> supplemented
+          name: 'Lint',
+          runNumber: 6,
+          event: 'push',
+          status: 'in_progress',
+          conclusion: null,
+          headBranch: 'feat/x',
+          headSha: 'bbbbbbb',
+          url: 'https://github.com/u/app/actions/runs/102',
+          createdAt: '2026-12-15T10:20:00Z',
+          updatedAt: '2026-12-15T10:22:00Z',
+          displayTitle: 'Lint feat/x',
+        },
+      ],
+      unreleasedCommits: [
+        {
+          oid: 'ccccccc1234',
+          shortOid: 'ccccccc',
+          headline: 'feat: fullscreen repo view',
+          committedDate: '2026-12-15T10:15:00Z',
+          author: 'u',
+          url: 'https://github.com/u/app/commit/ccccccc1234',
+        },
+      ],
+      recentReleases: [
+        {
+          tagName: 'v1.0.0',
+          name: 'v1.0.0',
+          publishedAt: '2026-12-14T12:00:00Z',
+          url: 'https://github.com/u/app/releases/tag/v1.0.0',
+          isPrerelease: false,
+          commitOid: null,
+          committedDate: null,
+        },
+      ],
+    }
+
+    const runs = [
+      {
+        id: 'r1',
+        repoKey: 'app',
+        repoFullName: 'u/app',
+        runnerKind: 'acp',
+        runnerLabel: 'agentpool',
+        status: 'running',
+        title: 'Sync watcher',
+        createdAt: '2026-12-15T10:25:00Z',
+        updatedAt: '2026-12-15T10:26:00Z',
+      },
+    ] as unknown as AgentRunRecord[]
+
+    const merged = mergeRepoActivityItems(baseRepo, existing, detail, runs)
+    expect(merged.map((m) => m.id)).toEqual([
+      'run:r1',
+      'ghrun:102',
+      'detail:commit:app:ccccccc',
+      'ghrun:101',
+      'local-session',
+      'snap:pr:u/app#12',
+      'detail:rel:app:v1.0.0',
+    ])
+    expect(merged.find((m) => m.id === 'ghrun:102')?.status).toBe('running')
+    expect(merged.find((m) => m.id === 'run:r1')?.status).toBe('running')
+  })
+
+  test('followWindow pads right of now', () => {
+    const now = Date.parse('2026-12-15T12:00:00Z')
+    const w = followWindow(HOUR_MS, now)
+    expect(w.end).toBeGreaterThan(now)
+    expect(w.end - w.start).toBe(HOUR_MS)
+  })
 })

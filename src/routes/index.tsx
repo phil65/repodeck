@@ -40,8 +40,8 @@ import { GitWorkbench } from '../components/GitWorkbench'
 import { HiddenReposModal } from '../components/HiddenReposModal'
 import { KpiStrip } from '../components/KpiStrip'
 import { QuotaQueueView } from '../components/QuotaQueueView'
-import { RepoDrawer } from '../components/RepoDrawer'
 import { RepoTable } from '../components/RepoTable'
+import { RepoView } from '../components/RepoView'
 import { RunDrawer } from '../components/RunDrawer'
 import { RunnersModal } from '../components/RunnersModal'
 import { WatchersView } from '../components/WatchersView'
@@ -169,7 +169,7 @@ function DashboardPage() {
   const activityQuery = useQuery({
     queryKey: ['activity-snapshot'],
     queryFn: () => getActivitySnapshot({ data: { force: false } }),
-    enabled: activeView === 'activity',
+    enabled: activeView === 'activity' || Boolean(search.repo),
     staleTime: 2 * 60_000,
     // CI runs move; the server's GitHub caches keep their own TTLs
     refetchInterval: 60_000,
@@ -296,14 +296,28 @@ function DashboardPage() {
     [reposWithHidden, search.repo],
   )
 
+  const selectedRepoNav = useMemo(() => {
+    if (!selectedRepo) return { prev: null, next: null, position: null }
+    const idx = filteredRepos.findIndex((r) => r.key === selectedRepo.key)
+    if (idx === -1) return { prev: null, next: null, position: null }
+    return {
+      prev: idx > 0 ? filteredRepos[idx - 1].key : null,
+      next: idx < filteredRepos.length - 1 ? filteredRepos[idx + 1].key : null,
+      position: `${idx + 1} / ${filteredRepos.length}`,
+    }
+  }, [filteredRepos, selectedRepo])
+
   const handleForceRefresh = async () => {
     setIsForceRefreshing(true)
     try {
       const fresh = await getDashboardSnapshot({ data: { force: true } })
       queryClient.setQueryData(['dashboard-snapshot'], fresh)
-      if (activeView === 'activity') {
+      if (activeView === 'activity' || Boolean(search.repo)) {
         const freshActivity = await getActivitySnapshot({ data: { force: true } })
         queryClient.setQueryData(['activity-snapshot'], freshActivity)
+      }
+      if (selectedRepo) {
+        await queryClient.invalidateQueries({ queryKey: ['repo-detail', selectedRepo.url] })
       }
     } finally {
       setIsForceRefreshing(false)
@@ -510,12 +524,17 @@ function DashboardPage() {
           {/* View Tabs */}
           <nav className="flex flex-wrap items-center gap-1 rounded-xl border border-white/8 bg-[#111622] p-1">
             {tabs.map((tab) => {
-              const active = activeView === tab.id
+              const active = !selectedRepo && activeView === tab.id
               return (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => updateSearch({ view: tab.id === 'overview' ? undefined : tab.id })}
+                  onClick={() =>
+                    updateSearch({
+                      view: tab.id === 'overview' ? undefined : tab.id,
+                      repo: undefined,
+                    })
+                  }
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition',
                     active
@@ -545,7 +564,7 @@ function DashboardPage() {
             {primaryQuotaVerdict && (
               <button
                 type="button"
-                onClick={() => updateSearch({ view: 'quota' })}
+                onClick={() => updateSearch({ view: 'quota', repo: undefined })}
                 title={`${primaryQuotaVerdict.runnerLabel}: ${primaryQuotaVerdict.summary}`}
                 className={cn(
                   'hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition xl:inline-flex',
@@ -673,7 +692,45 @@ function DashboardPage() {
       </header>
 
       {/* Main Content */}
-      {activeView === 'git' && !isServerMirror ? (
+      {selectedRepo ? (
+        <RepoView
+          repo={selectedRepo}
+          backLabel={tabs.find((t) => t.id === activeView)?.label ?? 'Overview'}
+          prevRepoKey={selectedRepoNav.prev}
+          nextRepoKey={selectedRepoNav.next}
+          positionLabel={selectedRepoNav.position}
+          watchers={(watchersSnapshot?.watchers ?? []).filter(
+            (w) => w.repoKey === selectedRepo.key,
+          )}
+          runs={(agentRunsQuery.data ?? []).filter((r) => r.repoKey === selectedRepo.key)}
+          depsSummary={depsSnapshot?.byRepo[selectedRepo.key] ?? null}
+          activitySnapshot={activitySnapshot}
+          isActivityLoading={activityQuery.isLoading}
+          isServerMirror={isServerMirror}
+          mirrorKnown={Boolean(snapshot)}
+          disableEscape={
+            accountsOpen ||
+            workspacesOpen ||
+            hiddenReposOpen ||
+            runnersOpen ||
+            Boolean(dispatchDraft) ||
+            runDrawerOpen
+          }
+          onClose={() => updateSearch({ repo: undefined })}
+          onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+          onFocusTree={(repoKey) => {
+            updateSearch({ focus: repoKey, dir: 'both', repo: undefined })
+          }}
+          onDispatch={(draft) => setDispatchDraft(draft)}
+          onOpenRun={(runId) => {
+            setActiveRunId(runId)
+            setRunDrawerOpen(true)
+          }}
+          onOpenInGit={(repoKey) =>
+            updateSearch({ view: 'git', gitRepo: repoKey, repo: undefined })
+          }
+        />
+      ) : activeView === 'git' && !isServerMirror ? (
         <GitWorkbench
           localRepos={localRepos}
           selectedRepoKey={search.gitRepo}
@@ -893,39 +950,6 @@ function DashboardPage() {
         </main>
       )}
 
-      {/* Slide-over Repo Inspector */}
-      <RepoDrawer
-        repo={selectedRepo}
-        watchers={
-          selectedRepo
-            ? (watchersSnapshot?.watchers ?? []).filter((w) => w.repoKey === selectedRepo.key)
-            : []
-        }
-        runs={
-          selectedRepo
-            ? (agentRunsQuery.data ?? []).filter((r) => r.repoKey === selectedRepo.key)
-            : []
-        }
-        depsSummary={selectedRepo ? (depsSnapshot?.byRepo[selectedRepo.key] ?? null) : null}
-        isServerMirror={isServerMirror}
-        onClose={() => updateSearch({ repo: undefined })}
-        onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
-        onFocusTree={(repoKey) => {
-          updateSearch({ focus: repoKey, dir: 'both', repo: undefined })
-        }}
-        onDispatch={(draft) => {
-          updateSearch({ repo: undefined })
-          setDispatchDraft(draft)
-        }}
-        onOpenRun={(runId) => {
-          updateSearch({ repo: undefined })
-          setActiveRunId(runId)
-          setRunDrawerOpen(true)
-        }}
-        onOpenInGit={(repoKey) =>
-          updateSearch({ view: 'git', gitRepo: repoKey, repo: undefined })
-        }
-      />
       <WorkspacesModal
         open={workspacesOpen}
         folders={snapshot?.workspaceFolders ?? []}
