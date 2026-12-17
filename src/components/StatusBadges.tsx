@@ -60,7 +60,7 @@ export function ForgeBadge({
     <span
       title={`${meta.label}${host ? ` (${host})` : ''}`}
       className={cn(
-        'inline-flex items-center rounded border px-1 py-0.2 font-mono text-[9px] font-semibold uppercase tracking-tight',
+        'inline-flex shrink-0 items-center rounded border px-1 py-0.2 font-mono text-[9px] font-semibold uppercase tracking-tight',
         meta.className,
       )}
     >
@@ -133,10 +133,12 @@ export function StackBadge({
   stack,
   onClick,
   active,
+  compact = false,
 }: {
   stack: string
   onClick?: (e: React.MouseEvent) => void
   active?: boolean
+  compact?: boolean
 }) {
   const colorMap: Record<string, string> = {
     agentpool: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25',
@@ -154,7 +156,8 @@ export function StackBadge({
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       className={cn(
-        'inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium transition',
+        'inline-flex shrink-0 items-center rounded border font-medium transition',
+        compact ? 'px-1 py-px text-[9px] leading-tight' : 'px-1.5 py-0.5 text-[10px]',
         base,
         onClick && 'cursor-pointer hover:brightness-125',
         active && 'ring-1 ring-white/50 brightness-125',

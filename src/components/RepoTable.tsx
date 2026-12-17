@@ -70,7 +70,7 @@ export function RepoTable({
               <div className="flex items-center gap-1.5">
                 <ForgeBadge forge={r.forge} host={r.host} />
                 <span
-                  className="truncate font-semibold text-slate-100 group-hover:text-sky-300"
+                  className="min-w-0 truncate font-semibold text-slate-100 group-hover:text-sky-300"
                   title={r.key}
                 >
                   <span className="font-normal text-slate-500">{r.owner}/</span>
@@ -91,7 +91,7 @@ export function RepoTable({
                 )}
                 {r.publishedMcp && <McpBadge server={r.publishedMcp} />}
                 {r.isArchived && (
-                  <span className="rounded bg-slate-700/60 px-1 py-0.2 text-[9px] uppercase text-slate-400">
+                  <span className="shrink-0 rounded bg-slate-700/60 px-1 py-0.2 text-[9px] uppercase text-slate-400">
                     archived
                   </span>
                 )}
@@ -100,29 +100,32 @@ export function RepoTable({
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  className="ml-auto opacity-0 transition group-hover:opacity-100 text-slate-400 hover:text-sky-300"
+                  className="shrink-0 opacity-0 transition group-hover:opacity-100 text-slate-400 hover:text-sky-300"
                   title="Open on GitHub"
                 >
                   <ExternalLink className="h-3 w-3" />
                 </a>
+                {r.stacks.length > 0 && (
+                  <div className="ml-auto flex shrink-0 items-center justify-end gap-1">
+                    {r.stacks.map((s) => (
+                      <StackBadge
+                        key={s}
+                        stack={s}
+                        compact
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onSelectStack(s)
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
               {r.description && (
                 <p className="mt-0.5 truncate text-[11px] text-slate-500">
                   {r.description}
                 </p>
               )}
-              <div className="mt-1 flex flex-wrap gap-1">
-                {r.stacks.map((s) => (
-                  <StackBadge
-                    key={s}
-                    stack={s}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onSelectStack(s)
-                    }}
-                  />
-                ))}
-              </div>
             </div>
           )
         },
@@ -471,7 +474,7 @@ export function RepoTable({
                   )}
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className="px-3 py-2.5 align-middle">
+                    <td key={cell.id} className="px-3 py-2 align-middle">
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>
                   ))}
