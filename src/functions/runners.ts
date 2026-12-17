@@ -276,7 +276,17 @@ export const testAcpRunnerFn = createServerFn({ method: 'POST' })
         const body = await res.text().catch(() => '')
         return { ok: false, detail: `HTTP ${res.status}: ${body.slice(0, 180)}` }
       }
+      const connId = res.headers.get('acp-connection-id')
       const text = await res.text()
+      if (connId) {
+        const deleteHeaders: Record<string, string> = { 'acp-connection-id': connId }
+        if (token) deleteHeaders.authorization = `Bearer ${token}`
+        await fetch(runner.url, {
+          method: 'DELETE',
+          headers: deleteHeaders,
+          signal: AbortSignal.timeout(5000),
+        }).catch(() => {})
+      }
       return { ok: true, detail: `ACP initialize OK (${text.slice(0, 140)})` }
     } catch (err) {
       return { ok: false, detail: err instanceof Error ? err.message : String(err) }

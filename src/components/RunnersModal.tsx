@@ -54,6 +54,8 @@ const ACP_PRESETS: Array<{
   command?: string
   args?: string[]
   unsetEnv?: string[]
+  defaultCwd?: string
+  tokenEnv?: string
   localOnly?: boolean
   hint: string
 }> = [
@@ -81,10 +83,12 @@ const ACP_PRESETS: Array<{
     hint: 'Run: bunx acp-web bridge --agent claude-agent-acp',
   },
   {
-    label: 'phil65.cloud agentpool (tailnet WS)',
-    transport: 'websocket',
-    url: 'ws://phil65-cloud:8765',
-    hint: 'agentpool-acp.service on phil65-cloud (tailnet-only WebSocket, detached sessions)',
+    label: 'phil65.cloud agentpool (tailnet HTTP)',
+    transport: 'http-sse',
+    url: 'http://phil65-cloud:8765/acp',
+    defaultCwd: '/home/agent/work',
+    tokenEnv: 'AGENTPOOL_ACP_TOKEN',
+    hint: 'agentpool-acp.service on phil65-cloud (tailnet-only Streamable HTTP, detached sessions)',
   },
 ]
 
@@ -180,7 +184,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
   // ACP form
   const [acpLabel, setAcpLabel] = useState('')
   const [acpTransport, setAcpTransport] = useState<AcpTransportKind>(
-    isServerMirror ? 'websocket' : 'stdio',
+    isServerMirror ? 'http-sse' : 'stdio',
   )
   const [acpUrl, setAcpUrl] = useState('')
   const [acpCommand, setAcpCommand] = useState('')
@@ -1067,6 +1071,8 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                         setAcpCommand(preset.command ?? '')
                         setAcpArgsText((preset.args ?? []).join(' '))
                         setAcpUnsetEnvText((preset.unsetEnv ?? []).join(', '))
+                        setAcpDefaultCwd(preset.defaultCwd ?? '')
+                        setAcpTokenEnv(preset.tokenEnv ?? '')
                       }}
                       title={preset.hint}
                       className="rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1 text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200"
@@ -1172,7 +1178,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       placeholder={
                         acpTransport === 'websocket'
                           ? 'ws://127.0.0.1:4174'
-                          : 'https://phil65.cloud/api/acp'
+                          : 'http://phil65-cloud:8765/acp'
                       }
                       className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
                     />
