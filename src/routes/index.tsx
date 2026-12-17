@@ -180,15 +180,28 @@ function DashboardPage() {
   const depsSnapshot = depsQuery.data
   const activitySnapshot = activityQuery.data
 
-  const updateSearch = (patch: Partial<DashboardSearch>) => {
+  const updateSearch = (
+    patch: Partial<DashboardSearch>,
+    options: { replace?: boolean } = {},
+  ) => {
+    const replace = options.replace ?? true
+    if (!replace) {
+      const changed = (Object.keys(patch) as Array<keyof DashboardSearch>).some(
+        (key) => search[key] !== patch[key],
+      )
+      if (!changed) return
+    }
     navigate({
       search: (prev) => ({
         ...prev,
         ...patch,
       }),
-      replace: true,
+      replace,
     })
   }
+
+  const pushSearch = (patch: Partial<DashboardSearch>) => updateSearch(patch, { replace: false })
+  const openRepo = (repoKey: string) => pushSearch({ repo: repoKey })
 
   const isServerMirror = snapshot?.isServerMirror ?? false
   // Every view works on `allRepos`; hidden repos are only in the dialog that manages them.
@@ -530,7 +543,7 @@ function DashboardPage() {
                   key={tab.id}
                   type="button"
                   onClick={() =>
-                    updateSearch({
+                    pushSearch({
                       view: tab.id === 'overview' ? undefined : tab.id,
                       repo: undefined,
                     })
@@ -564,7 +577,7 @@ function DashboardPage() {
             {primaryQuotaVerdict && (
               <button
                 type="button"
-                onClick={() => updateSearch({ view: 'quota', repo: undefined })}
+                onClick={() => pushSearch({ view: 'quota', repo: undefined })}
                 title={`${primaryQuotaVerdict.runnerLabel}: ${primaryQuotaVerdict.summary}`}
                 className={cn(
                   'hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition xl:inline-flex',
@@ -716,10 +729,10 @@ function DashboardPage() {
             Boolean(dispatchDraft) ||
             runDrawerOpen
           }
-          onClose={() => updateSearch({ repo: undefined })}
-          onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+          onClose={() => pushSearch({ repo: undefined })}
+          onSelectRepo={openRepo}
           onFocusTree={(repoKey) => {
-            updateSearch({ focus: repoKey, dir: 'both', repo: undefined })
+            pushSearch({ focus: repoKey, dir: 'both', repo: undefined })
           }}
           onDispatch={(draft) => setDispatchDraft(draft)}
           onOpenRun={(runId) => {
@@ -727,7 +740,7 @@ function DashboardPage() {
             setRunDrawerOpen(true)
           }}
           onOpenInGit={(repoKey) =>
-            updateSearch({ view: 'git', gitRepo: repoKey, repo: undefined })
+            pushSearch({ view: 'git', gitRepo: repoKey, repo: undefined })
           }
         />
       ) : activeView === 'git' && !isServerMirror ? (
@@ -735,7 +748,7 @@ function DashboardPage() {
           localRepos={localRepos}
           selectedRepoKey={search.gitRepo}
           onSelectRepoKey={(gitRepo) => updateSearch({ gitRepo })}
-          onOpenRepoInspector={(repoKey) => updateSearch({ repo: repoKey })}
+          onOpenRepoInspector={openRepo}
         />
       ) : (
         <main
@@ -836,7 +849,7 @@ function DashboardPage() {
               selectedRepoKey={search.repo}
               focusedRepoKey={search.focus}
               isServerMirror={isServerMirror}
-              onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+              onSelectRepo={openRepo}
               onFocusTree={(repoKey) =>
                 updateSearch({
                   focus: search.focus === repoKey ? undefined : repoKey,
@@ -859,7 +872,7 @@ function DashboardPage() {
             mirrorKnown={Boolean(snapshot)}
             showBots={showBots}
             onToggleBots={() => updateSearch({ bots: !showBots || undefined })}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onSelectRepo={openRepo}
             onOpenRun={(runId) => {
               setActiveRunId(runId)
               setRunDrawerOpen(true)
@@ -872,7 +885,7 @@ function DashboardPage() {
             repos={filteredRepos}
             selectedRepoKey={search.repo}
             focusedRepoKey={search.focus}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onSelectRepo={openRepo}
             onFocusTree={(repoKey) =>
               updateSearch({
                 focus: search.focus === repoKey ? undefined : repoKey,
@@ -888,7 +901,7 @@ function DashboardPage() {
             snapshot={depsSnapshot}
             isLoading={depsQuery.isLoading}
             isServerMirror={isServerMirror}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onSelectRepo={openRepo}
             onDispatch={(draft) => setDispatchDraft(draft)}
           />
         )}
@@ -897,7 +910,7 @@ function DashboardPage() {
           <EvalsView
             selection={{ experiment: search.exp, run: search.run }}
             isServerMirror={isServerMirror}
-            onChange={(next) => updateSearch({ exp: next.experiment, run: next.run })}
+            onChange={(next) => pushSearch({ exp: next.experiment, run: next.run })}
           />
         )}
 
@@ -908,7 +921,7 @@ function DashboardPage() {
             runs={agentRunsQuery.data ?? []}
             isLoading={watchersQuery.isLoading}
             isServerMirror={isServerMirror}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onSelectRepo={openRepo}
             onDispatch={(draft) => setDispatchDraft(draft)}
             onOpenRun={(runId) => {
               setActiveRunId(runId)
@@ -922,14 +935,14 @@ function DashboardPage() {
             repos={filteredRepos}
             showBots={showBots}
             onToggleBots={() => updateSearch({ bots: !showBots || undefined })}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onSelectRepo={openRepo}
           />
         )}
 
         {activeView === 'ci' && (
           <CiRunsFeedView
             repos={filteredRepos}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onSelectRepo={openRepo}
           />
         )}
 
@@ -937,14 +950,14 @@ function DashboardPage() {
           <ReleasesFeedView
             repos={filteredRepos}
             allRepos={allRepos}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onSelectRepo={openRepo}
           />
         )}
 
         {activeView === 'issues' && (
           <IssuesFeedView
             repos={filteredRepos}
-            onSelectRepo={(repoKey) => updateSearch({ repo: repoKey })}
+            onSelectRepo={openRepo}
           />
         )}
         </main>
