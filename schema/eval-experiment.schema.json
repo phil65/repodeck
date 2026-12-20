@@ -131,6 +131,25 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "config_options": {
+                    "description": "Extra ACP session config options to set (e.g. thought_level, reasoning_effort, fast-mode), keyed by configId or category",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    }
+                  },
                   "system_prompt": {
                     "description": "Replaces the agent's own system prompt, if the agent allows that",
                     "type": "string",
@@ -162,6 +181,25 @@
                     "description": "A value of the agent's model option, e.g. haiku",
                     "type": "string",
                     "minLength": 1
+                  },
+                  "config_options": {
+                    "description": "Extra ACP session config options to set (e.g. thought_level, reasoning_effort, fast-mode), keyed by configId or category",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    }
                   },
                   "system_prompt": {
                     "description": "Replaces the agent's own system prompt, if the agent allows that",
@@ -226,6 +264,25 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "config_options": {
+                  "description": "Extra ACP session config options to set (e.g. thought_level, reasoning_effort, fast-mode), keyed by configId or category",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
+                },
                 "system_prompt": {
                   "description": "Replaces the agent's own system prompt, if the agent allows that",
                   "type": "string",
@@ -257,6 +314,25 @@
                   "description": "A value of the agent's model option, e.g. haiku",
                   "type": "string",
                   "minLength": 1
+                },
+                "config_options": {
+                  "description": "Extra ACP session config options to set (e.g. thought_level, reasoning_effort, fast-mode), keyed by configId or category",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  }
                 },
                 "system_prompt": {
                   "description": "Replaces the agent's own system prompt, if the agent allows that",

@@ -1,16 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plus, Scale, Trash2, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Loader2, Plus, RefreshCw, Scale, Trash2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   getEvalEditorDataFn,
   getEvalServerTextsFn,
   listEvalReposFn,
+  probeEvalAgentOptionsFn,
   saveEvalExperimentFn,
   saveEvalOverridesFn,
 } from '../functions/evals'
 import { DEFAULT_WATCH, EVAL_METRICS } from '../lib/eval-metrics'
 import { JUDGE_BATCH_MAX, JUDGE_BATCH_MIN } from '../lib/eval-judge'
-import type { EvalEditorData, EvalServerTexts } from '../lib/eval-results-types'
+import type { EvalAgentOptionsResult, EvalEditorData, EvalServerTexts } from '../lib/eval-results-types'
 import { cn } from '../lib/utils'
 
 // ---------------------------------------------------------------------------------------------
@@ -86,6 +87,7 @@ interface VariantRow {
   id: string
   kind: AgentKind
   model: string
+  configOptions: Record<string, string | boolean>
   runner: string
   manifest: string
   agentName: string
@@ -135,7 +137,19 @@ function without(o: unknown, keys: string[]): Record<string, unknown> {
 }
 
 function emptyVariant(n: number): VariantRow {
-  return { id: `agent-${n}`, kind: 'claude-code', model: 'haiku', runner: '', manifest: '', agentName: '', commandLine: '', tools: '', systemPrompt: '', extra: {} }
+  return {
+    id: `agent-${n}`,
+    kind: 'claude-code',
+    model: 'haiku',
+    configOptions: {},
+    runner: '',
+    manifest: '',
+    agentName: '',
+    commandLine: '',
+    tools: '',
+    systemPrompt: '',
+    extra: {},
+  }
 }
 
 /** A published package as a server entry: `npx` or `uvx` with a fixed version. */
@@ -149,13 +163,23 @@ function packageServer(p: EvalEditorData['packages'][number], version: string): 
   return null
 }
 
+function readConfigOptions(raw: unknown): Record<string, string | boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, string | boolean> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string' || typeof v === 'boolean') out[k] = v
+  }
+  return out
+}
+
 /** An agent of the file as a form row. */
 function agentRow(a: any, base: VariantRow): VariantRow {
   const row = {
     ...base,
     model: String(a.model ?? ''),
+    configOptions: readConfigOptions(a.config_options),
     systemPrompt: String(a.system_prompt ?? ''),
-    extra: without(a, ['type', 'model', 'system_prompt', 'tools', 'command', 'args']),
+    extra: without(a, ['type', 'model', 'config_options', 'system_prompt', 'tools', 'command', 'args']),
   }
   if (a.type === 'claude-code') return { ...row, kind: 'claude-code' as const, tools: (a.tools ?? []).join(' ') }
   const args: string[] = Array.isArray(a.args) ? a.args.map(String) : []
@@ -168,9 +192,11 @@ function agentRow(a: any, base: VariantRow): VariantRow {
 
 /** A form row as the file's agent; runners are resolved by the server. */
 function agentOf(v: VariantRow): Record<string, unknown> {
+  const hasConfig = Object.keys(v.configOptions).length > 0
   const common = {
     ...v.extra,
     ...(v.model.trim() ? { model: v.model.trim() } : {}),
+    ...(hasConfig ? { config_options: v.configOptions } : {}),
     ...(v.systemPrompt.trim() ? { system_prompt: v.systemPrompt } : {}),
   }
   if (v.kind === 'claude-code') {
@@ -252,11 +278,81 @@ function experimentOf(d: Draft): Record<string, unknown> {
   }
 }
 
-/** The fields of an agent: by kind its model, tools, manifest, runner or command, and a system prompt. */
+/** The fields of an agent: by kind its model, live ACP config options, tools, manifest, runner or command, and a system prompt. */
 function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorData; onChange: (patch: Partial<VariantRow>) => void }) {
+  const probeKey = useMemo(() => {
+    if (v.kind === 'claude-code') return 'claude-code'
+    if (v.kind === 'runner') return v.runner ? `runner:${v.runner}` : ''
+    if (v.kind === 'agentpool') return v.manifest.trim() && v.agentName.trim() ? `agentpool:${v.manifest.trim()}:${v.agentName.trim()}` : ''
+    return v.commandLine.trim() ? `acp:${v.commandLine.trim()}` : ''
+  }, [v.kind, v.runner, v.manifest, v.agentName, v.commandLine])
+
+  const [probedState, setProbedState] = useState<{ key: string; result: EvalAgentOptionsResult } | null>(null)
+  const [probeError, setProbeError] = useState<{ key: string; message: string } | null>(null)
+  const latestKeyRef = useRef(probeKey)
+  latestKeyRef.current = probeKey
+
+  const probe = useMutation({
+    mutationFn: async ({ refresh }: { refresh: boolean }) => {
+      const key = probeKey
+      if (!key) throw new Error('Select a runner or enter an ACP command first')
+      const payload =
+        v.kind === 'claude-code'
+          ? { kind: 'claude-code' as const, refresh }
+          : v.kind === 'runner'
+            ? { kind: 'runner' as const, runnerId: v.runner, refresh }
+            : v.kind === 'agentpool'
+              ? { kind: 'agentpool' as const, repoKey: data.repoKey, manifest: v.manifest.trim(), agentName: v.agentName.trim(), refresh }
+              : { kind: 'acp' as const, repoKey: data.repoKey, commandLine: v.commandLine.trim(), refresh }
+      const result = await probeEvalAgentOptionsFn({ data: payload })
+      return { key, result }
+    },
+    onSuccess: ({ key, result }) => {
+      if (latestKeyRef.current !== key) return
+      setProbeError(null)
+      setProbedState({ key, result })
+    },
+    onError: (err) => {
+      setProbeError({ key: latestKeyRef.current, message: err instanceof Error ? err.message : String(err) })
+    },
+  })
+
+  // Auto-probe when a RepoDeck ACP runner is picked so its models & options load immediately
+  const autoProbedRef = useRef<string>('')
+  useEffect(() => {
+    if (v.kind === 'runner' && v.runner && probeKey && autoProbedRef.current !== probeKey) {
+      autoProbedRef.current = probeKey
+      probe.mutate({ refresh: false })
+    }
+  }, [v.kind, v.runner, probeKey])
+
+  const probed = probedState?.key === probeKey ? probedState.result : null
+  const activeError = probeError?.key === probeKey ? probeError.message : null
+  const modelOpt = probed?.options.find(
+    (o): o is Extract<EvalAgentOptionsResult['options'][number], { type: 'select' }> =>
+      o.type === 'select' && (o.category === 'model' || o.configId === 'model'),
+  )
+  const extraOpts = probed ? probed.options.filter((o) => o !== modelOpt) : []
+  const knownExtraIds = new Set(extraOpts.map((o) => o.configId))
+  const unmappedSaved = Object.entries(v.configOptions).filter(([k]) => !knownExtraIds.has(k))
+
+  const setConfigOption = (configId: string, nextValue: string | boolean | undefined) => {
+    const next = { ...v.configOptions }
+    if (nextValue === undefined) delete next[configId]
+    else next[configId] = nextValue
+    onChange({ configOptions: next })
+  }
+
   return (
     <>
-      <select className={input} value={v.kind} onChange={(e) => onChange({ kind: e.target.value as AgentKind })}>
+      <select
+        className={input}
+        value={v.kind}
+        onChange={(e) => {
+          const nextKind = e.target.value as AgentKind
+          onChange({ kind: nextKind, ...(nextKind !== v.kind ? { configOptions: {} } : {}) })
+        }}
+      >
         <option value="claude-code">Claude Code</option>
         <option value="agentpool">agentpool agent</option>
         <option value="runner" disabled={data.runners.length === 0}>RepoDeck ACP runner</option>
@@ -265,8 +361,29 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
       <div className="grid gap-2 sm:grid-cols-2">
         {v.kind === 'claude-code' && (
           <>
-            <input className={input} list="eval-claude-models" value={v.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="model" />
-            <input className={input} value={v.tools} onChange={(e) => onChange({ tools: e.target.value })} placeholder="built-in tools (default: none)" title="e.g. Read Write Bash" />
+            {modelOpt ? (
+              <select className={input} value={v.model} onChange={(e) => onChange({ model: e.target.value })} title="Model">
+                <option value="">(default: {modelOpt.currentValue})</option>
+                {v.model && !modelOpt.choices.some((c) => c.value === v.model) && <option value={v.model}>{v.model}</option>}
+                {modelOpt.choices.map((c) => (
+                  <option key={c.value} value={c.value} title={c.description ?? undefined}>
+                    {c.name === c.value ? c.value : `${c.name} (${c.value})`}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input className={input} list="eval-claude-models" value={v.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="model" />
+            )}
+            <div className="flex gap-1">
+              <input className={input} value={v.tools} onChange={(e) => onChange({ tools: e.target.value })} placeholder="built-in tools (default: none)" title="e.g. Read Write Bash" />
+              <Button
+                onClick={() => probe.mutate({ refresh: Boolean(probed) })}
+                disabled={probe.isPending || !probeKey}
+                title={probed ? 'Refresh live ACP models & options' : 'Load live ACP models & options'}
+              >
+                {probe.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+              </Button>
+            </div>
           </>
         )}
         {v.kind === 'agentpool' && (
@@ -276,7 +393,7 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
           </>
         )}
         {v.kind === 'runner' && (
-          <select className={input} value={v.runner} onChange={(e) => onChange({ runner: e.target.value })}>
+          <select className={input} value={v.runner} onChange={(e) => onChange({ runner: e.target.value, model: '', configOptions: {} })}>
             <option value="">choose a runner</option>
             {data.runners.map((r) => (
               <option key={r.id} value={r.id}>
@@ -286,10 +403,104 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
           </select>
         )}
         {v.kind === 'acp' && (
-          <input className={cn(input, 'sm:col-span-2')} value={v.commandLine} onChange={(e) => onChange({ commandLine: e.target.value })} placeholder="e.g. codex-acp" />
+          <input className={cn(input, 'sm:col-span-2')} value={v.commandLine} onChange={(e) => onChange({ commandLine: e.target.value })} placeholder="e.g. codex-acp or agy acp" />
         )}
         {v.kind !== 'claude-code' && (
-          <input className={input} value={v.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="model (optional)" />
+          <div className={cn('flex gap-1', v.kind === 'acp' || v.kind === 'agentpool' ? 'sm:col-span-2' : '')}>
+            {modelOpt ? (
+              <select className={input} value={v.model} onChange={(e) => onChange({ model: e.target.value })} title="ACP model option">
+                <option value="">(default: {modelOpt.currentValue})</option>
+                {v.model && !modelOpt.choices.some((c) => c.value === v.model) && <option value={v.model}>{v.model}</option>}
+                {modelOpt.choices.map((c) => (
+                  <option key={c.value} value={c.value} title={c.description ?? undefined}>
+                    {c.name === c.value ? c.value : `${c.name} (${c.value})`}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input className={input} value={v.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="model (optional)" />
+            )}
+            <Button
+              onClick={() => probe.mutate({ refresh: Boolean(probed) })}
+              disabled={probe.isPending || !probeKey}
+              title={probed ? 'Refresh live ACP models & options' : 'Query ACP agent for available models & config options'}
+            >
+              {probe.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+              {!probed && <span>Models</span>}
+            </Button>
+          </div>
+        )}
+        {extraOpts.length > 0 && (
+          <div className="grid gap-2 rounded-md border border-white/5 bg-black/20 p-2 sm:col-span-2 sm:grid-cols-2">
+            {extraOpts.map((opt) => {
+              const current = v.configOptions[opt.configId]
+              return (
+                <div key={opt.configId} title={opt.description ?? opt.configId}>
+                  <span className="mb-0.5 block text-[10px] text-slate-400">
+                    {opt.name} <span className="font-mono text-slate-500">({opt.configId})</span>
+                  </span>
+                  {opt.type === 'select' ? (
+                    <select
+                      className={input}
+                      value={typeof current === 'string' ? current : ''}
+                      onChange={(e) => setConfigOption(opt.configId, e.target.value || undefined)}
+                    >
+                      <option value="">(default: {opt.currentValue})</option>
+                      {typeof current === 'string' && !opt.choices.some((c) => c.value === current) && (
+                        <option value={current}>{current}</option>
+                      )}
+                      {opt.choices.map((c) => (
+                        <option key={c.value} value={c.value} title={c.description ?? undefined}>
+                          {c.name === c.value ? c.value : `${c.name} (${c.value})`}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <select
+                      className={input}
+                      value={typeof current === 'boolean' ? String(current) : ''}
+                      onChange={(e) =>
+                        setConfigOption(opt.configId, e.target.value === '' ? undefined : e.target.value === 'true')
+                      }
+                    >
+                      <option value="">(default: {opt.currentValue ? 'on' : 'off'})</option>
+                      <option value="true">on (true)</option>
+                      <option value="false">off (false)</option>
+                    </select>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {unmappedSaved.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2">
+            {unmappedSaved.map(([k, val]) => (
+              <span
+                key={k}
+                className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-200"
+              >
+                {k}={String(val)}
+                <button
+                  type="button"
+                  onClick={() => setConfigOption(k, undefined)}
+                  className="text-sky-300/70 hover:text-white"
+                  title={`Remove ${k}`}
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {probed && (
+          <p className="font-mono text-[10px] text-slate-500 sm:col-span-2">
+            {probed.agentName}
+            {probed.agentVersion ? ` ${probed.agentVersion}` : ''} · via {probed.source} · {probed.options.length} option{probed.options.length === 1 ? '' : 's'}
+          </p>
+        )}
+        {activeError && (
+          <p className="text-[11px] text-rose-300 sm:col-span-2">Options probe failed: {activeError}</p>
         )}
         <textarea
           className={cn(input, 'min-h-[30px] font-sans sm:col-span-2')}

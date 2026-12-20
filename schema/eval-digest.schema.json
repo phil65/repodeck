@@ -73,6 +73,18 @@
         "model": {
           "description": "As the agent reports it, else as asked for",
           "type": "string"
+        },
+        "config_options": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "boolean"
+            ]
+          }
         }
       },
       "required": [

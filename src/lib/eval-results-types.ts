@@ -219,3 +219,38 @@ export interface EvalServerTexts {
   /** The current overrides, as JSON text */
   overridesJson: string
 }
+
+export interface EvalAgentSelectChoice {
+  value: string
+  name: string
+  description: string | null
+}
+
+export type EvalAgentConfigOption =
+  | {
+      configId: string
+      name: string
+      description: string | null
+      category: string | null
+      type: 'select'
+      currentValue: string
+      choices: EvalAgentSelectChoice[]
+    }
+  | {
+      configId: string
+      name: string
+      description: string | null
+      category: string | null
+      type: 'boolean'
+      currentValue: boolean
+    }
+
+/** Live ACP config options (model, thinking/reasoning effort, speed, etc.) probed from a stdio agent. */
+export interface EvalAgentOptionsResult {
+  agentName: string | null
+  agentVersion: string | null
+  protocolVersion: number
+  /** `session/options` when the agent advertises session-less options, else `session/new` (+ `session/close`). */
+  source: 'session/options' | 'session/new'
+  options: EvalAgentConfigOption[]
+}

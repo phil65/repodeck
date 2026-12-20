@@ -266,8 +266,10 @@ shows what was synced to it, read-only: see Remote):
 - **Edit / New experiment**: a form for the experiment file. Servers come from the repo's
   `server.json` (`npx` / `uvx` with a version) or a local build; agents are Claude Code with a model,
   an agentpool agent (manifest and name), a RepoDeck ACP runner (saved with its command and
-  arguments, not its environment) or any ACP command. It writes `evals/<id>.yaml`, comments in it are
-  lost.
+  arguments, not its environment) or any ACP command. Each agent can load its live ACP models and
+  config options (`session/options` when supported, else `session/new` + `session/close`) to pick a
+  model and extra `config_options` (such as `thought_level` or `reasoning_effort`). It writes
+  `evals/<id>.yaml`, comments in it are lost.
 - **Run N missing** does what `bun run eval run` does, after asking; **Stop** is Ctrl-C (the run in
   progress counts as broken and is done again). The runner's output is under "log".
 - **Judge** (when the experiment has a judge) does what `bun run eval judge` does, after asking
@@ -418,7 +420,9 @@ variants:
 `ANTHROPIC_API_KEY`). It runs without your settings, skills, hooks, memory and other MCP servers, and
 without its built-in tools unless `tools` lists some. Claude Code still tells the model the account's
 name and e-mail. `acp` is any other ACP agent: describe it in detail in its own configuration, and
-keep your personal settings out of it there (agentpool's Claude agents: `setting_sources: []`).
+keep your personal settings out of it there (agentpool's Claude agents: `setting_sources: []`). Any
+agent may also pass `config_options` (keyed by ACP `configId` or `category`, e.g.
+`{ thought_level: "xhigh" }` or `{ reasoning_effort: "high" }`), applied after `model`.
 
 In the command and arguments of servers and agents, `./` and `../` are relative to the experiment, so
 `{ id: local, command: bun, args: [../dist/cli.js, mcp] }` tests a local build. Give every build its

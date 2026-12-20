@@ -3,8 +3,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parse as parseYaml, stringify } from 'yaml'
-import type { EvalEditorData, EvalJobStatus, EvalServerTexts } from '../lib/eval-results-types'
+import type { EvalAgentOptionsResult, EvalEditorData, EvalJobStatus, EvalServerTexts } from '../lib/eval-results-types'
 import { evalExperimentSchema, evalOverridesSchema, evalTaskSchema } from '../lib/eval-schema'
+import { probeStdioAcpConfigOptions } from './acp-stdio'
 import { readMcpServer } from './evals/mcp-probe'
 import { readYaml, resolveCommand } from './evals/plan'
 import { readRepoFile } from './agent-setup'
@@ -388,4 +389,103 @@ export function stopEvalJob(repoKey: string, file: string): EvalJobStatus {
     kill.unref?.()
   }
   return statusOf(job)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Live ACP config options discovery for the experiment editor
+
+export type EvalAgentOptionsProbeInput =
+  | { kind: 'claude-code'; refresh?: boolean }
+  | { kind: 'runner'; runnerId: string; refresh?: boolean }
+  | { kind: 'agentpool'; repoKey: string; manifest: string; agentName: string; refresh?: boolean }
+  | { kind: 'acp'; repoKey: string; commandLine: string; refresh?: boolean }
+
+const PROBE_CACHE_TTL_MS = 5 * 60_000
+const CLAUDE_UNSET_ENV = ['ANTHROPIC_API_KEY', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID']
+
+interface CachedAgentOptions {
+  at: number
+  result: EvalAgentOptionsResult
+}
+
+const agentOptionsCache: Map<string, CachedAgentOptions> = (
+  (globalThis as { __repodeckEvalAgentOptionsCache?: Map<string, CachedAgentOptions> }).__repodeckEvalAgentOptionsCache ??=
+    new Map()
+)
+
+function splitCommandLine(line: string): string[] {
+  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!)
+}
+
+export async function probeEvalAgentOptions(input: EvalAgentOptionsProbeInput): Promise<EvalAgentOptionsResult> {
+  assertLocal()
+  let cacheKey: string
+  let command: string
+  let args: string[] = []
+  let env: Record<string, string> | undefined
+  let unsetEnv: string[] | undefined
+  let sessionMeta: Record<string, unknown> | undefined
+
+  if (input.kind === 'claude-code') {
+    command = 'claude-agent-acp'
+    env = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
+    unsetEnv = CLAUDE_UNSET_ENV
+    sessionMeta = {
+      claudeCode: {
+        options: {
+          tools: [],
+          settingSources: [],
+          strictMcpConfig: true,
+          persistSession: false,
+        },
+      },
+    }
+    cacheKey = 'claude-code'
+  } else if (input.kind === 'runner') {
+    const runner = await getStoredRunner(input.runnerId)
+    if (!runner || runner.kind !== 'acp' || runner.transport !== 'stdio' || !runner.command) {
+      throw new Error(`No stdio ACP runner "${input.runnerId}"`)
+    }
+    command = runner.command
+    args = runner.args ?? []
+    env = runner.env
+    unsetEnv = runner.unsetEnv
+    cacheKey = `runner:${runner.id}:${JSON.stringify([command, args])}`
+  } else if (input.kind === 'agentpool') {
+    const root = await repoPath(input.repoKey)
+    const evalsDir = path.join(root, EVALS_DIR)
+    const resolved = resolveCommand(
+      { command: 'agentpool', args: ['serve-acp', input.manifest.trim(), '--agent', input.agentName.trim()] },
+      evalsDir,
+    )
+    command = resolved.command
+    args = resolved.args
+    cacheKey = `acp:${JSON.stringify([command, args])}`
+  } else {
+    const [cmd = '', ...rest] = splitCommandLine(input.commandLine)
+    if (!cmd) throw new Error('Enter an ACP command before loading options')
+    const root = await repoPath(input.repoKey)
+    const resolved = resolveCommand({ command: cmd, args: rest }, path.join(root, EVALS_DIR))
+    command = resolved.command
+    args = resolved.args
+    cacheKey = `acp:${JSON.stringify([command, args])}`
+  }
+
+  if (!input.refresh) {
+    const cached = agentOptionsCache.get(cacheKey)
+    if (cached && Date.now() - cached.at < PROBE_CACHE_TTL_MS) {
+      return cached.result
+    }
+  }
+
+  const result = await probeStdioAcpConfigOptions({
+    command,
+    args,
+    cwd: os.tmpdir(),
+    env,
+    unsetEnv,
+    sessionMeta,
+  })
+  agentOptionsCache.set(cacheKey, { at: Date.now(), result })
+  return result
 }

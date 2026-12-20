@@ -163,6 +163,12 @@ export const evalOverridesSchema = z.strictObject({
 
 const agentOptions = {
   model: z.string().min(1).optional().describe("A value of the agent's model option, e.g. haiku"),
+  config_options: z
+    .record(z.string().min(1), z.union([z.string().min(1), z.boolean()]))
+    .optional()
+    .describe(
+      'Extra ACP session config options to set (e.g. thought_level, reasoning_effort, fast-mode), keyed by configId or category',
+    ),
   system_prompt: z
     .string()
     .min(1)
@@ -302,6 +308,7 @@ export const evalRunSchema = z.object({
     name: z.string().optional(),
     version: z.string().optional(),
     model: z.string().optional().describe('As the agent reports it, else as asked for'),
+    config_options: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
   }),
   turns: z.array(z.object({ prompt: z.string(), answer: z.string(), stopped: z.string() })),
   tool_calls: z.array(

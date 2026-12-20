@@ -6,6 +6,7 @@ import {
   type CollectedToolCall,
   type ContentBlock,
   type NewSessionResponse,
+  type SessionConfigOption,
   type SessionUpdate,
   type Usage,
 } from 'acp-web'
@@ -132,21 +133,71 @@ function outputText(call: CollectedToolCall): string {
   return cut(typeof call.rawOutput === 'string' ? call.rawOutput : JSON.stringify(call.rawOutput))
 }
 
-async function selectModel(client: AcpClient, session: NewSessionResponse, model: string) {
+async function selectModel(
+  client: AcpClient,
+  session: NewSessionResponse,
+  model: string,
+): Promise<SessionConfigOption[]> {
+  const options = session.configOptions ?? []
   const values: string[] = []
-  for (const option of session.configOptions ?? []) {
+  for (const option of options) {
     if (option.type !== 'select' || (option.category !== 'model' && option.configId !== 'model')) continue
     const choices = option.options.flatMap((o) => ('options' in o ? o.options : [o]))
     values.push(...choices.map((c) => c.value))
     if (!choices.some((c) => c.value === model)) continue
     if (option.currentValue !== model) {
-      await client.setConfigOption(session.sessionId, option.configId, model)
+      const updated = await client.setConfigOption(session.sessionId, option.configId, model)
+      return updated.configOptions ?? options
     }
-    return
+    return options
   }
   throw new Error(
     `the agent has no model "${model}"${values.length ? ` (it has: ${values.join(', ')})` : ''}`,
   )
+}
+
+async function applyConfigOptions(
+  client: AcpClient,
+  sessionId: string,
+  initialOptions: SessionConfigOption[],
+  requested: Record<string, string | boolean>,
+): Promise<SessionConfigOption[]> {
+  let options = initialOptions
+  for (const [key, value] of Object.entries(requested)) {
+    const option =
+      options.find((o) => o.configId === key) ?? options.find((o) => o.category === key)
+    if (!option) {
+      const ids = options.map((o) => o.configId)
+      throw new Error(
+        `the agent has no config option "${key}"${ids.length ? ` (it has: ${ids.join(', ')})` : ''}`,
+      )
+    }
+    if (option.type === 'boolean') {
+      if (typeof value !== 'boolean') {
+        throw new Error(`config option "${option.configId}" expects a boolean, got ${JSON.stringify(value)}`)
+      }
+      if (option.currentValue !== value) {
+        const updated = await client.setConfigOption(sessionId, option.configId, value)
+        options = updated.configOptions ?? options
+      }
+    } else {
+      if (typeof value !== 'string') {
+        throw new Error(`config option "${option.configId}" expects a string, got ${JSON.stringify(value)}`)
+      }
+      const choices = option.options.flatMap((o) => ('options' in o ? o.options : [o]))
+      if (!choices.some((c) => c.value === value)) {
+        const valid = choices.map((c) => c.value)
+        throw new Error(
+          `config option "${option.configId}" has no value "${value}"${valid.length ? ` (it has: ${valid.join(', ')})` : ''}`,
+        )
+      }
+      if (option.currentValue !== value) {
+        const updated = await client.setConfigOption(sessionId, option.configId, value)
+        options = updated.configOptions ?? options
+      }
+    }
+  }
+  return options
 }
 
 function inside(dir: string, file: string): boolean {
@@ -163,7 +214,13 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
   const out: AgentOutcome = {
     stopped: 'error',
     duration_ms: 0,
-    agent: { type: agent.type, model: agent.model },
+    agent: {
+      type: agent.type,
+      model: agent.model,
+      ...(agent.config_options && Object.keys(agent.config_options).length > 0
+        ? { config_options: agent.config_options }
+        : {}),
+    },
     turns: [],
     tool_calls: [],
     usage: null,
@@ -234,14 +291,21 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
         _meta: sessionMeta(agent),
       }),
     )
+    let currentOptions = session.configOptions ?? []
     if (agent.type === 'claude-code') {
       // "auto" mode has a classifier decide about tool calls, and sometimes it gives no verdict
-      const mode = session.configOptions?.find((o) => o.configId === 'mode')
-      if (mode && mode.currentValue !== 'default') {
-        await alive(client.setConfigOption(session.sessionId, mode.configId, 'default'))
+      const mode = currentOptions.find((o) => o.configId === 'mode')
+      if (mode && mode.currentValue !== 'default' && !agent.config_options?.mode) {
+        const updated = await alive(client.setConfigOption(session.sessionId, mode.configId, 'default'))
+        currentOptions = updated.configOptions ?? currentOptions
       }
     }
-    if (agent.model) await alive(selectModel(client, session, agent.model))
+    if (agent.model) {
+      currentOptions = await alive(selectModel(client, { ...session, configOptions: currentOptions }, agent.model))
+    }
+    if (agent.config_options && Object.keys(agent.config_options).length > 0) {
+      currentOptions = await alive(applyConfigOptions(client, session.sessionId, currentOptions, agent.config_options))
+    }
     log({ type: 'session', agent: info.info, commands: session.availableCommands?.map((c) => c.name) })
 
     clearTimeout(timer)

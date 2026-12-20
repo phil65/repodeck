@@ -1,12 +1,16 @@
 import crypto from 'node:crypto'
+import os from 'node:os'
 import {
   AcpClient,
   type JsonRpcMessage,
   type JsonRpcNotification,
   type JsonRpcRequest,
   type JsonRpcResponse,
+  type Meta,
+  type SessionConfigOption,
 } from 'acp-web'
 import { createStdioTransport, type StdioTransport } from 'acp-web/stdio'
+import type { EvalAgentConfigOption, EvalAgentOptionsResult } from '../lib/eval-results-types'
 import { assertStdioRunnersAllowed } from './acp-registry'
 import { getWorkspaceRoot } from './config'
 import type { StoredAcpRunner } from './runners'
@@ -427,6 +431,159 @@ export async function probeStdioAcpRunner(runner: StoredAcpRunner): Promise<Stdi
     const stderrHint = stderrLines.length > 0 ? ` — ${stderrLines.slice(-2).join(' | ')}` : ''
     return { ok: false, detail: `${msg}${stderrHint}` }
   } finally {
+    try {
+      client.dispose()
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out after ${ms / 1000}s waiting for ${label}`)), ms)
+    promise.then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
+function normalizeConfigOptions(raw: SessionConfigOption[] | undefined): EvalAgentConfigOption[] {
+  const out: EvalAgentConfigOption[] = []
+  for (const opt of raw ?? []) {
+    if (opt.type === 'boolean') {
+      out.push({
+        configId: opt.configId,
+        name: opt.name || opt.configId,
+        description: opt.description ?? null,
+        category: opt.category ?? null,
+        type: 'boolean',
+        currentValue: Boolean(opt.currentValue),
+      })
+    } else if (opt.type === 'select') {
+      const choices = (opt.options ?? []).flatMap((item) =>
+        'options' in item
+          ? item.options.map((c) => ({
+              value: c.value,
+              name: c.name || c.value,
+              description: c.description ?? null,
+            }))
+          : [
+              {
+                value: item.value,
+                name: item.name || item.value,
+                description: item.description ?? null,
+              },
+            ],
+      )
+      out.push({
+        configId: opt.configId,
+        name: opt.name || opt.configId,
+        description: opt.description ?? null,
+        category: opt.category ?? null,
+        type: 'select',
+        currentValue: opt.currentValue,
+        choices,
+      })
+    }
+  }
+  return out
+}
+
+export interface StdioAcpOptionsProbeSpec {
+  command: string
+  args?: string[]
+  cwd?: string
+  env?: Record<string, string>
+  unsetEnv?: string[]
+  sessionMeta?: Meta
+  timeoutMs?: number
+}
+
+/**
+ * Probes a stdio ACP agent for its live `configOptions` (models, reasoning/thinking effort, speed, etc.).
+ * Uses ACP v2 `session/options` (no session created) when the agent advertises `capabilities.session.options`,
+ * falling back to `session/new` (`mcpServers: []`) followed by `session/close` for v1/other agents.
+ */
+export async function probeStdioAcpConfigOptions(spec: StdioAcpOptionsProbeSpec): Promise<EvalAgentOptionsResult> {
+  assertStdioRunnersAllowed()
+  const cwd = spec.cwd || os.tmpdir()
+  const timeoutMs = spec.timeoutMs ?? 20_000
+  const stderrLines: string[] = []
+  const transport = createStdioTransport({
+    command: spec.command,
+    args: spec.args ?? [],
+    cwd,
+    env: spec.env,
+    unsetEnv: spec.unsetEnv,
+    onStderr: (chunk) => {
+      const s = chunk.trim()
+      if (s) stderrLines.push(s)
+    },
+    onWarning: () => {},
+  })
+
+  const client = new AcpClient(transport, {
+    clientInfo: { name: 'repodeck-probe', version: '0.1.0' },
+  })
+
+  let sessionId: string | null = null
+  try {
+    const init = await withTimeout(client.initialize(), timeoutMs, 'initialize')
+    const agentName = init.info?.title ?? init.info?.name ?? spec.command
+    const agentVersion = init.info?.version ?? null
+
+    if (client.supportsSessionOptions) {
+      try {
+        const res = await withTimeout(client.sessionOptions({ cwd }), timeoutMs, 'session/options')
+        return {
+          agentName,
+          agentVersion,
+          protocolVersion: init.protocolVersion,
+          source: 'session/options',
+          options: normalizeConfigOptions(res.configOptions),
+        }
+      } catch {
+        // Fall through to session/new when session/options fails despite being advertised
+      }
+    }
+
+    const session = await withTimeout(
+      client.newSession({
+        cwd,
+        mcpServers: [],
+        ...(spec.sessionMeta ? { _meta: spec.sessionMeta } : {}),
+      }),
+      timeoutMs,
+      'session/new',
+    )
+    sessionId = session.sessionId
+    return {
+      agentName,
+      agentVersion,
+      protocolVersion: init.protocolVersion,
+      source: 'session/new',
+      options: normalizeConfigOptions(session.configOptions),
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    const stderrHint = stderrLines.length > 0 ? ` — ${stderrLines.slice(-2).join(' | ')}` : ''
+    throw new Error(`${msg}${stderrHint}`)
+  } finally {
+    if (sessionId) {
+      try {
+        await withTimeout(client.closeSession(sessionId), 2_000, 'session/close')
+      } catch {
+        // Best-effort cleanup; transport disposal terminates the process either way
+      }
+    }
     try {
       client.dispose()
     } catch {
