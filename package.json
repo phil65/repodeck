@@ -7,14 +7,20 @@
     "#/*": "./src/*"
   },
   "scripts": {
-    "dev": "vite dev --port 3000",
+    "dev": "bun --bun vite dev --port 3000",
     "start": "bun scripts/serve.ts",
-    "generate-routes": "vite build",
+    "generate-routes": "bun --bun vite build",
     "gen:schema": "bun scripts/gen-schema.ts",
     "mcp": "bun scripts/mcp-stdio.ts",
     "eval": "bun scripts/eval.ts",
-    "build": "vite build",
-    "preview": "vite preview"
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview",
+    "test": "bun test",
+    "check-types": "bun check --no-script",
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix",
+    "format": "bun fmt --no-script",
+    "format:check": "bun fmt --no-script --check"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -50,13 +56,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/semver": "^7.8.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "^8.4.4"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "lightningcss"
-    ]
   }
 }

@@ -1,5 +1,5 @@
 # Multi-stage Bun production image for RepoDeck (modeled on phil65.cloud conventions).
-FROM oven/bun:1.4.5 AS base
+FROM oven/bun:1.5.0 AS base
 WORKDIR /app
 
 FROM base AS deps

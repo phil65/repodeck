@@ -9,7 +9,9 @@ watchers, agent dispatch. TanStack Start app plus an MCP server. Features: `READ
 ```bash
 bun install
 bun run dev              # http://localhost:3000
-bunx tsc --noEmit        # leaves out tests/
+bun run check-types      # bun check --no-script (leaves out tests/)
+bun run lint             # bun lint --no-script (lint:fix)
+bun run format           # bun fmt --no-script (format:check)
 bun test
 bun run build            # also regenerates src/routeTree.gen.ts
 bun run gen:schema       # after changing src/lib/manifest-schema.ts or eval-schema.ts
