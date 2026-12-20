@@ -43,6 +43,12 @@ function tryServeStatic(pathname: string): Response | null {
   const headers: Record<string, string> = {}
   if (pathname.startsWith('/assets/')) {
     headers['cache-control'] = 'public, max-age=31536000, immutable'
+  } else if (pathname === '/sw.js') {
+    headers['cache-control'] = 'no-cache'
+    headers['service-worker-allowed'] = '/'
+  } else if (pathname === '/manifest.webmanifest') {
+    headers['content-type'] = 'application/manifest+json; charset=utf-8'
+    headers['cache-control'] = 'public, max-age=300'
   } else {
     headers['cache-control'] = 'public, max-age=300'
   }
