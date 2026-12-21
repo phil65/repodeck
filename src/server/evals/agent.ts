@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import {
   AcpClient,
@@ -90,6 +91,26 @@ const MAX_OUTPUT_CHARS = 20_000
  */
 const UNSET_ENV = ['ANTHROPIC_API_KEY', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID']
 
+/**
+ * A bare command (`bun`) as an absolute path from PATH: ACP's stdio MCP servers name an
+ * absolute command, and Codex refuses others ("MCP server command must be an absolute path").
+ * Paths and commands not found stay as they are.
+ */
+export function absoluteCommand(command: string, envPath = process.env.PATH ?? ''): string {
+  if (command.includes('/')) return path.resolve(command)
+  for (const dir of envPath.split(path.delimiter)) {
+    if (!dir) continue
+    const candidate = path.join(dir, command)
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK)
+      if (fs.statSync(candidate).isFile()) return candidate
+    } catch {
+      // Not in this directory
+    }
+  }
+  return command
+}
+
 function commandOf(agent: EvalAgent) {
   if (agent.type === 'claude-code') {
     // Auto memory is no setting source: without this, runs with file tools could share a memory
@@ -114,16 +135,12 @@ function sessionMeta(agent: EvalAgent) {
 }
 
 function cut(text: string): string {
-  return text.length > MAX_OUTPUT_CHARS
-    ? `${text.slice(0, MAX_OUTPUT_CHARS)}\n[cut, ${text.length} characters]`
-    : text
+  return text.length > MAX_OUTPUT_CHARS ? `${text.slice(0, MAX_OUTPUT_CHARS)}\n[cut, ${text.length} characters]` : text
 }
 
 /** For the log: long strings (images) shortened. */
 function loggable(update: SessionUpdate): unknown {
-  return JSON.parse(
-    JSON.stringify(update, (_k, v) => (typeof v === 'string' ? cut(v) : v)),
-  ) as unknown
+  return JSON.parse(JSON.stringify(update, (_k, v) => (typeof v === 'string' ? cut(v) : v))) as unknown
 }
 
 function outputText(call: CollectedToolCall): string {
@@ -151,9 +168,7 @@ async function selectModel(
     }
     return options
   }
-  throw new Error(
-    `the agent has no model "${model}"${values.length ? ` (it has: ${values.join(', ')})` : ''}`,
-  )
+  throw new Error(`the agent has no model "${model}"${values.length ? ` (it has: ${values.join(', ')})` : ''}`)
 }
 
 async function applyConfigOptions(
@@ -164,13 +179,10 @@ async function applyConfigOptions(
 ): Promise<SessionConfigOption[]> {
   let options = initialOptions
   for (const [key, value] of Object.entries(requested)) {
-    const option =
-      options.find((o) => o.configId === key) ?? options.find((o) => o.category === key)
+    const option = options.find((o) => o.configId === key) ?? options.find((o) => o.category === key)
     if (!option) {
       const ids = options.map((o) => o.configId)
-      throw new Error(
-        `the agent has no config option "${key}"${ids.length ? ` (it has: ${ids.join(', ')})` : ''}`,
-      )
+      throw new Error(`the agent has no config option "${key}"${ids.length ? ` (it has: ${ids.join(', ')})` : ''}`)
     }
     if (option.type === 'boolean') {
       if (typeof value !== 'boolean') {
@@ -279,7 +291,7 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
               {
                 type: 'stdio',
                 name: job.serverName,
-                command: job.server.command,
+                command: absoluteCommand(job.server.command),
                 args: job.server.args,
                 env: Object.entries(job.server.env).map(([name, value]) => ({ name, value })),
               },
@@ -367,7 +379,8 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
               if (started.size > limits.max_tool_calls) stop('max_tool_calls')
             }
             // The answer is logged whole below, the commands with the session
-            if (!/_chunk$|^available_commands/.test(update.sessionUpdate)) log({ type: 'update', turn, update: loggable(update) })
+            if (!/_chunk$|^available_commands/.test(update.sessionUpdate))
+              log({ type: 'update', turn, update: loggable(update) })
           },
         }),
       )
