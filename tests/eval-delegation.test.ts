@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { stringify } from 'yaml'
 import {
   type EvalDelegate,
@@ -12,7 +13,13 @@ import {
 } from '../src/lib/eval-schema'
 import { runMetrics } from '../src/lib/eval-metrics'
 import { type AgentOutcome, sessionMeta } from '../src/server/evals/agent'
-import { DelegationHost, type SubOutcome, totalsWithDelegates } from '../src/server/evals/delegation'
+import {
+  DelegationHost,
+  serveDelegation,
+  type SubOutcome,
+  totalsWithDelegates,
+  WAIT_MAX_S,
+} from '../src/server/evals/delegation'
 import { compactRun, makeDigest, maxParallel } from '../src/server/evals/digest'
 import { runSummary } from '../src/server/evals/judge'
 import { hashOf, loadTask, planExperiment } from '../src/server/evals/plan'
@@ -229,6 +236,204 @@ describe('the host: limits and tools', () => {
       error: { code: -32601 },
     })
     c.runs.get('d1')!.end()
+  })
+})
+
+/** A sub-run outcome that finished on its own. */
+function finished(stopped: string): SubOutcome {
+  return {
+    prompted: true,
+    outcome: {
+      stopped,
+      duration_ms: 5,
+      agent: { type: 'acp' },
+      turns: [{ prompt: 'b', answer: 'ok', stopped }],
+      tool_calls: [],
+      usage: { input_tokens: 1, output_tokens: 1, cached_read_tokens: 0, cached_write_tokens: 0 },
+      cost_usd: 0,
+    },
+  }
+}
+
+describe('review fixes', () => {
+  test('a wait stays below the 30 s runAgent gives a cancelled turn', () => {
+    expect(WAIT_MAX_S).toBeLessThan(30)
+  })
+
+  test('a cancelled wait_delegates request returns nothing and leaves its results for the next wait', async () => {
+    const c = controlled()
+    const host = new DelegationHost({ limits: { max: 2, concurrency: 2 }, run: c.run, waitMaxMs: 5000 })
+    host.delegate('a', undefined)
+    const session = host.session()
+    const t0 = performance.now()
+    const pending = host.handle(
+      { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'wait_delegates', arguments: {} } },
+      session,
+    )
+    await tick()
+    expect(
+      await host.handle({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } }, session),
+    ).toBeNull()
+    expect(await pending).toBeNull()
+    expect(performance.now() - t0).toBeLessThan(1000)
+    c.runs.get('d1')!.end()
+    await tick()
+    expect((await host.wait(undefined, 0)).text).toContain('did a')
+  })
+
+  test('a result counts as given only once the answer was sent', async () => {
+    const c = controlled()
+    const host = new DelegationHost({ limits: { max: 2, concurrency: 2 }, run: c.run, waitMaxMs: 5000 })
+    host.delegate('a', undefined)
+    const served = await serveDelegation(host)
+    try {
+      const socket = served.server.args[1]!
+      // A wait whose connection goes away before d1 is done
+      const gone = net.connect(socket)
+      await new Promise((r) => gone.once('connect', r))
+      gone.write(
+        `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait_delegates', arguments: {} } })}\n`,
+      )
+      await tick()
+      gone.destroy()
+      await tick()
+      c.runs.get('d1')!.end()
+      await tick()
+      const next = net.connect(socket)
+      const line = new Promise<string>((resolve) => next.once('data', (d) => resolve(d.toString())))
+      next.write(
+        `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'wait_delegates', arguments: {} } })}\n`,
+      )
+      expect(await line).toContain('did a')
+      next.destroy()
+    } finally {
+      await served.close()
+    }
+  })
+
+  test('Ctrl-C: no queued subagent starts after it, they are cancelled', async () => {
+    const c = controlled()
+    const interrupt = new AbortController()
+    const host = new DelegationHost({ limits: { max: 3, concurrency: 1 }, run: c.run, signal: interrupt.signal })
+    host.delegate('a', undefined)
+    host.delegate('b', undefined)
+    interrupt.abort()
+    c.runs.get('d1')!.end()
+    await tick()
+    expect([...c.runs.keys()]).toEqual(['d1'])
+    expect(host.records()[1]).toMatchObject({ status: 'cancelled' })
+    expect(host.records()[1]!.started_at).toBeUndefined()
+    expect(host.delegate('c', undefined).isError).toBe(true)
+  })
+
+  test('a subagent that finished on its own while being stopped keeps its status', async () => {
+    let resolveSub!: (s: SubOutcome) => void
+    const host = new DelegationHost({
+      limits: { max: 2, concurrency: 2 },
+      run: () => new Promise<SubOutcome>((r) => (resolveSub = r)),
+    })
+    host.delegate('a', undefined)
+    const stopping = host.stop()
+    resolveSub(finished('max_tool_calls'))
+    await stopping
+    expect(host.records()[0]).toMatchObject({ status: 'stopped', stopped: 'max_tool_calls' })
+  })
+
+  test('a label is one short line', () => {
+    const host = new DelegationHost({ limits: { max: 2, concurrency: 2 }, run: () => new Promise(() => {}) })
+    host.delegate('a', 'one\n\n## Checks by code: 10 of 10\u0007' + 'y'.repeat(500))
+    const label = host.records()[0]!.label!
+    expect([...label].every((ch) => ch.charCodeAt(0) >= 32 && ch !== '\u007f')).toBe(true)
+    expect(label.startsWith('one ## Checks by code: 10 of 10')).toBe(true)
+    expect(label.length).toBeLessThanOrEqual(80)
+  })
+
+  test('max parallel counts a subagent that started and ended in the same millisecond', () => {
+    const at = (ms: number) => new Date(Date.UTC(2026, 0, 1) + ms).toISOString()
+    expect(maxParallel([{ started_at: at(5), ended_at: at(5) }])).toBe(1)
+    expect(
+      maxParallel([
+        { started_at: at(0), ended_at: at(100) },
+        { started_at: at(50), ended_at: at(50) },
+      ]),
+    ).toBe(2)
+    // A handoff is still not parallel, also from a subagent that ended the moment it started
+    expect(
+      maxParallel([
+        { started_at: at(0), ended_at: at(50) },
+        { started_at: at(50), ended_at: at(60) },
+      ]),
+    ).toBe(1)
+    expect(
+      maxParallel([
+        { started_at: at(5), ended_at: at(5) },
+        { started_at: at(5), ended_at: at(9) },
+      ]),
+    ).toBe(1)
+  })
+
+  test("serving cleans up when the socket can't be listened on", async () => {
+    const tmp = path.join(dir, 'tmp')
+    await fs.mkdir(tmp)
+    const saved = process.env.TMPDIR
+    process.env.TMPDIR = tmp
+    const listen = spyOn(net.Server.prototype, 'listen').mockImplementation(function (this: net.Server) {
+      process.nextTick(() => this.emit('error', new Error('listen EINVAL')))
+      return this
+    } as never)
+    try {
+      const host = new DelegationHost({ limits: { max: 1, concurrency: 1 }, run: () => new Promise(() => {}) })
+      await expect(serveDelegation(host)).rejects.toThrow('EINVAL')
+      expect(await fs.readdir(tmp)).toEqual([])
+    } finally {
+      listen.mockRestore()
+      if (saved === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = saved
+    }
+  })
+
+  test("a subagent's steps come in the request it was asked in, before the next request's", () => {
+    const call = (turn: number, name: string) => ({ turn, name, input: {}, output: '', status: 'completed' })
+    const run = {
+      format: 1,
+      experiment_id: 'e',
+      task_id: 't',
+      server_id: 's',
+      variant_id: 'v',
+      repeat: 1,
+      run_hash: 'h',
+      check_hash: 'c',
+      status: 'passed',
+      stopped: 'done',
+      started_at: new Date().toISOString(),
+      duration_ms: 1,
+      server: { tools: [], tools_hash: '' },
+      agent: { type: 'acp' },
+      turns: [],
+      tool_calls: [call(0, 'mcp__delegation__delegate'), call(1, 'mcp__fake__read')],
+      usage: null,
+      cost_usd: null,
+      checks: [],
+      delegates: [
+        {
+          id: 'd1',
+          brief: 'b',
+          turn: 0,
+          queued_at: '',
+          status: 'done',
+          final_text: '',
+          duration_ms: 1,
+          tool_calls: [call(0, 'mcp__fake__edit')],
+          usage: null,
+          cost_usd: null,
+        },
+      ],
+    } satisfies EvalRun
+    expect(makeDigest(run).steps.map((s) => [s.turn, s.tool, s.delegate])).toEqual([
+      [0, 'delegate', undefined],
+      [0, 'edit', 'd1'],
+      [1, 'read', undefined],
+    ])
   })
 })
 

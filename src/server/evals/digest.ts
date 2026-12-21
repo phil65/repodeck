@@ -268,22 +268,29 @@ function stepOf(call: EvalRun['tool_calls'][number], workDir: string | null): Ev
   }
 }
 
-/** Most subagents working at once, from their start and end times. */
+/**
+ * Most subagents working at once, from their start and end times (milliseconds). At the same
+ * moment ends come first (one taking over from another isn't parallel), then subagents that
+ * started and ended in it (they were working, if only briefly), then starts.
+ */
 export function maxParallel(delegates: readonly Pick<EvalDelegate, 'started_at' | 'ended_at'>[]): number {
-  const events: [number, number][] = []
+  // [time, order at that time]: 0 an end, 1 a subagent that started and ended then, 2 a start
+  const events: [number, 0 | 1 | 2][] = []
   for (const d of delegates) {
     if (!d.started_at) continue
     const start = Date.parse(d.started_at)
     const end = d.ended_at ? Date.parse(d.ended_at) : Number.POSITIVE_INFINITY
-    events.push([start, 1], [end, -1])
+    if (end === start) events.push([start, 1])
+    else events.push([start, 2], [end, 0])
   }
-  // An end before a start at the same moment: one taking over from another isn't parallel
   events.sort((a, b) => a[0] - b[0] || a[1] - b[1])
   let now = 0
   let most = 0
-  for (const [, step] of events) {
-    now += step
-    most = Math.max(most, now)
+  for (const [, kind] of events) {
+    if (kind === 0) now--
+    else if (kind === 2) now++
+    // A blip counts while it lasts, then is gone again
+    most = Math.max(most, kind === 1 ? now + 1 : now)
   }
   return most
 }
@@ -345,7 +352,8 @@ export function makeDigest(run: EvalRun): EvalDigest {
         .slice(0, MAX_FAILED)
         .map((c) => ({ name: cutLine(c.name, MAX_LINE), ...(c.detail ? { detail: cutLine(c.detail, MAX_DETAIL) } : {}) })),
     },
-    steps: [...run.tool_calls.map((call) => stepOf(call, workDir)), ...delegated],
+    // By request: the run's own calls of a request, then those of the subagents asked for in it
+    steps: [...run.tool_calls.map((call) => stepOf(call, workDir)), ...delegated].sort((a, b) => a.turn - b.turn),
     ...(run.delegates ? { delegation: delegationDigest(run.delegates) } : {}),
   }
 }

@@ -32,8 +32,14 @@ import { repodeckScript, scriptRuntime } from './plan'
 
 /** Where a run keeps its subagents' logs, beside `log.jsonl` (compaction deletes it). */
 export const DELEGATES_DIR = 'delegates'
-/** The longest `wait_delegates` blocks: harness tool-call timeouts are short (Codex: about 60 s). */
-export const WAIT_MAX_S = 45
+/**
+ * The longest `wait_delegates` blocks: harness tool-call timeouts are short (Codex: about 60 s),
+ * and a client that finishes a tool call before it honours a cancelled turn must still be done
+ * within the 30 s `runAgent` gives it.
+ */
+export const WAIT_MAX_S = 25
+/** A label is a few words on one line (it heads results, the judge's summary and the run panel) */
+const MAX_LABEL = 80
 
 export interface DelegationLimits {
   max: number
@@ -75,6 +81,17 @@ interface ToolResult {
   isError?: boolean
 }
 
+/** One MCP connection: its waits in progress by request id, so a cancellation can end one. */
+export interface DelegationSession {
+  waits: Map<string | number, AbortController>
+}
+
+/** A reply, and what to do once it was sent: a result counts as given only then. */
+interface Response {
+  reply: Record<string, unknown>
+  sent?: () => void
+}
+
 type JsonRpcId = string | number | null
 
 const PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
@@ -85,6 +102,14 @@ function statusOf(stopped: string): EvalDelegateStatus {
   if (stopped === 'done') return 'done'
   if (stopped === 'error') return 'error'
   return 'stopped'
+}
+
+/** One line without control characters, at most MAX_LABEL long; undefined when empty. */
+function cleanLabel(label: unknown): string | undefined {
+  if (typeof label !== 'string') return undefined
+  // oxlint-disable-next-line no-control-regex -- control characters are what goes
+  const line = label.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim()
+  return line ? line.slice(0, MAX_LABEL).trim() : undefined
 }
 
 function seconds(ms: number): string {
@@ -106,11 +131,30 @@ export class DelegationHost {
       turn?: () => number
       /** For tests: the longest wait in ms (default WAIT_MAX_S) */
       waitMaxMs?: number
+      /** Interrupts the run (Ctrl-C): nothing more starts, queued subagents are cancelled */
+      signal?: AbortSignal
     },
   ) {
     this.stopped = new Promise((resolve) => {
       this.markStopped = resolve
     })
+    const { signal } = options
+    if (signal?.aborted) this.halt()
+    else signal?.addEventListener('abort', () => this.halt(), { once: true })
+  }
+
+  /** Nothing more starts: queued subagents are cancelled, running ones asked to stop. */
+  private halt(): void {
+    this.stopping = true
+    for (const d of this.delegates) {
+      if (d.status === 'queued') {
+        d.status = 'cancelled'
+        d.endedAt = new Date().toISOString()
+        d.finish()
+      } else if (d.status === 'running') {
+        d.stop.abort()
+      }
+    }
   }
 
   private get running(): number {
@@ -153,7 +197,9 @@ export class DelegationHost {
       .then((sub) => {
         d.sub = sub
         d.endedAt = new Date().toISOString()
-        d.status = d.stop.signal.aborted ? 'cancelled' : statusOf(sub.outcome.stopped)
+        // Cancelled only if our stop ended it: one done (or at a limit) on its own meanwhile keeps that
+        const ours = d.stop.signal.aborted && (sub.outcome.stopped === 'cancelled' || sub.outcome.stopped === 'error')
+        d.status = ours ? 'cancelled' : statusOf(sub.outcome.stopped)
         d.finish()
         this.pump()
       })
@@ -174,9 +220,10 @@ export class DelegationHost {
     const done = new Promise<void>((resolve) => {
       finish = resolve
     })
+    const clean = cleanLabel(label)
     const d: Delegate = {
       id: `d${this.delegates.length + 1}`,
-      ...(typeof label === 'string' && label.trim() ? { label: label.trim() } : {}),
+      ...(clean ? { label: clean } : {}),
       brief,
       turn: this.options.turn?.() ?? 0,
       queuedAt: new Date().toISOString(),
@@ -195,7 +242,22 @@ export class DelegationHost {
     return { text: `${how} wait_delegates gives its result. ${this.left()}` }
   }
 
+  /** `wait_delegates` for a caller that has the answer at once: its results count as given. */
   async wait(ids: unknown, timeoutS: unknown): Promise<ToolResult> {
+    const result = (await this.waitFor(ids, timeoutS))!
+    result.deliver?.()
+    return result
+  }
+
+  /**
+   * `wait_delegates`; null when `cancel` ended it (the request was cancelled). `deliver` marks the
+   * results given: call it once the answer reached the performer, or they are given again.
+   */
+  private async waitFor(
+    ids: unknown,
+    timeoutS: unknown,
+    cancel?: AbortSignal,
+  ): Promise<(ToolResult & { deliver?: () => void }) | null> {
     let targets: Delegate[]
     if (ids !== undefined && ids !== null) {
       if (!Array.isArray(ids) || !ids.every((i) => typeof i === 'string')) {
@@ -221,19 +283,23 @@ export class DelegationHost {
     const asked = typeof timeoutS === 'number' && Number.isFinite(timeoutS) ? timeoutS * 1000 : maxMs
     const ms = Math.min(Math.max(asked, 0), maxMs)
     let timer: ReturnType<typeof setTimeout> | undefined
+    let onCancel: (() => void) | undefined
     await Promise.race([
       Promise.all(targets.map((d) => d.done)),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, ms)
+        onCancel = () => resolve()
+        cancel?.addEventListener('abort', onCancel, { once: true })
       }),
       this.stopped,
     ])
     clearTimeout(timer)
+    if (onCancel) cancel?.removeEventListener('abort', onCancel)
+    if (cancel?.aborted) return null
     const finished = targets.filter((d) => d.status !== 'running' && d.status !== 'queued')
     const open = targets.filter((d) => d.status === 'running' || d.status === 'queued')
     const parts: string[] = []
     for (const d of finished) {
-      d.reported = true
       const o = d.sub?.outcome
       const calls = o?.tool_calls.length ?? 0
       const head = `## ${d.id}${d.label ? ` (${d.label})` : ''}: ${d.status}${d.status === 'stopped' && o ? ` (${o.stopped})` : ''}, ${calls} tool calls, ${seconds(o?.duration_ms ?? 0)}`
@@ -254,7 +320,12 @@ export class DelegationHost {
       lines.push(`Still working: ${what.join(', ')}. Call wait_delegates again to wait for them.`)
     }
     lines.push(this.left())
-    return { text: lines.join('\n\n') }
+    return {
+      text: lines.join('\n\n'),
+      deliver: () => {
+        for (const d of finished) d.reported = true
+      },
+    }
   }
 
   /** The tools, with the task's limits in their descriptions. */
@@ -302,16 +373,40 @@ export class DelegationHost {
     ]
   }
 
-  /** One MCP JSON-RPC message; null for notifications and answers. */
-  async handle(message: unknown): Promise<Record<string, unknown> | null> {
+  /** A connection's state: see `respond`. */
+  session(): DelegationSession {
+    return { waits: new Map() }
+  }
+
+  /**
+   * One MCP JSON-RPC message, answered at once (in process: results count as given); null for
+   * notifications, answers and cancelled requests.
+   */
+  async handle(message: unknown, session = this.session()): Promise<Record<string, unknown> | null> {
+    const response = await this.respond(message, session)
+    response?.sent?.()
+    return response?.reply ?? null
+  }
+
+  /**
+   * One MCP JSON-RPC message of a connection; null for notifications, answers and requests the
+   * client cancelled (`notifications/cancelled`). Call `sent` once the reply is written.
+   */
+  async respond(message: unknown, session: DelegationSession): Promise<Response | null> {
     if (!message || typeof message !== 'object' || Array.isArray(message)) {
-      return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }
+      return { reply: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } } }
     }
     const { id, method, params } = message as { id?: JsonRpcId; method?: unknown; params?: Record<string, unknown> }
+    if (method === 'notifications/cancelled') {
+      const requestId = params?.requestId
+      if (typeof requestId === 'string' || typeof requestId === 'number') session.waits.get(requestId)?.abort()
+      return null
+    }
     // An answer to a request of ours (we send none), or a notification
     if (typeof method !== 'string' || id === undefined || id === null) return null
-    const ok = (result: unknown) => ({ jsonrpc: '2.0', id, result })
-    const fail = (code: number, text: string) => ({ jsonrpc: '2.0', id, error: { code, message: text } })
+    const reply = (r: Record<string, unknown>, sent?: () => void): Response => ({ reply: r, ...(sent ? { sent } : {}) })
+    const ok = (result: unknown) => reply({ jsonrpc: '2.0', id, result })
+    const fail = (code: number, text: string) => reply({ jsonrpc: '2.0', id, error: { code, message: text } })
     switch (method) {
       case 'initialize': {
         const asked = params?.protocolVersion
@@ -329,11 +424,20 @@ export class DelegationHost {
         return ok({ tools: this.tools() })
       case 'tools/call': {
         const args = (params?.arguments ?? {}) as Record<string, unknown>
-        let result: ToolResult
+        let result: (ToolResult & { deliver?: () => void }) | null
         if (params?.name === 'delegate') result = this.delegate(args.brief, args.label)
-        else if (params?.name === 'wait_delegates') result = await this.wait(args.ids, args.timeout_s)
-        else return fail(-32602, `Unknown tool: ${String(params?.name)}`)
-        return ok({ content: [{ type: 'text', text: result.text }], ...(result.isError ? { isError: true } : {}) })
+        else if (params?.name === 'wait_delegates') {
+          const cancel = new AbortController()
+          session.waits.set(id, cancel)
+          try {
+            result = await this.waitFor(args.ids, args.timeout_s, cancel.signal)
+          } finally {
+            session.waits.delete(id)
+          }
+          if (!result) return null
+        } else return fail(-32602, `Unknown tool: ${String(params?.name)}`)
+        const content = { content: [{ type: 'text', text: result.text }], ...(result.isError ? { isError: true } : {}) }
+        return reply({ jsonrpc: '2.0', id, result: content }, result.deliver)
       }
       default:
         return fail(-32601, `Method not found: ${method}`)
@@ -345,16 +449,7 @@ export class DelegationHost {
    * a limit does) and waited for. Waits in `wait_delegates` return.
    */
   async stop(): Promise<void> {
-    this.stopping = true
-    for (const d of this.delegates) {
-      if (d.status === 'queued') {
-        d.status = 'cancelled'
-        d.endedAt = new Date().toISOString()
-        d.finish()
-      } else if (d.status === 'running') {
-        d.stop.abort()
-      }
-    }
+    this.halt()
     await Promise.all(this.delegates.map((d) => d.done))
     this.markStopped()
   }
@@ -418,36 +513,48 @@ export function totalsWithDelegates(
 export async function serveDelegation(
   host: DelegationHost,
 ): Promise<{ server: EvalServer; close: () => Promise<void> }> {
+  // Before anything is made that would need cleaning up
+  const relay = await repodeckScript('eval-delegate-relay.ts')
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rd-delegate-'))
   const socket = path.join(dir, 'mcp.sock')
   const conns = new Set<net.Socket>()
   const srv = net.createServer((conn) => {
     conns.add(conn)
-    conn.on('close', () => conns.delete(conn))
+    const session = host.session()
+    conn.on('close', () => {
+      conns.delete(conn)
+      // Nobody is there to get what these waits would give: their results stay to be given
+      for (const wait of session.waits.values()) wait.abort()
+    })
     conn.on('error', () => {}) // the agent went away; its close follows
     readline.createInterface({ input: conn, crlfDelay: Number.POSITIVE_INFINITY }).on('line', (line) => {
       if (!line.trim()) return
       void (async () => {
-        let reply: Record<string, unknown> | null
+        let response: Response | null
         try {
-          reply = await host.handle(JSON.parse(line))
+          response = await host.respond(JSON.parse(line), session)
         } catch (err) {
           const parse = err instanceof SyntaxError
-          reply = {
-            jsonrpc: '2.0',
-            id: null,
-            error: { code: parse ? -32700 : -32603, message: parse ? 'Parse error' : String(err) },
-          }
+          const error = { code: parse ? -32700 : -32603, message: parse ? 'Parse error' : String(err) }
+          response = { reply: { jsonrpc: '2.0', id: null, error } }
         }
-        if (reply && !conn.destroyed) conn.write(`${JSON.stringify(reply)}\n`)
+        if (!response || conn.destroyed) return
+        conn.write(`${JSON.stringify(response.reply)}\n`, (err) => {
+          if (!err) response.sent?.()
+        })
       })()
     })
   })
-  await new Promise<void>((resolve, reject) => {
-    srv.once('error', reject)
-    srv.listen(socket, () => resolve())
-  })
-  const relay = await repodeckScript('eval-delegate-relay.ts')
+  try {
+    await new Promise<void>((resolve, reject) => {
+      srv.once('error', reject)
+      srv.listen(socket, () => resolve())
+    })
+  } catch (err) {
+    srv.close()
+    await fs.rm(dir, { recursive: true, force: true })
+    throw err
+  }
   return {
     server: { id: DELEGATION_SERVER_NAME, command: scriptRuntime(), args: [relay, socket], env: {} },
     close: async () => {
@@ -488,6 +595,7 @@ export async function startDelegation(job: DelegationJob): Promise<{
   const host = new DelegationHost({
     limits: job.limits,
     turn: job.turn,
+    ...(job.signal ? { signal: job.signal } : {}),
     run: async ({ id, brief }, stop) => {
       const file = path.join(logDir, `${id}.jsonl`)
       const t0 = performance.now()

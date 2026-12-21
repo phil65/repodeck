@@ -481,9 +481,13 @@ delegation: { max: 4, concurrency: 2 }   # or own limits
 - **What the agent sees**: a second MCP server, `delegation`, next to the one under test, with two
   tools. `delegate({ brief, label? })` starts a subagent and returns its id (`d1`, `d2`, ...) at
   once. `wait_delegates({ ids?, timeout_s? })` blocks until those subagents (default: all whose
-  result it hasn't had) are done, at most 45 s (harness tool-call timeouts are short, Codex's about
-  60 s), and returns each finished one's final message once, its status, calls and time, and which
-  are still working: it calls again to keep waiting. Over `max` a `delegate` is refused; past
+  result it hasn't had) are done, at most 25 s (harness tool-call timeouts are short, Codex's about
+  60 s, and an agent that finishes a tool call before it honours a cancelled turn must be done
+  within the 30 s the runner gives it), and returns each finished one's final message, its status,
+  calls and time, and which are still working: it calls again to keep waiting. A result counts as
+  given once the answer was sent; a wait the client cancels (`notifications/cancelled`) or whose
+  connection closes gives nothing, and its results come with the next wait. A label is cut to one
+  line of 80 characters. Over `max` a `delegate` is refused; past
   `concurrency` it is queued and starts when one is done. The tool descriptions say the rest: the
   same model, tools and folder, a subagent sees only the brief, its final message is its result.
   The prompt says nothing about delegation: whether and how to use it is part of the task.
@@ -494,7 +498,8 @@ delegation: { max: 4, concurrency: 2 }   # or own limits
   prompt, under the task's `run_limits`. It gets no delegation (depth 1). Subagents still working
   when the run ends (done, a limit, an error) are stopped: their turn is cancelled as a limit does,
   so their usage is kept, then the folder is copied and graded. One that never got its prompt cost
-  nothing. Parallel subagents write the same folder; keeping out of each other's way is the
+  nothing. A subagent that finished on its own while being stopped keeps its status. Ctrl-C
+  stops them at once, and no queued one starts after it. Parallel subagents write the same folder; keeping out of each other's way is the
   agent's job.
 - **How**: the runner serves the tools itself, in its process, on a Unix socket in a private temp
   folder (`src/server/evals/delegation.ts`); the agent starts `scripts/eval-delegate-relay.ts
