@@ -66,6 +66,8 @@ export interface AgentJob {
   /** The MCP server under test; null: none (the judge) */
   server: EvalServer | null
   serverName: string
+  /** More MCP servers by name, next to the one under test (RepoDeck's delegation server) */
+  extraServers?: readonly { name: string; server: EvalServer }[]
   prompts: readonly string[]
   /** Attached to the first prompt if the agent advertises image prompts (logged as `images`) */
   images?: readonly PromptImage[]
@@ -77,6 +79,11 @@ export interface AgentJob {
   limits: { turn_timeout: number; max_tool_calls: number }
   log: (entry: Record<string, unknown>) => void
   signal?: AbortSignal
+  /**
+   * Ends the conversation as a limit does (`cancelled`): a turn in progress is cancelled and its
+   * answer and usage kept; before a turn, the agent is closed at once. `signal` interrupts.
+   */
+  stopSignal?: AbortSignal
 }
 
 /** For the agent to start, take the MCP server and the model. */
@@ -121,10 +128,20 @@ function commandOf(agent: EvalAgent) {
 
 /**
  * Claude Code without the user's settings, skills, memory, hooks and MCP servers; another agent
- * with the experiment's `session_meta`.
+ * with the experiment's `session_meta`. Antigravity loads eagerly only the servers its
+ * `eagerMcpServers` names: when the experiment asks for that, `extra` servers (delegation) join
+ * them, so they come to the model the same way as the server under test.
  */
-function sessionMeta(agent: EvalAgent) {
-  if (agent.type !== 'claude-code') return agent.session_meta
+export function sessionMeta(agent: EvalAgent, extra: readonly string[] = []) {
+  if (agent.type !== 'claude-code') {
+    const meta = agent.session_meta
+    const antigravity = meta?.antigravity
+    if (!extra.length || !antigravity || typeof antigravity !== 'object' || Array.isArray(antigravity)) return meta
+    const eager = (antigravity as Record<string, unknown>).eagerMcpServers
+    if (!Array.isArray(eager)) return meta
+    const added = extra.filter((name) => !eager.includes(name))
+    return added.length ? { ...meta, antigravity: { ...antigravity, eagerMcpServers: [...eager, ...added] } } : meta
+  }
   return {
     claudeCode: {
       options: {
@@ -272,6 +289,11 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
   const onAbort = () => closed?.(new Error('interrupted'))
   job.signal?.addEventListener('abort', onAbort)
   if (job.signal?.aborted) onAbort()
+  // While a turn runs: end it as a limit does; else close the agent
+  let stopTurn: ((reason: string) => void) | undefined
+  const onStop = () => (stopTurn ? stopTurn('cancelled') : closed?.(new Error('cancelled')))
+  job.stopSignal?.addEventListener('abort', onStop)
+  if (job.stopSignal?.aborted) onStop()
   const alive = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, gone])
 
   let startedAt: number | undefined
@@ -286,24 +308,21 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
     if (agent.system_prompt && !client.agentCapabilities?.session?.systemPrompt) {
       throw new Error('the agent takes no system_prompt')
     }
+    const servers = [...(job.server ? [{ name: job.serverName, server: job.server }] : []), ...(job.extraServers ?? [])]
     const session = await alive(
       client.newSession({
         cwd: workDir,
-        mcpServers: job.server
-          ? [
-              {
-                type: 'stdio',
-                name: job.serverName,
-                command: absoluteCommand(job.server.command),
-                args: job.server.args,
-                env: Object.entries(job.server.env).map(([name, value]) => ({ name, value })),
-              },
-            ]
-          : [],
+        mcpServers: servers.map(({ name, server }) => ({
+          type: 'stdio' as const,
+          name,
+          command: absoluteCommand(server.command),
+          args: server.args,
+          env: Object.entries(server.env).map(([key, value]) => ({ name: key, value })),
+        })),
         ...(agent.system_prompt
           ? { systemPrompt: { mode: 'override', content: [{ type: 'text', text: agent.system_prompt }] } }
           : {}),
-        _meta: sessionMeta(agent),
+        _meta: sessionMeta(agent, job.extraServers?.map((e) => e.name) ?? []),
       }),
     )
     let currentOptions = session.configOptions ?? []
@@ -352,6 +371,7 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
         timer = setTimeout(() => closed?.(new Error(`still running 30 s after ${reason}`)), 30_000)
       }
       timer = setTimeout(() => stop('turn_timeout'), limits.turn_timeout * 1000)
+      stopTurn = stop
       const started = new Map<string, number>()
       const took = new Map<string, number>()
       // Not in the collected calls: what a digest needs to know which files a call touched
@@ -388,6 +408,7 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
         }),
       )
       clearTimeout(timer)
+      stopTurn = undefined
       const stopped = limit ?? (summary.stopReason === 'end_turn' ? 'done' : summary.stopReason)
       log({ type: 'answer', turn, text: summary.text, thoughts: summary.thoughts, stopped, usage: summary.usage })
       out.turns.push({ prompt, answer: summary.text, stopped })
@@ -444,6 +465,7 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
   } finally {
     clearTimeout(timer)
     job.signal?.removeEventListener('abort', onAbort)
+    job.stopSignal?.removeEventListener('abort', onStop)
     if (startedAt !== undefined) out.duration_ms = Math.round(performance.now() - startedAt)
     closed = undefined
     client.dispose()

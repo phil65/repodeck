@@ -54,7 +54,7 @@ import {
   metricCell,
 } from '../lib/eval-metrics'
 import { artifactCaption, artifactKind, formatBytes } from '../lib/eval-artifacts'
-import type { EvalArtifact, EvalDigest } from '../lib/eval-schema'
+import type { EvalArtifact, EvalDigest, EvalDigestDelegation } from '../lib/eval-schema'
 import { Exploration, FlowStatsLine } from './EvalExploration'
 import {
   CLEAR_P,
@@ -516,6 +516,43 @@ function ToolUse({ digest }: { digest: EvalDigest }) {
   )
 }
 
+/** The subagents of a run with delegation: each brief and final message, from the digest. */
+function Subagents({ delegation }: { delegation: EvalDigestDelegation }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        Subagents: {delegation.count}
+        <span className="ml-2 normal-case text-slate-600">
+          at most {delegation.max_parallel} at once · {formatSeconds(delegation.sub_duration_ms)} together ·{' '}
+          {delegation.brief_chars.toLocaleString()} characters of briefs
+        </span>
+      </h3>
+      {delegation.delegates.map((d) => (
+        <div key={d.id} className="space-y-1 rounded-lg border border-white/8 bg-[#111622] px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+            <span className="text-slate-200">{d.id}</span>
+            {d.label && <span className="text-slate-400">{d.label}</span>}
+            <span className={d.status === 'done' ? 'text-emerald-400' : 'text-amber-300'}>
+              {d.status}
+              {d.status === 'stopped' && d.stopped ? `: ${d.stopped}` : ''}
+            </span>
+            <span className="text-slate-500">
+              {d.tool_calls} calls{d.failed_calls > 0 ? ` (${d.failed_calls} failed)` : ''} ·{' '}
+              {formatSeconds(d.duration_ms)} · {formatCost(d.cost_usd)}
+            </span>
+          </div>
+          <Folding label={`brief (${d.brief_chars.toLocaleString()} characters)`}>
+            <Pre text={d.brief} />
+          </Folding>
+          <Folding label="final message">
+            <Pre text={d.final_text || '(none)'} />
+          </Folding>
+        </div>
+      ))}
+    </section>
+  )
+}
+
 /** A compacted run's conversation: the flow of its calls, without inputs and outputs. */
 function DigestFlow({ digest, prompts }: { digest: EvalDigest; prompts: string[] }) {
   return (
@@ -536,6 +573,7 @@ function DigestFlow({ digest, prompts }: { digest: EvalDigest; prompts: string[]
               <ol className="space-y-0.5 rounded-lg border border-white/8 bg-[#111622] px-3 py-2 font-mono text-[11px]">
                 {steps.map((s, i) => (
                   <li key={i} className="flex gap-2">
+                    {s.delegate && <span className="shrink-0 text-slate-500">{s.delegate}</span>}
                     <span className="shrink-0 text-slate-200">{s.tool}</span>
                     <span className={cn('shrink-0 text-[10px]', s.ok ? 'text-emerald-400' : 'text-rose-300')}>{s.ok ? 'ok' : 'failed'}</span>
                     <span className="min-w-0 truncate text-slate-500" title={[s.summary, s.error].filter(Boolean).join('\n')}>
@@ -857,6 +895,7 @@ function RunPanel({
         <Artifacts digest={d} url={url} />
         {detail.judgeProblem && <p className="text-xs text-amber-300">Judge: {detail.judgeProblem}</p>}
         <JudgeSection score={detail.judgeScore} scale={detail.judgeScale} judgments={detail.judgments} onSelectRun={onSelectRun} />
+        {d.delegation && <Subagents delegation={d.delegation} />}
         {d.steps.length > 0 && <Exploration steps={d.steps} />}
         {!run && <DigestFlow digest={d} prompts={prompts} />}
         {run &&

@@ -122,10 +122,10 @@
           "type": "null"
         }
       ],
-      "description": "null: the agent reported none, or only a total without input and output"
+      "description": "null: the agent reported none, or only a total without input and output. With delegates: theirs included"
     },
     "cost_usd": {
-      "description": "As the agent reports it (with a subscription an estimate); null: unknown, not free",
+      "description": "As the agent reports it (with a subscription an estimate); null: unknown, not free. With delegates: theirs included",
       "type": [
         "number",
         "null"
@@ -271,6 +271,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "delegate": {
+            "description": "A subagent's call: its id (d1, ...); turn is the request it was asked for in",
+            "type": "string"
           }
         },
         "required": [
@@ -317,6 +321,126 @@
     "artifacts_error": {
       "description": "Why a post_run command failed (its artifacts so far stay)",
       "type": "string"
+    },
+    "delegation": {
+      "description": "The run's subagents (tasks with delegation); their calls are among the steps, marked with delegate",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Subagents asked for"
+        },
+        "max_parallel": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "Most subagents working at once"
+        },
+        "brief_chars": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "description": "All briefs together"
+        },
+        "sub_duration_ms": {
+          "type": "number",
+          "description": "The subagents' time, summed"
+        },
+        "delegates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "d1, d2, ... in the order they were asked for"
+              },
+              "label": {
+                "type": "string"
+              },
+              "turn": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "The request of the run during which it was asked for"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "queued",
+                  "running",
+                  "done",
+                  "stopped",
+                  "error",
+                  "cancelled"
+                ],
+                "description": "stopped: it hit a run limit (see stopped)"
+              },
+              "stopped": {
+                "description": "done, turn_timeout, max_tool_calls, error, or the agent's own stop reason",
+                "type": "string"
+              },
+              "duration_ms": {
+                "type": "number",
+                "description": "The subagent's time, without setup"
+              },
+              "cost_usd": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "brief": {
+                "type": "string",
+                "description": "Cut to 4000 characters"
+              },
+              "brief_chars": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "The whole brief"
+              },
+              "final_text": {
+                "type": "string",
+                "description": "Cut to 4000 characters"
+              },
+              "tool_calls": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "failed_calls": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "id",
+              "turn",
+              "status",
+              "duration_ms",
+              "cost_usd",
+              "brief",
+              "brief_chars",
+              "final_text",
+              "tool_calls",
+              "failed_calls"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "count",
+        "max_parallel",
+        "brief_chars",
+        "sub_duration_ms",
+        "delegates"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

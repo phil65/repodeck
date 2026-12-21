@@ -100,6 +100,34 @@
         "additionalProperties": false
       }
     },
+    "delegation": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "max": {
+              "default": 6,
+              "description": "Subagents the performer may start in one run",
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "concurrency": {
+              "default": 3,
+              "description": "Subagents working at once; more wait in a queue",
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "description": "The performer may delegate subtasks to subagents (the same agent and model, the same server and folder, the brief as its only prompt) through RepoDeck's delegation MCP server. true: the defaults (max 6, concurrency 3). Part of the run hash when on"
+    },
     "post_run": {
       "default": [],
       "description": "Commands that make artifacts of a graded run (images, animations, video), kept after compaction. Not part of the check hash",

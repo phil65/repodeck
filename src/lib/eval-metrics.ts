@@ -43,6 +43,8 @@ export interface MetricsSource {
   usage: { input_tokens: number; output_tokens: number; cached_read_tokens: number; cached_write_tokens: number } | null
   duration_ms: number
   cost_usd: number | null
+  /** Subagents' calls count with the run's (their usage and cost are in the run's already) */
+  delegates?: readonly { tool_calls: MetricsSource['tool_calls'] }[]
 }
 
 /** `mcp__formcad__build_recipe` and `formcad/build_recipe` are `build_recipe`. */
@@ -64,7 +66,11 @@ export interface DigestMetricsSource {
 export function runMetrics(run: MetricsSource): EvalRunMetrics {
   return digestMetrics({
     ...run,
-    steps: run.tool_calls.map((c) => ({ tool: toolName(c.name), ok: c.status !== 'failed', output_chars: c.output.length })),
+    steps: [...run.tool_calls, ...(run.delegates ?? []).flatMap((d) => d.tool_calls)].map((c) => ({
+      tool: toolName(c.name),
+      ok: c.status !== 'failed',
+      output_chars: c.output.length,
+    })),
   })
 }
 

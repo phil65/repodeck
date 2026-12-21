@@ -142,9 +142,9 @@ export interface EvalAdaptiveState {
 export interface EvalRunDetail {
   /** What stays of the run: always there */
   digest: EvalDigest
-  /** The full run, null when compacted */
+  /** The full run, null when compacted. Without its delegates: the digest has what the panel shows of them */
   run:
-    | (Omit<EvalRun, 'tool_calls'> & {
+    | (Omit<EvalRun, 'tool_calls' | 'delegates'> & {
         tool_calls: (Omit<EvalRun['tool_calls'][number], 'input'> & { input: string })[]
       })
     | null

@@ -10,7 +10,7 @@ import { artifactType, isArtifactName } from '../lib/eval-artifacts'
 import { experimentOverview, type EvalOverviewEntry } from '../lib/eval-overview'
 import { evalDigestSchema, evalRunSchema } from '../lib/eval-schema'
 import { RUNS_DIR, SNAPSHOT_FILE, syncRunPath, type SyncRunKey } from '../lib/eval-sync'
-import type { EvalArtifactFile } from './eval-results'
+import { browserRun, type EvalArtifactFile } from './eval-results'
 
 /**
  * The Evals tab of a server (`REPODECK_MIRROR=1`) reads what `eval sync` sent from a laptop
@@ -166,7 +166,7 @@ export async function getSyncedRunDetail(repoKey: string, file: string, key: Syn
   const judging = found.snapshot.judging[rel] ?? { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: null }
   return {
     digest,
-    run: run ? { ...run, tool_calls: run.tool_calls.map((c) => ({ ...c, input: JSON.stringify(c.input ?? null, null, 2) })) } : null,
+    run: run ? browserRun(run) : null,
     prompts: found.snapshot.prompts[key.taskId] ?? [],
     ...judging,
   }

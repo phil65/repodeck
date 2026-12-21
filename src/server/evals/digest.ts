@@ -5,7 +5,9 @@ import { artifactType, isArtifactName } from '../../lib/eval-artifacts'
 import { toolName } from '../../lib/eval-metrics'
 import {
   type EvalArtifact,
+  type EvalDelegate,
   type EvalDigest,
+  type EvalDigestDelegation,
   type EvalDigestFileOp,
   type EvalDigestStep,
   type EvalRun,
@@ -25,14 +27,16 @@ export const RUN_FILE = 'run.json'
 export const DIGEST_FILE = 'digest.json'
 /** What a task's `post_run` commands write: survives compaction. */
 export const ARTIFACTS_DIR = 'artifacts'
-/** What compaction deletes; anything else in a run's folder (`artifacts/`) stays. */
-const BULKY = [RUN_FILE, 'log.jsonl', 'work'] as const
+/** What compaction deletes; anything else in a run's folder (`artifacts/`) stays. `delegates`: subagents' logs. */
+const BULKY = [RUN_FILE, 'log.jsonl', 'work', 'delegates'] as const
 
 const MAX_LINE = 160
 const MAX_DETAIL = 200
 /** Failed checks kept by name: a broken part can fail a hundred probes; the first ones say enough */
 const MAX_FAILED = 20
 const MAX_SUMMARY = 120
+/** A subagent's brief and final message as a digest keeps them (the judge reads them there) */
+const MAX_DELEGATE_TEXT = 4000
 
 function cutLine(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim()
@@ -247,9 +251,74 @@ export function describeCall(
   return { ...(summary ? { summary } : {}), ...(files.length ? { files: dedupe(files) } : {}) }
 }
 
+function cutText(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+function stepOf(call: EvalRun['tool_calls'][number], workDir: string | null): EvalDigestStep {
+  const ok = call.status !== 'failed'
+  return {
+    turn: call.turn,
+    tool: toolName(call.name),
+    ok,
+    ...(ok ? {} : errorOf(call.output)),
+    output_chars: call.output.length,
+    ...(call.duration_ms !== undefined ? { duration_ms: call.duration_ms } : {}),
+    ...describeCall(call, workDir),
+  }
+}
+
+/** Most subagents working at once, from their start and end times. */
+export function maxParallel(delegates: readonly Pick<EvalDelegate, 'started_at' | 'ended_at'>[]): number {
+  const events: [number, number][] = []
+  for (const d of delegates) {
+    if (!d.started_at) continue
+    const start = Date.parse(d.started_at)
+    const end = d.ended_at ? Date.parse(d.ended_at) : Number.POSITIVE_INFINITY
+    events.push([start, 1], [end, -1])
+  }
+  // An end before a start at the same moment: one taking over from another isn't parallel
+  events.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  let now = 0
+  let most = 0
+  for (const [, step] of events) {
+    now += step
+    most = Math.max(most, now)
+  }
+  return most
+}
+
+/** The delegation metrics and what the judge reads of each subagent. */
+export function delegationDigest(delegates: readonly EvalDelegate[]): EvalDigestDelegation {
+  return {
+    count: delegates.length,
+    max_parallel: maxParallel(delegates),
+    brief_chars: delegates.reduce((sum, d) => sum + d.brief.length, 0),
+    sub_duration_ms: delegates.reduce((sum, d) => sum + d.duration_ms, 0),
+    delegates: delegates.map((d) => ({
+      id: d.id,
+      ...(d.label ? { label: d.label } : {}),
+      turn: d.turn,
+      status: d.status,
+      ...(d.stopped ? { stopped: d.stopped } : {}),
+      duration_ms: d.duration_ms,
+      cost_usd: d.cost_usd,
+      brief: cutText(d.brief, MAX_DELEGATE_TEXT),
+      brief_chars: d.brief.length,
+      final_text: cutText(d.final_text, MAX_DELEGATE_TEXT),
+      tool_calls: d.tool_calls.length,
+      failed_calls: d.tool_calls.filter((c) => c.status === 'failed').length,
+    })),
+  }
+}
+
 export function makeDigest(run: EvalRun): EvalDigest {
   const workDir = workDirOf(run)
   const failed = run.checks.filter((c) => !c.pass)
+  // A subagent's calls count with the run's (metrics, files touched), marked, in the request it was asked for in
+  const delegated = (run.delegates ?? []).flatMap((d) =>
+    d.tool_calls.map((call): EvalDigestStep => ({ ...stepOf(call, workDir), turn: d.turn, delegate: d.id })),
+  )
   return {
     format: 1,
     experiment_id: run.experiment_id,
@@ -276,18 +345,8 @@ export function makeDigest(run: EvalRun): EvalDigest {
         .slice(0, MAX_FAILED)
         .map((c) => ({ name: cutLine(c.name, MAX_LINE), ...(c.detail ? { detail: cutLine(c.detail, MAX_DETAIL) } : {}) })),
     },
-    steps: run.tool_calls.map((call): EvalDigestStep => {
-      const ok = call.status !== 'failed'
-      return {
-        turn: call.turn,
-        tool: toolName(call.name),
-        ok,
-        ...(ok ? {} : errorOf(call.output)),
-        output_chars: call.output.length,
-        ...(call.duration_ms !== undefined ? { duration_ms: call.duration_ms } : {}),
-        ...describeCall(call, workDir),
-      }
-    }),
+    steps: [...run.tool_calls.map((call) => stepOf(call, workDir)), ...delegated],
+    ...(run.delegates ? { delegation: delegationDigest(run.delegates) } : {}),
   }
 }
 

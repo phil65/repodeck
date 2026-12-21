@@ -188,7 +188,8 @@
           "status"
         ],
         "additionalProperties": false
-      }
+      },
+      "description": "The performer's own calls (a subagent's are under delegates)"
     },
     "usage": {
       "anyOf": [
@@ -220,10 +221,10 @@
           "type": "null"
         }
       ],
-      "description": "null: the agent reported none, or only a total without input and output"
+      "description": "null: the agent reported none, or only a total without input and output. With delegates: theirs included"
     },
     "cost_usd": {
-      "description": "As the agent reports it (with a subscription an estimate); null: unknown, not free",
+      "description": "As the agent reports it (with a subscription an estimate); null: unknown, not free. With delegates: theirs included",
       "type": [
         "number",
         "null"
@@ -247,6 +248,164 @@
         "required": [
           "name",
           "pass"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "delegates": {
+      "description": "Subagents the performer started (tasks with delegation); their usage and cost are in the totals",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "d1, d2, ... in the order they were asked for"
+          },
+          "label": {
+            "type": "string"
+          },
+          "brief": {
+            "type": "string",
+            "description": "The subagent's only prompt"
+          },
+          "turn": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The request of the run during which it was asked for"
+          },
+          "queued_at": {
+            "type": "string"
+          },
+          "started_at": {
+            "description": "None: cancelled while still in the queue",
+            "type": "string"
+          },
+          "ended_at": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "stopped",
+              "error",
+              "cancelled"
+            ],
+            "description": "stopped: it hit a run limit (see stopped)"
+          },
+          "stopped": {
+            "description": "done, turn_timeout, max_tool_calls, error, or the agent's own stop reason",
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "final_text": {
+            "type": "string",
+            "description": "Its last answer, as the performer got it"
+          },
+          "duration_ms": {
+            "type": "number",
+            "description": "The subagent's time, without setup"
+          },
+          "tool_calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "turn": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "name": {
+                  "type": "string"
+                },
+                "input": {},
+                "output": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "duration_ms": {
+                  "type": "number"
+                },
+                "kind": {
+                  "description": "The ACP tool kind (read, edit, search, execute, ...), when the agent sent one",
+                  "type": "string"
+                },
+                "locations": {
+                  "description": "Paths the agent said the call touches (ACP locations)",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "turn",
+                "name",
+                "input",
+                "output",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "input_tokens": {
+                    "type": "number"
+                  },
+                  "output_tokens": {
+                    "type": "number"
+                  },
+                  "cached_read_tokens": {
+                    "type": "number"
+                  },
+                  "cached_write_tokens": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "input_tokens",
+                  "output_tokens",
+                  "cached_read_tokens",
+                  "cached_write_tokens"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_usd": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "brief",
+          "turn",
+          "queued_at",
+          "status",
+          "final_text",
+          "duration_ms",
+          "tool_calls",
+          "usage",
+          "cost_usd"
         ],
         "additionalProperties": false
       }

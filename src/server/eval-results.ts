@@ -17,7 +17,7 @@ import type {
 import { artifactType, isArtifactName } from '../lib/eval-artifacts'
 import { experimentOverview, type EvalOverviewEntry } from '../lib/eval-overview'
 import { digestMetrics } from '../lib/eval-metrics'
-import type { EvalDigest, JudgeBatch } from '../lib/eval-schema'
+import type { EvalDigest, EvalRun, JudgeBatch } from '../lib/eval-schema'
 import { agentLabel, type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from './evals/plan'
 import { ARTIFACTS_DIR, isArtifactsFolder, readDigest, readFullRun } from './evals/digest'
 import { fitScores, judgePlan, judgeSetup, type JudgeTaskPlan, runKeyOf } from './evals/judge'
@@ -314,16 +314,24 @@ async function findRun(repoKey: string, file: string, key: EvalRunKey): Promise<
   return { plan, planned }
 }
 
+/**
+ * A run for the browser: tool inputs as JSON text (they can be anything), without its subagents
+ * (the digest has what the panel shows of them).
+ */
+export function browserRun(full: EvalRun): NonNullable<EvalRunDetail['run']> {
+  const { delegates: _, ...run } = full
+  return { ...run, tool_calls: run.tool_calls.map((c) => ({ ...c, input: JSON.stringify(c.input ?? null, null, 2) })) }
+}
+
 export async function getEvalRunDetail(repoKey: string, file: string, key: EvalRunKey): Promise<EvalRunDetail> {
   const { plan, planned } = await findRun(repoKey, file, key)
   const digest = await readDigest(planned.dir)
   if (!digest) throw new Error('This run has not been done yet')
   // Compacted: the digest alone
-  const run = await readFullRun(planned.dir)
-  const tool_calls = run?.tool_calls.map((c) => ({ ...c, input: JSON.stringify(c.input ?? null, null, 2) }))
+  const full = await readFullRun(planned.dir)
   return {
     digest,
-    run: run && tool_calls ? { ...run, tool_calls } : null,
+    run: full ? browserRun(full) : null,
     prompts: [planned.task.task.initial_prompt, ...planned.task.task.turns],
     ...(await runJudgments(plan, key.taskId, digest)),
   }

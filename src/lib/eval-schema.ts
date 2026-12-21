@@ -91,6 +91,44 @@ export const evalTaskJudgeSchema = z.strictObject({
   path: ['inputs'],
 })
 
+/** RepoDeck's delegation MCP server, as the agent sees it (`mcp__delegation__delegate`). */
+export const DELEGATION_SERVER_NAME = 'delegation'
+
+/** Defaults of `delegation: true`. */
+export const DELEGATION_DEFAULTS = { max: 6, concurrency: 3 } as const
+
+export const evalDelegationSchema = z
+  .union([
+    z.boolean(),
+    z.strictObject({
+      max: z
+        .number()
+        .int()
+        .positive()
+        .default(DELEGATION_DEFAULTS.max)
+        .describe('Subagents the performer may start in one run'),
+      concurrency: z
+        .number()
+        .int()
+        .positive()
+        .default(DELEGATION_DEFAULTS.concurrency)
+        .describe('Subagents working at once; more wait in a queue'),
+    }),
+  ])
+  .describe(
+    "The performer may delegate subtasks to subagents (the same agent and model, the same server and folder, the brief as its only prompt) through RepoDeck's delegation MCP server. true: the defaults (max 6, concurrency 3). Part of the run hash when on",
+  )
+
+/** A task's delegation limits, null when off. */
+export function delegationLimits(task: { delegation?: z.output<typeof evalDelegationSchema> }): {
+  max: number
+  concurrency: number
+} | null {
+  const d = task.delegation
+  if (!d) return null
+  return d === true ? { ...DELEGATION_DEFAULTS } : { max: d.max, concurrency: d.concurrency }
+}
+
 export const evalTaskSchema = z.strictObject({
   task_id: id,
   description: z.string().min(1),
@@ -115,6 +153,7 @@ export const evalTaskSchema = z.strictObject({
     })
     .prefault({}),
   success_criteria: z.array(evalCriterionSchema).min(1),
+  delegation: evalDelegationSchema.optional(),
   post_run: z
     .array(evalPostRunSchema)
     .default([])
@@ -284,6 +323,39 @@ const usageSchema = z.object({
   cached_write_tokens: z.number(),
 })
 
+const toolCallSchema = z.object({
+  turn: z.number().int(),
+  name: z.string(),
+  input: z.unknown(),
+  output: z.string(),
+  status: z.string(),
+  duration_ms: z.number().optional(),
+  kind: z.string().optional().describe('The ACP tool kind (read, edit, search, execute, ...), when the agent sent one'),
+  locations: z.array(z.string()).optional().describe('Paths the agent said the call touches (ACP locations)'),
+})
+
+/** What became of a subagent: `cancelled` when the run ended before it was done (or before it started). */
+export const DELEGATE_STATUSES = ['queued', 'running', 'done', 'stopped', 'error', 'cancelled'] as const
+
+/** One subagent the performer started through the delegation server. */
+export const evalDelegateSchema = z.object({
+  id: z.string().describe('d1, d2, ... in the order they were asked for'),
+  label: z.string().optional(),
+  brief: z.string().describe("The subagent's only prompt"),
+  turn: z.number().int().describe('The request of the run during which it was asked for'),
+  queued_at: z.string(),
+  started_at: z.string().optional().describe('None: cancelled while still in the queue'),
+  ended_at: z.string().optional(),
+  status: z.enum(DELEGATE_STATUSES).describe('stopped: it hit a run limit (see stopped)'),
+  stopped: z.string().optional().describe("done, turn_timeout, max_tool_calls, error, or the agent's own stop reason"),
+  error: z.string().optional(),
+  final_text: z.string().describe('Its last answer, as the performer got it'),
+  duration_ms: z.number().describe("The subagent's time, without setup"),
+  tool_calls: z.array(toolCallSchema),
+  usage: usageSchema.nullable(),
+  cost_usd: z.number().nullable(),
+})
+
 export const evalRunSchema = z.object({
   format: z.literal(1),
   experiment_id: z.string(),
@@ -317,24 +389,23 @@ export const evalRunSchema = z.object({
     config_options: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
   }),
   turns: z.array(z.object({ prompt: z.string(), answer: z.string(), stopped: z.string() })),
-  tool_calls: z.array(
-    z.object({
-      turn: z.number().int(),
-      name: z.string(),
-      input: z.unknown(),
-      output: z.string(),
-      status: z.string(),
-      duration_ms: z.number().optional(),
-      kind: z.string().optional().describe('The ACP tool kind (read, edit, search, execute, ...), when the agent sent one'),
-      locations: z.array(z.string()).optional().describe('Paths the agent said the call touches (ACP locations)'),
-    }),
-  ),
-  usage: usageSchema.nullable().describe('null: the agent reported none, or only a total without input and output'),
+  tool_calls: z.array(toolCallSchema).describe("The performer's own calls (a subagent's are under delegates)"),
+  usage: usageSchema
+    .nullable()
+    .describe(
+      'null: the agent reported none, or only a total without input and output. With delegates: theirs included',
+    ),
   cost_usd: z
     .number()
     .nullable()
-    .describe('As the agent reports it (with a subscription an estimate); null: unknown, not free'),
+    .describe(
+      'As the agent reports it (with a subscription an estimate); null: unknown, not free. With delegates: theirs included',
+    ),
   checks: z.array(evalCheckSchema),
+  delegates: z
+    .array(evalDelegateSchema)
+    .optional()
+    .describe('Subagents the performer started (tasks with delegation); their usage and cost are in the totals'),
 })
 
 /** What a step of a digest did to a file. */
@@ -353,6 +424,36 @@ const digestStepSchema = z.object({
   files: z
     .array(z.object({ path: z.string().describe('Relative to the run folder where possible'), op: z.enum(DIGEST_FILE_OPS) }))
     .optional(),
+  delegate: z
+    .string()
+    .optional()
+    .describe("A subagent's call: its id (d1, ...); turn is the request it was asked for in"),
+})
+
+/** What a digest keeps of a subagent: enough for the judge and the delegation metrics. */
+const digestDelegateSchema = z.object({
+  ...evalDelegateSchema.pick({
+    id: true,
+    label: true,
+    turn: true,
+    status: true,
+    stopped: true,
+    duration_ms: true,
+    cost_usd: true,
+  }).shape,
+  brief: z.string().describe('Cut to 4000 characters'),
+  brief_chars: z.number().int().describe('The whole brief'),
+  final_text: z.string().describe('Cut to 4000 characters'),
+  tool_calls: z.number().int(),
+  failed_calls: z.number().int(),
+})
+
+const digestDelegationSchema = z.object({
+  count: z.number().int().describe('Subagents asked for'),
+  max_parallel: z.number().int().describe('Most subagents working at once'),
+  brief_chars: z.number().int().describe('All briefs together'),
+  sub_duration_ms: z.number().describe("The subagents' time, summed"),
+  delegates: z.array(digestDelegateSchema),
 })
 
 /**
@@ -404,6 +505,9 @@ export const evalDigestSchema = z.object({
     .optional()
     .describe("What the task's post_run commands made (artifacts/ survives compaction)"),
   artifacts_error: z.string().optional().describe('Why a post_run command failed (its artifacts so far stay)'),
+  delegation: digestDelegationSchema
+    .optional()
+    .describe("The run's subagents (tasks with delegation); their calls are among the steps, marked with delegate"),
 })
 
 /** One judge call: which runs it saw under which letters, and its ranking. */
@@ -462,6 +566,9 @@ export const judgmentsSchema = z.object({
 export type EvalCriterion = z.infer<typeof evalCriterionSchema>
 export type EvalPostRun = z.infer<typeof evalPostRunSchema>
 export type EvalTask = z.infer<typeof evalTaskSchema>
+export type EvalDelegate = z.infer<typeof evalDelegateSchema>
+export type EvalDelegateStatus = (typeof DELEGATE_STATUSES)[number]
+export type EvalDigestDelegation = z.infer<typeof digestDelegationSchema>
 export type EvalServer = z.infer<typeof evalServerSchema>
 export type EvalOverrides = z.infer<typeof evalOverridesSchema>
 export type EvalAgent = z.infer<typeof evalAgentSchema>

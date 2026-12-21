@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { digestMetrics } from '../../lib/eval-metrics'
-import type { EvalDigest, EvalRun } from '../../lib/eval-schema'
+import { delegationLimits, type EvalDelegate, type EvalDigest, type EvalRun } from '../../lib/eval-schema'
 import {
   type AdaptiveConfig,
   type CellState,
@@ -14,6 +14,7 @@ import {
 } from '../../lib/eval-stats'
 import { type AgentOutcome, runAgent } from './agent'
 import { runCriterion } from './check'
+import { startDelegation, totalsWithDelegates } from './delegation'
 import {
   compactableBytes,
   compactRun,
@@ -126,28 +127,57 @@ async function execute(
   // Outside the repo and the home folder: no AGENTS.md, task or check above it for the agent to find
   workDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-eval-')))
   const logFile = path.join(planned.dir, 'log.jsonl')
+  const serverName = plan.experiment.server_name
+  let delegation: Awaited<ReturnType<typeof startDelegation>> | undefined
   try {
     if (task.task.start) await fs.cp(path.join(task.dir, task.task.start), workDir, { recursive: true })
+    let turn = 0
+    const limits = delegationLimits(task.task)
+    if (limits) {
+      delegation = await startDelegation({
+        limits,
+        agent,
+        server,
+        serverName,
+        workDir,
+        runLimits: task.task.run_limits,
+        runDir: planned.dir,
+        turn: () => turn,
+        signal,
+      })
+    }
     const t0 = performance.now()
-    const outcome = await runAgent({
+    let outcome = await runAgent({
       agent,
       workDir,
       server,
-      serverName: plan.experiment.server_name,
+      serverName,
+      ...(delegation ? { extraServers: [delegation.extraServer] } : {}),
       prompts: [task.task.initial_prompt, ...task.task.turns],
       limits: task.task.run_limits,
       log: (entry) => {
+        if (entry.type === 'prompt' && typeof entry.turn === 'number') turn = entry.turn
         const ms = Math.round(performance.now() - t0)
         // Sync: in order, and there even if this process ends in the middle of a run
         appendFileSync(logFile, `${JSON.stringify({ ms, ...entry })}\n`)
       },
       signal,
     })
+    // Subagents end with the run, before its folder is copied and graded
+    let delegates: EvalDelegate[] | undefined
+    if (delegation) {
+      const close = delegation.close
+      delegation = undefined
+      delegates = await close()
+      outcome = { ...outcome, ...totalsWithDelegates(outcome, delegates) }
+    }
     await fs.cp(workDir, path.join(planned.dir, WORK_DIR), { recursive: true })
-    const run = record(outcome)
+    const run: EvalRun = { ...record(outcome), ...(delegates ? { delegates } : {}) }
     await writeRun(planned.dir, run)
     return run.status === 'error' ? run : await grade(planned, run)
   } finally {
+    // Something threw before the performer was done: its subagents end too
+    if (delegation) await delegation.close().catch(() => {})
     await fs.rm(workDir, { recursive: true, force: true })
   }
 }

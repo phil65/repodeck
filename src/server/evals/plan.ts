@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 import type { z } from 'zod'
 import {
+  DELEGATION_SERVER_NAME,
+  delegationLimits,
   type EvalAgent,
   type EvalExperiment,
   type EvalServer,
@@ -100,10 +102,12 @@ export async function loadTask(dir: string): Promise<LoadedTask> {
   }
   const { initial_prompt, turns, run_limits, success_criteria } = task
   const checkFiles = await hashFiles(dir, ['task.yaml', ...(task.start ? [task.start] : [])])
+  // Only when on: a task without it (or with `false`) keeps the hash its runs were recorded with
+  const delegation = delegationLimits(task)
   return {
     dir,
     task,
-    promptHash: hashOf(initial_prompt, turns, run_limits, startFiles),
+    promptHash: hashOf(initial_prompt, turns, run_limits, startFiles, ...(delegation ? [{ delegation }] : [])),
     checkHash: hashOf(success_criteria, checkFiles),
   }
 }
@@ -131,16 +135,21 @@ export async function fileHashes(
   return contents.flatMap((c) => (c ? [crypto.createHash('sha256').update(c).digest('hex')] : []))
 }
 
-/** `scripts/mcp-overrides.ts`, found upwards from here (this file may be bundled elsewhere). */
-async function overridesProxy(): Promise<string> {
+/** A script of RepoDeck's `scripts/`, found upwards from here (this file may be bundled elsewhere). */
+export async function repodeckScript(name: string): Promise<string> {
   let dir = path.dirname(fileURLToPath(import.meta.url))
   for (;;) {
-    const script = path.join(dir, 'scripts', 'mcp-overrides.ts')
+    const script = path.join(dir, 'scripts', name)
     if (await fs.stat(script).then(() => true, () => false)) return script
     const parent = path.dirname(dir)
-    if (parent === dir) throw new Error("can't find RepoDeck's scripts/mcp-overrides.ts")
+    if (parent === dir) throw new Error(`can't find RepoDeck's scripts/${name}`)
     dir = parent
   }
+}
+
+/** What runs RepoDeck's TypeScript scripts: Bun itself, or `bun` on the PATH under Node (vite dev). */
+export function scriptRuntime(): string {
+  return process.versions.bun ? process.execPath : 'bun'
 }
 
 /**
@@ -159,14 +168,12 @@ async function planServer(server: EvalServer, baseDir: string, experimentFile: s
   }
   // Parsed, so a typo in the format shows now, and a comment or new order is no other experiment
   hashed.push(await loadOverrides(file))
-  // Bun runs the TypeScript proxy; under Node (vite dev) `bun` is on the PATH
-  const runtime = process.versions.bun ? process.execPath : 'bun'
   return {
     server: {
       ...resolved,
       overrides: file,
-      command: runtime,
-      args: [await overridesProxy(), file, '--', resolved.command, ...resolved.args],
+      command: scriptRuntime(),
+      args: [await repodeckScript('mcp-overrides.ts'), file, '--', resolved.command, ...resolved.args],
     },
     hashed,
   }
@@ -199,6 +206,12 @@ export async function planExperiment(file: string): Promise<EvalPlan> {
   const tasks = await Promise.all(experiment.tasks.map((t) => loadTask(path.resolve(baseDir, t))))
   const twice = tasks.find((t, i) => tasks.findIndex((o) => o.task.task_id === t.task.task_id) !== i)
   if (twice) throw new Error(`${file}: task "${twice.task.task_id}" is there twice`)
+  const delegating = tasks.find((t) => delegationLimits(t.task))
+  if (delegating && experiment.server_name === DELEGATION_SERVER_NAME) {
+    throw new Error(
+      `${file}: server_name "${DELEGATION_SERVER_NAME}" is taken by delegation (task "${delegating.task.task_id}")`,
+    )
+  }
 
   const resultsDir = path.join(baseDir, 'results', experiment.experiment_id)
   const variants = await Promise.all(

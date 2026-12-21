@@ -359,6 +359,7 @@ success_criteria:
 
 - The prompt says what a user wants and never names a tool: finding it is part of the task.
 - Checks look at the result, not at the order of tool calls.
+- `delegation` (optional) lets the agent hand subtasks to subagents: see Delegation.
 
 **Check**: a command, run in the task folder. `EVAL_RUN` is the path of the run file, `EVAL_WORKDIR`
 the folder the agent worked in. With `json: true` its last line is
@@ -427,7 +428,8 @@ agent's `session_meta` is sent as the `_meta` of `session/new`, for extensions a
 there. Antigravity (`agy acp` 1.6) loads a client's MCP tools lazily: the model reads their schemas
 from files with its own file tool before it calls them through `call_mcp_tool`.
 `session_meta: { antigravity: { eagerMcpServers: [<server_name>] } }` puts the server's tools in
-its prompt instead, as other agents get them (`mcp_<server>_<tool>` in the run file). Its own
+its prompt instead, as other agents get them (`mcp_<server>_<tool>` in the run file); a task
+with delegation adds its `delegation` server there by itself. Its own
 tools still need its configuration: a custom agent with `tools: []` and `inheritMcp: true`
 (`agy acp --agent <name>`) has none besides `list_resources`, `read_resource` and `manage_task`.
 
@@ -463,6 +465,65 @@ out stays the server's), not nested parameters, not names, schemas or behaviour.
 another experiment (`run` refuses to mix them); a new comment in the file is not. Try a file by hand
 with `bun scripts/mcp-overrides.ts texts.yaml -- <command> <args>` as the MCP server of any client.
 
+### Delegation
+
+Can an agent split a large job (a whole project: docs, brand, drawings, slides) into subtasks
+and hand them on with purpose? The harnesses' own subagents differ by vendor (Claude Code's Task
+tool, Codex's own, none for Antigravity over ACP, which runs without built-in tools on purpose), so
+comparing them would compare harnesses. RepoDeck gives every agent the same delegation instead:
+
+```yaml
+# task.yaml
+delegation: true                         # max 6, concurrency 3
+delegation: { max: 4, concurrency: 2 }   # or own limits
+```
+
+- **What the agent sees**: a second MCP server, `delegation`, next to the one under test, with two
+  tools. `delegate({ brief, label? })` starts a subagent and returns its id (`d1`, `d2`, ...) at
+  once. `wait_delegates({ ids?, timeout_s? })` blocks until those subagents (default: all whose
+  result it hasn't had) are done, at most 45 s (harness tool-call timeouts are short, Codex's about
+  60 s), and returns each finished one's final message once, its status, calls and time, and which
+  are still working: it calls again to keep waiting. Over `max` a `delegate` is refused; past
+  `concurrency` it is queued and starts when one is done. The tool descriptions say the rest: the
+  same model, tools and folder, a subagent sees only the brief, its final message is its result.
+  The prompt says nothing about delegation: whether and how to use it is part of the task.
+- **A subagent** is a sub-session of the run's agent as the variant describes it (Claude Code with
+  its model and tools, or the ACP command with its environment, model, `config_options`,
+  `system_prompt` and `session_meta`), with the task's server (its own process, in the same
+  folder: a server that keeps its state on disk shows it the same files) and the brief as its only
+  prompt, under the task's `run_limits`. It gets no delegation (depth 1). Subagents still working
+  when the run ends (done, a limit, an error) are stopped: their turn is cancelled as a limit does,
+  so their usage is kept, then the folder is copied and graded. One that never got its prompt cost
+  nothing. Parallel subagents write the same folder; keeping out of each other's way is the
+  agent's job.
+- **How**: the runner serves the tools itself, in its process, on a Unix socket in a private temp
+  folder (`src/server/evals/delegation.ts`); the agent starts `scripts/eval-delegate-relay.ts
+  <socket>` as a stdio MCP server, which only relays. So the run owns its subagents (Ctrl-C stops
+  them too) and records them without another process.
+- **Recorded**: `run.json` gets `delegates`: per subagent its id, label, brief, the request it was
+  asked in, when it was queued, started and ended, status (`done`, `stopped` at a limit, `error`,
+  `cancelled` when the run ended first), its final text, tool calls, usage and cost. The run's
+  `usage` and `cost_usd` include them (unknown when any part is), so cost and token metrics compare
+  fairly with agents that do everything themselves; `tool_calls` holds the agent's own calls.
+  Each subagent's log is `delegates/<id>.jsonl` beside `log.jsonl` (compaction deletes both).
+- **Digest**: the subagents' calls are among the steps, marked `delegate: "d1"` (so `toolCalls`,
+  failed calls and files touched count them), and `delegation` has the metrics: how many, at most
+  how many at once, the briefs' length, the subagents' time together, and per subagent its brief
+  and final text (cut to 4000 characters each), status, calls and cost. The run panel shows them
+  under "Subagents".
+- **Judge**: with `include_summary` a run's `summary.md` lists its own calls and then each subagent:
+  status, calls, the brief and its final message. The prompt tells the judge so, and the rubric can
+  ask whether delegation was used with purpose (clear, self-contained briefs, parallel where it
+  helps, results used).
+- **Hashes**: `delegation` is part of the run hash only when on, so tasks without it keep their
+  runs; turning it on (or changing the limits) makes another experiment.
+- **Antigravity**: `agy acp` loads only the servers in `session_meta.antigravity.eagerMcpServers`
+  eagerly. When the experiment lists some, the runner adds `delegation` to the list for the run's
+  agent, so its tools come the same way as the server's; subagents get the experiment's list as it
+  is. Without a list both stay lazy.
+- **Cost**: with a subscription the subagents' cost is the agent's estimate too. A smoke test
+  (Claude Code haiku delegating one `add` call to one subagent) took 4 s and $0.002 in all.
+
 **Run** (`run.json`, [schema](../schema/eval-run.schema.json)): versions, answers, tool calls, tokens,
 cost and checks. Beside it are `log.jsonl` with every update, `work/`, the agent's folder,
 `digest.json` (below) and `artifacts/` (made by `post_run`).
@@ -486,7 +547,7 @@ verdict, tokens, cost and time, and the flow of tool calls. `digest.json`
 The runner writes it with the run file. Runs recorded before get one when first read. The results
 table, the metrics, the verdicts and `eval report` read only digests.
 
-**Compaction** deletes `run.json`, `log.jsonl` and `work/` and keeps `digest.json` (anything else
+**Compaction** deletes `run.json`, `log.jsonl`, `delegates/` and `work/` and keeps `digest.json` (anything else
 in the folder stays, `artifacts/` too). `report`, and `run` once it is done (after any grading, `--regrade`
 included), compact runs started more than 14 days ago (`REPODECK_EVAL_KEEP_DAYS`, `0`: never);
 `bun run eval compact <experiment.yaml>` compacts every such run now (`--older-than <days>`,

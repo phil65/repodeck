@@ -13,8 +13,10 @@ import {
   seedOf,
 } from '../../lib/eval-judge'
 import {
+  delegationLimits,
   type EvalAgent,
   type EvalDigest,
+  type EvalDigestDelegation,
   type EvalScaleCriterion,
   type EvalTaskJudge,
   type JudgeBatch,
@@ -249,18 +251,53 @@ export function runSummary(letter: string, d: EvalDigest, requests: number): str
   for (const c of d.checks.failed) lines.push(`- failed: ${c.name}${c.detail ? `: ${c.detail}` : ''}`)
   if (more > 0) lines.push(`- and ${more} more failed`)
   const failedCalls = d.steps.filter((s) => !s.ok).length
-  lines.push('', `Requests answered: ${d.turns} of ${requests}`, `Tool calls: ${d.steps.length}${failedCalls ? ` (${failedCalls} failed)` : ''}`)
+  // The run's own calls are listed; a subagent's are counted under it
+  const own = d.steps.filter((s) => !s.delegate)
+  const delegated = d.steps.length - own.length
+  lines.push(
+    '',
+    `Requests answered: ${d.turns} of ${requests}`,
+    `Tool calls: ${d.steps.length}${failedCalls ? ` (${failedCalls} failed)` : ''}${delegated ? `, ${delegated} of them by subagents` : ''}`,
+  )
   if (d.stopped !== 'done') lines.push(`Stopped early: ${d.stopped}`)
-  if (d.steps.length) lines.push('', '## Tool calls')
+  if (own.length) lines.push('', '## Tool calls')
   let turn = -1
-  d.steps.slice(0, SUMMARY_STEPS).forEach((s, i) => {
+  own.slice(0, SUMMARY_STEPS).forEach((s, i) => {
     if (s.turn !== turn && requests > 1) lines.push(`Request ${s.turn + 1}:`)
     turn = s.turn
     const what = s.ok ? (s.summary ?? '') : `failed: ${s.code ? `[${s.code}] ` : ''}${s.error ?? ''}`
     lines.push(`${i + 1}. ${s.tool}${what ? `: ${what}` : ''}`)
   })
-  if (d.steps.length > SUMMARY_STEPS) lines.push(`... and ${d.steps.length - SUMMARY_STEPS} more calls`)
+  if (own.length > SUMMARY_STEPS) lines.push(`... and ${own.length - SUMMARY_STEPS} more calls`)
+  if (d.delegation) lines.push('', ...delegationSummary(d.delegation, requests))
   return `${lines.join('\n')}\n`
+}
+
+/** The subagents of a run for the judge: each brief and final message, as the run's agent wrote and got them. */
+function delegationSummary(delegation: EvalDigestDelegation, requests: number): string[] {
+  const lines = ['## Subagents', '']
+  if (delegation.count === 0) return [...lines, 'None: the run did everything itself.']
+  lines.push(`${delegation.count} subagents, at most ${delegation.max_parallel} at once.`)
+  for (const d of delegation.delegates) {
+    const calls = `${d.tool_calls} tool calls${d.failed_calls ? ` (${d.failed_calls} failed)` : ''}`
+    const when = requests > 1 ? `, asked for in request ${d.turn + 1}` : ''
+    lines.push(
+      '',
+      `### ${d.id}${d.label ? `: ${d.label}` : ''}`,
+      '',
+      `${d.status}${d.stopped && d.status === 'stopped' ? ` (${d.stopped})` : ''}, ${calls}${when}`,
+    )
+    lines.push('', 'Brief:', '', quote(d.brief), '', 'Its final message:', '', quote(d.final_text || '(none)'))
+  }
+  return lines
+}
+
+function quote(text: string): string {
+  return text
+    .trim()
+    .split('\n')
+    .map((l) => `> ${l}`)
+    .join('\n')
 }
 
 /** A level from the middle of a criterion's scale: the example answer's, so it suggests no end. */
@@ -308,7 +345,7 @@ export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: re
     '',
     '## The runs',
     '',
-    `In ${workDir}: ${letters.map((l) => `run-${l}/`).join(', ')}. Each folder has ${files.join(', ')}.${optional}${config.include_summary ? ' summary.md lists the tool calls of the run and how many automatic checks passed.' : ''}`,
+    `In ${workDir}: ${letters.map((l) => `run-${l}/`).join(', ')}. Each folder has ${files.join(', ')}.${optional}${config.include_summary ? ` summary.md lists the tool calls of the run and how many automatic checks passed${delegationLimits(task.task) ? ", and the subagents the run's agent could delegate subtasks to: each brief it wrote and the subagent's final message" : ''}.` : ''}`,
     'Look at every file of every run before you decide: open the images with your file reading tool, unless they are attached to this message (each after its file name). The letters and their order are random: they say nothing about the runs.',
     'Automatic checks have graded the runs already; judge what they cannot: the quality the rubric asks for.',
     '',
