@@ -94,7 +94,7 @@ function computeStacks(repos: RepoRecord[]): {
       ) {
         members.add(r.key)
       }
-      if (stackId === 'mknodes' && (shortName === 'mkconvert' || shortName === 'mkdocs-run-code')) {
+      if (stackId === 'mknodes' && shortName === 'mkconvert') {
         members.add(r.key)
       }
     }
