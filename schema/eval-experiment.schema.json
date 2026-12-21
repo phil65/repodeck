@@ -227,6 +227,14 @@
                     "additionalProperties": {
                       "type": "string"
                     }
+                  },
+                  "session_meta": {
+                    "description": "The `_meta` of ACP's session/new: extensions the agent reads there, e.g. Antigravity's { antigravity: { eagerMcpServers: [<server_name>] } }",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
                   }
                 },
                 "required": [
@@ -360,6 +368,14 @@
                   "additionalProperties": {
                     "type": "string"
                   }
+                },
+                "session_meta": {
+                  "description": "The `_meta` of ACP's session/new: extensions the agent reads there, e.g. Antigravity's { antigravity: { eagerMcpServers: [<server_name>] } }",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
                 }
               },
               "required": [

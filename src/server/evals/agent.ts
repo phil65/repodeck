@@ -119,9 +119,12 @@ function commandOf(agent: EvalAgent) {
   return { command: agent.command, args: agent.args, env: agent.env }
 }
 
-/** Claude Code without the user's settings, skills, memory, hooks and MCP servers. */
+/**
+ * Claude Code without the user's settings, skills, memory, hooks and MCP servers; another agent
+ * with the experiment's `session_meta`.
+ */
 function sessionMeta(agent: EvalAgent) {
-  if (agent.type !== 'claude-code') return undefined
+  if (agent.type !== 'claude-code') return agent.session_meta
   return {
     claudeCode: {
       options: {

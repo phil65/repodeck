@@ -422,7 +422,14 @@ without its built-in tools unless `tools` lists some. Claude Code still tells th
 name and e-mail. `acp` is any other ACP agent: describe it in detail in its own configuration, and
 keep your personal settings out of it there (agentpool's Claude agents: `setting_sources: []`). Any
 agent may also pass `config_options` (keyed by ACP `configId` or `category`, e.g.
-`{ thought_level: "xhigh" }` or `{ reasoning_effort: "high" }`), applied after `model`.
+`{ thought_level: "xhigh" }` or `{ reasoning_effort: "high" }`), applied after `model`. An `acp`
+agent's `session_meta` is sent as the `_meta` of `session/new`, for extensions an agent reads only
+there. Antigravity (`agy acp` 1.6) loads a client's MCP tools lazily: the model reads their schemas
+from files with its own file tool before it calls them through `call_mcp_tool`.
+`session_meta: { antigravity: { eagerMcpServers: [<server_name>] } }` puts the server's tools in
+its prompt instead, as other agents get them (`mcp_<server>_<tool>` in the run file). Its own
+tools still need its configuration: a custom agent with `tools: []` and `inheritMcp: true`
+(`agy acp --agent <name>`) has none besides `list_resources`, `read_resource` and `manage_task`.
 
 In the command and arguments of servers and agents, `./` and `../` are relative to the experiment, so
 `{ id: local, command: bun, args: [../dist/cli.js, mcp] }` tests a local build. Give every build its

@@ -279,4 +279,47 @@ describe('ACP agent config options probe and eval config_options', () => {
     expect(bad.error).toContain('reasoning_effort')
     expect(bad.error).toContain('cosmic')
   })
+
+  test('eval runner sends session_meta as the _meta of session/new', async () => {
+    await fs.mkdir(path.join(dir, 't'), { recursive: true })
+    await fs.writeFile(
+      path.join(dir, 't', 'task.yaml'),
+      stringify({ task_id: 't', description: 'd', initial_prompt: 'go', success_criteria: [CHECK] }),
+    )
+    const meta = { antigravity: { eagerMcpServers: ['fake'] } }
+    const variant = (id: string, extra: Record<string, unknown>) => ({
+      variant_id: id,
+      agent: {
+        type: 'acp',
+        command: process.execPath,
+        args: [agentPath],
+        env: { TEST_ACP_MODE: 'v1-fallback', TEST_TRACE_FILE: path.join(dir, `trace-${id}.jsonl`) },
+        ...extra,
+      },
+    })
+    const expFile = path.join(dir, 'exp.yaml')
+    await fs.writeFile(
+      expFile,
+      stringify({
+        experiment_id: 'meta',
+        server_name: 'fake',
+        tasks: ['t'],
+        servers: [{ id: 'v1', ...SERVER }],
+        variants: [variant('with', { session_meta: meta }), variant('without', {})],
+      }),
+    )
+
+    const runs: Array<{ variant_id: string; status: string }> = []
+    await runExperiment(await planExperiment(expFile), { onDone: (_p, r) => runs.push(r) })
+    expect(runs.map((r) => r.status)).toEqual(['passed', 'passed'])
+
+    const sessionNew = async (id: string) =>
+      (await fs.readFile(path.join(dir, `trace-${id}.jsonl`), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as { method: string; params: Record<string, unknown> })
+        .find((e) => e.method === 'session/new')!.params
+    expect((await sessionNew('with'))._meta).toEqual(meta)
+    expect(await sessionNew('without')).not.toHaveProperty('_meta')
+  })
 })

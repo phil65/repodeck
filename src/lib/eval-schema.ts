@@ -191,6 +191,12 @@ export const evalAgentSchema = z.discriminatedUnion('type', [
     command: z.string().min(1).describe('Starts an ACP agent on stdio'),
     args: z.array(z.string()).default([]),
     env: z.record(z.string(), z.string()).default({}),
+    session_meta: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe(
+        "The `_meta` of ACP's session/new: extensions the agent reads there, e.g. Antigravity's { antigravity: { eagerMcpServers: [<server_name>] } }",
+      ),
   }),
 ])
 
