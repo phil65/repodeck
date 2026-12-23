@@ -7,6 +7,7 @@
  * on startup and every `REPODECK_MIRROR_INTERVAL_MIN` minutes (default 15).
  */
 
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -23,6 +24,18 @@ declare const Bun: {
 const repoRoot = path.resolve(import.meta.dirname, '..')
 const clientDir = path.join(repoRoot, 'dist', 'client')
 const serverEntryPath = path.join(repoRoot, 'dist', 'server', 'server.js')
+
+if (!process.env.APP_COMMIT) {
+  try {
+    process.env.APP_COMMIT = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    // Non-git runtime without APP_COMMIT set
+  }
+}
 
 const serverMod = (await import(serverEntryPath)) as {
   default: { fetch: (req: Request) => Response | Promise<Response> }
