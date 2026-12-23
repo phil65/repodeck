@@ -14,7 +14,7 @@
     "eval": "bun scripts/eval.ts",
     "build": "bun --bun vite build",
     "preview": "bun --bun vite preview",
-    "test": "bun test --parallel=4",
+    "test": "bun test --parallel=4 --timeout=30000",
     "check-types": "bun check --no-script && bun check --no-script -p tsconfig.test.json",
     "lint": "bun lint --no-script --max-warnings=47",
     "lint:fix": "bun lint --no-script --fix",

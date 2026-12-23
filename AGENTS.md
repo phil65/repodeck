@@ -12,7 +12,7 @@ bun run dev              # http://localhost:3000
 bun run check-types      # bun check, on src/ + scripts/ and on tests/ (tsconfig.test.json)
 bun run lint             # bun lint --no-script (lint:fix); warnings fail
 bun run format           # bun fmt --no-script (format:check)
-bun run test             # bun test --parallel=4
+bun run test             # bun test --parallel=4, 30 s per test (the eval tests start processes)
 bun run build            # also regenerates src/routeTree.gen.ts
 bun run gen:schema       # after changing src/lib/manifest-schema.ts or eval-schema.ts
 bun run eval ...         # MCP server evals, docs/evals.md; `run` costs model quota, `--dry-run` doesn't
