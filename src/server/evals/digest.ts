@@ -481,7 +481,8 @@ export async function readDigest(dir: string): Promise<EvalDigest | null> {
       try {
         digest = evalDigestSchema.parse(JSON.parse(await fs.readFile(digestFile, 'utf8')))
       } catch (err) {
-        if (runTime === null) throw new Error(`${digestFile}: ${err instanceof Error ? err.message : String(err)}`)
+        if (runTime === null)
+          throw new Error(`${digestFile}: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
       }
       if (digest) {
         if (runTime === null && !digest.compacted_at)

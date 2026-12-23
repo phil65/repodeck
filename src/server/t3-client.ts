@@ -75,13 +75,13 @@ export function isLoopbackT3Url(rawUrl: string): boolean {
  */
 export async function createLocalT3PairingCode(opts?: { ttl?: string; label?: string }): Promise<string> {
   const args = ['auth', 'pairing', 'create', '--ttl', opts?.ttl ?? '5m', '--label', opts?.label ?? 'repodeck', '--json']
-  let stdout = ''
+  let stdout: string
   try {
     const res = await execFileAsync('t3', args, { timeout: 10_000 })
     stdout = res.stdout.trim()
   } catch (err: any) {
     const detail = [err?.stderr, err?.stdout, err?.message].filter(Boolean).join(' ').trim()
-    throw new Error(`Failed to run "t3 auth pairing create --json": ${detail}`)
+    throw new Error(`Failed to run "t3 auth pairing create --json": ${detail}`, { cause: err })
   }
 
   let parsed: Record<string, unknown>

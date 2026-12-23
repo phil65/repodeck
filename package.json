@@ -14,9 +14,9 @@
     "eval": "bun scripts/eval.ts",
     "build": "bun --bun vite build",
     "preview": "bun --bun vite preview",
-    "test": "bun test",
-    "check-types": "bun check --no-script",
-    "lint": "bun lint --no-script",
+    "test": "bun test --parallel=4",
+    "check-types": "bun check --no-script && bun check --no-script -p tsconfig.test.json",
+    "lint": "bun lint --no-script --max-warnings=47",
     "lint:fix": "bun lint --no-script --fix",
     "format": "bun fmt --no-script",
     "format:check": "bun fmt --no-script --check"
@@ -50,6 +50,7 @@
   },
   "devDependencies": {
     "@tanstack/devtools-vite": "0.8.8",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

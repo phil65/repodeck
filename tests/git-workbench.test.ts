@@ -33,7 +33,8 @@ describe('Git workbench graph & diff helpers', () => {
         subject: 'Merge branch',
         authorName: 'dev',
         authorEmail: 'dev@example.com',
-        date: '2026-12-13T00:00:00Z',
+        body: '',
+        committedAt: '2026-12-13T00:00:00Z',
         refs: [],
       },
       {
@@ -43,7 +44,8 @@ describe('Git workbench graph & diff helpers', () => {
         subject: 'Main commit',
         authorName: 'dev',
         authorEmail: 'dev@example.com',
-        date: '2026-12-12T00:00:00Z',
+        body: '',
+        committedAt: '2026-12-12T00:00:00Z',
         refs: [],
       },
       {
@@ -53,7 +55,8 @@ describe('Git workbench graph & diff helpers', () => {
         subject: 'Side commit',
         authorName: 'dev',
         authorEmail: 'dev@example.com',
-        date: '2026-12-12T00:00:00Z',
+        body: '',
+        committedAt: '2026-12-12T00:00:00Z',
         refs: [],
       },
       {
@@ -63,7 +66,8 @@ describe('Git workbench graph & diff helpers', () => {
         subject: 'Initial',
         authorName: 'dev',
         authorEmail: 'dev@example.com',
-        date: '2026-12-11T00:00:00Z',
+        body: '',
+        committedAt: '2026-12-11T00:00:00Z',
         refs: [],
       },
     ])
@@ -169,9 +173,8 @@ describe('Git stashes & conventional commit auto-draft', () => {
     await saveAccounts([
       {
         id: 'acme-gh',
-        provider: 'github',
+        forge: 'github',
         url: 'https://github.com',
-        owner: 'acme',
         label: 'Acme',
         enabled: true,
       },

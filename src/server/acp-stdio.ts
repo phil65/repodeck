@@ -568,7 +568,7 @@ export async function probeStdioAcpConfigOptions(spec: StdioAcpOptionsProbeSpec)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     const stderrHint = stderrLines.length > 0 ? ` — ${stderrLines.slice(-2).join(' | ')}` : ''
-    throw new Error(`${msg}${stderrHint}`)
+    throw new Error(`${msg}${stderrHint}`, { cause: err })
   } finally {
     if (sessionId) {
       try {

@@ -42,7 +42,7 @@ async function acquireLockFile(lockPath: string): Promise<() => Promise<void>> {
       }
 
       if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for store lock: ${lockPath}`)
+        throw new Error(`Timed out waiting for store lock: ${lockPath}`, { cause: err })
       }
       await sleep(15 + Math.floor(Math.random() * 25))
     }

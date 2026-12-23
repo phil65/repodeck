@@ -84,6 +84,7 @@ async function execute(
   await fs.rm(planned.dir, { recursive: true, force: true })
   await fs.mkdir(planned.dir, { recursive: true })
   const startedAt = new Date().toISOString()
+  // oxlint-disable-next-line prefer-const -- record() reads it before it is set when the probe failed
   let workDir: string | undefined
   const record = (outcome: AgentOutcome): EvalRun => ({
     format: 1,

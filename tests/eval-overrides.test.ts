@@ -22,7 +22,7 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true })
 })
 
-type Message = { id?: unknown; method?: string; params?: any; result?: any; error?: any }
+type Message = { jsonrpc?: string; id?: unknown; method?: string; params?: any; result?: any; error?: any }
 
 /** Starts the proxy in front of the fake server and talks to it as an MCP client. */
 async function start(overrides: unknown, server = [process.execPath, SERVER, '1.0']) {

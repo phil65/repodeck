@@ -326,7 +326,7 @@ export async function scanWorkspace(
 
   const candidates: Array<{ folderName: string; repoPath: string }> = []
   for (const root of roots) {
-    let entries: Array<{ name: string; isDirectory: () => boolean }> = []
+    let entries: Array<{ name: string; isDirectory: () => boolean }>
     try {
       entries = await fs.readdir(root, { withFileTypes: true })
     } catch {

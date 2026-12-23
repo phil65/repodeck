@@ -800,7 +800,7 @@ export async function runSolverDryRun(params: { repoKey: string; ecosystem: DepE
 
   const t0 = Date.now()
   let exitCode = 0
-  let output = ''
+  let output: string
   try {
     const { stdout, stderr } = await execFileAsync(bin, args, {
       cwd: repoPath,
@@ -946,7 +946,7 @@ export async function runDepUpdate(params: {
   const cmd = `${cmdPrefixNote}${[bin, ...args].join(' ')}`
   const t0 = Date.now()
   let exitCode = 0
-  let output = ''
+  let output: string
 
   try {
     const { stdout, stderr } = await execFileAsync(bin, args, {

@@ -141,6 +141,8 @@ export function ActivityTimelineView({
   // Room for timeline + list below the panel's top (minus the handle): a saved height from a
   // taller window must not crush the list
   const [panelRoom, setPanelRoom] = useState<number | null>(null)
+  // Measured after every render on purpose; the 1px check ends the loop
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const root = rootRef.current?.getBoundingClientRect()
     const panel = panelRef.current?.getBoundingClientRect()

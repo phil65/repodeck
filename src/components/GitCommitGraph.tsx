@@ -60,7 +60,7 @@ export function GitCommitGraph({
 }: GitCommitGraphProps) {
   const [filter, setFilter] = useState('')
 
-  const commits = state?.commits ?? []
+  const commits = useMemo(() => state?.commits ?? [], [state?.commits])
 
   const filteredCommits = useMemo(() => {
     const q = filter.trim().toLowerCase()

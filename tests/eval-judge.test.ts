@@ -564,7 +564,6 @@ describe('judge', () => {
       'base64',
     )
     await fs.writeFile(path.join(dir, 'results/e/t/new/a/1/artifacts/final.png'), png)
-    let plan = await planExperiment(file)
     const { recordArtifacts } = await import('../src/server/evals/digest')
     await recordArtifacts(path.join(dir, 'results/e/t/new/a/1'), null)
     await write({
@@ -572,7 +571,7 @@ describe('judge', () => {
       inputs: ['final.txt', 'final.png'],
       judge: { agent: { ...AGENT, env: { FAKE_IMAGES: '1' } } },
     })
-    plan = await planExperiment(file)
+    let plan = await planExperiment(file)
     const [t] = await judgePlan(plan, (await judgeSetup(plan))!)
     expect(t!.skipped).toEqual([{ key: 'old/a/1', why: 'no final.png' }])
     expect(t!.todo).toEqual([])

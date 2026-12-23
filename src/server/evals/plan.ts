@@ -49,7 +49,7 @@ export async function readYaml<T extends z.ZodType>(file: string, schema: T, emp
   try {
     raw = parseYaml(await fs.readFile(file, 'utf8')) ?? empty
   } catch (err) {
-    throw new Error(`${file}: ${err instanceof Error ? err.message : String(err)}`)
+    throw new Error(`${file}: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
   }
   const parsed = schema.safeParse(raw)
   if (!parsed.success) {

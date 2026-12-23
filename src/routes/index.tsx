@@ -181,7 +181,7 @@ function DashboardPage() {
 
   const isServerMirror = snapshot?.isServerMirror ?? false
   // Every view works on `allRepos`; hidden repos are only in the dialog that manages them.
-  const reposWithHidden = snapshot?.repos ?? []
+  const reposWithHidden = useMemo(() => snapshot?.repos ?? [], [snapshot?.repos])
   const allRepos = useMemo(() => reposWithHidden.filter((r) => !r.isHidden), [reposWithHidden])
   const hasLocalRepos = useMemo(() => allRepos.some((r) => r.local), [allRepos])
   const defaultScope: 'workspace' | 'all' = isServerMirror && !hasLocalRepos ? 'all' : 'workspace'

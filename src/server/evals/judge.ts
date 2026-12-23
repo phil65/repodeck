@@ -118,6 +118,7 @@ export async function readJudgments(plan: EvalPlan, taskId: string): Promise<Jud
       return { format: 1, task_id: taskId, batches: [], scores: {}, fitted_at: null }
     throw new Error(
       `${file} can't be read (${(err as Error).message}): fix it or move it away, the judge won't overwrite it`,
+      { cause: err },
     )
   }
   try {
@@ -125,6 +126,7 @@ export async function readJudgments(plan: EvalPlan, taskId: string): Promise<Jud
   } catch (err) {
     throw new Error(
       `${file} is broken (${err instanceof Error ? err.message.split('\n')[0] : String(err)}): fix it or move it away, the judge won't overwrite it`,
+      { cause: err },
     )
   }
 }

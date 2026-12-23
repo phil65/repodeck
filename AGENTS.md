@@ -9,16 +9,18 @@ watchers, agent dispatch. TanStack Start app plus an MCP server. Features: `READ
 ```bash
 bun install
 bun run dev              # http://localhost:3000
-bun run check-types      # bun check --no-script (leaves out tests/)
-bun run lint             # bun lint --no-script (lint:fix)
+bun run check-types      # bun check, on src/ + scripts/ and on tests/ (tsconfig.test.json)
+bun run lint             # bun lint --no-script (lint:fix); warnings fail
 bun run format           # bun fmt --no-script (format:check)
-bun test
+bun run test             # bun test --parallel=4
 bun run build            # also regenerates src/routeTree.gen.ts
 bun run gen:schema       # after changing src/lib/manifest-schema.ts or eval-schema.ts
 bun run eval ...         # MCP server evals, docs/evals.md; `run` costs model quota, `--dry-run` doesn't
 ```
 
-There is no CI: run the type check, the tests and the build before pushing. To try the app without
+CI (`.github/workflows/ci.yml`) runs the format check, lint, type check, tests and build. `lint` allows
+the 47 `any` that were there when it began (`--max-warnings`): lower the number when you remove some,
+never raise it. To try the app without
 touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
 
 ## Layout

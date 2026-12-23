@@ -21,6 +21,7 @@ export async function getGithubToken(): Promise<string> {
   } catch (err) {
     throw new Error(
       `Unable to resolve GitHub token. Set GITHUB_TOKEN/GH_TOKEN or authenticate with 'gh auth login'. (${err instanceof Error ? err.message : String(err)})`,
+      { cause: err },
     )
   }
 }

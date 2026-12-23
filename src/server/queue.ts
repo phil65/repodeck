@@ -189,7 +189,7 @@ export async function buildSuggestedCandidates(existingItems: WorkQueueItem[]): 
   const candidates: SuggestedQueueCandidate[] = []
 
   // 1. Drifted upstream watchers (`status === 'drifted' | 'overdue'`, cache-only so queue loads instantly)
-  let watchersSnap: WatchersSnapshot | null = null
+  let watchersSnap: WatchersSnapshot | null
   try {
     watchersSnap = await readCachedWatchersSnapshot()
   } catch {
@@ -228,7 +228,7 @@ export async function buildSuggestedCandidates(existingItems: WorkQueueItem[]): 
   }
 
   // 2. Outdated dependencies (cache-only; group by repo so each repo is 1 clean candidate)
-  let depsSnap: OutdatedDepsSnapshot | null = null
+  let depsSnap: OutdatedDepsSnapshot | null
   try {
     depsSnap = await readCachedOutdatedDepsSnapshot()
   } catch {

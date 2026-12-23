@@ -437,9 +437,9 @@ describe('overview', () => {
   })
 
   test('an entry saved while the providers are read is in the answer', async () => {
-    const get: JsonGet = async (url) => {
+    const get: JsonGet = async (url, headers) => {
       await saveManualBudgetEntry({ id: 'mistral', amount: 15, currency: 'EUR' }, NOW)
-      return fakeGet([])(url)
+      return fakeGet([])(url, headers)
     }
     const res = await getProviderBudgets({ env: { OPENROUTER_API_KEY: SECRET }, get, now: NOW })
     expect(res.rows.find((r) => r.providerId === 'mistral')?.manual?.amount).toBe(15)

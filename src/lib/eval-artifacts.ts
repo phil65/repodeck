@@ -42,6 +42,7 @@ export function isArtifactName(name: string): boolean {
     name.length <= 200 &&
     !name.startsWith('.') &&
     !name.includes('..') &&
+    // oxlint-disable-next-line no-control-regex -- control characters are what must not be in it
     !/[/\\\u0000-\u001f]/.test(name)
   )
 }

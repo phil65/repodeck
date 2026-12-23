@@ -202,6 +202,8 @@ export function DispatchModal({
     } else {
       setT3ProjectId('')
     }
+    // Not on t3WorkspaceStrategy: picking "scratch" by hand must not be turned back
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, t3EnvId, envProjects])
 
   const modelOptions = useMemo(() => {

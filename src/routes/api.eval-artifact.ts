@@ -87,7 +87,7 @@ export const Route = createFileRoute('/api/eval-artifact')({
         const body =
           length === 0
             ? null
-            : (Readable.toWeb(createReadStream(artifact.path, { start, end })) as ReadableStream<Uint8Array>)
+            : (Readable.toWeb(createReadStream(artifact.path, { start, end })) as unknown as ReadableStream<Uint8Array>)
         return new Response(body, {
           status: range ? 206 : 200,
           headers: {

@@ -480,13 +480,13 @@ async function lockStaging(staging: string): Promise<() => Promise<void>> {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
       const pid = Number((await fs.readFile(lock, 'utf8').catch(() => '')).trim())
-      let alive = false
+      let alive: boolean
       try {
         alive = Number.isInteger(pid) && pid > 0 && process.kill(pid, 0)
       } catch (e) {
         alive = (e as NodeJS.ErrnoException).code === 'EPERM'
       }
-      if (alive) throw new Error(`another eval sync is running (pid ${pid}); try again when it is done`)
+      if (alive) throw new Error(`another eval sync is running (pid ${pid}); try again when it is done`, { cause: err })
       await fs.rm(lock, { force: true })
     }
   }

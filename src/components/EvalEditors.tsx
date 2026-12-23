@@ -382,13 +382,14 @@ function AgentFields({
   })
 
   // Auto-probe when a RepoDeck ACP runner is picked so its models & options load immediately
+  const { mutate: runProbe } = probe
   const autoProbedRef = useRef<string>('')
   useEffect(() => {
     if (v.kind === 'runner' && v.runner && probeKey && autoProbedRef.current !== probeKey) {
       autoProbedRef.current = probeKey
-      probe.mutate({ refresh: false })
+      runProbe({ refresh: false })
     }
-  }, [v.kind, v.runner, probeKey])
+  }, [v.kind, v.runner, probeKey, runProbe])
 
   const probed = probedState?.key === probeKey ? probedState.result : null
   const activeError = probeError?.key === probeKey ? probeError.message : null
