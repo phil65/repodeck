@@ -236,7 +236,7 @@ describe('serving an artifact', () => {
     }
     // Made again: a fresh folder, what was left in it is gone
     await makeArtifacts((await planExperiment(file)).runs[0]!)
-    expect(await fs.readdir(path.join(runDir(), 'artifacts'))).toEqual(['env.json', 'final.png'])
+    expect((await fs.readdir(path.join(runDir(), 'artifacts'))).sort()).toEqual(['env.json', 'final.png'])
     expect(await get('secret.png')).toBeNull()
     // A link as the folder itself (to a folder elsewhere with a listed name): nothing is listed or served
     const elsewhere = path.join(root, 'elsewhere')
