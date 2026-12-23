@@ -48,7 +48,7 @@ See [SPEC.md](./SPEC.md), [ROADMAP.md](./ROADMAP.md), and [`examples/`](./exampl
 
 ## MCP Server
 
-RepoDeck exposes 9 MCP tools (`repodeck_overview`, `repodeck_watchers`, `repodeck_outdated_deps`, `repodeck_dep_graph`, `repodeck_repo_detail`, `repodeck_run_task`, `repodeck_update_deps`, `repodeck_runs`, `repodeck_dispatch_t3`) over both **stdio** and **Streamable HTTP**:
+RepoDeck's MCP tools (`repodeck_overview`, `repodeck_repo_detail`, `repodeck_issues`, `repodeck_issue`, `repodeck_watchers`, `repodeck_outdated_deps`, `repodeck_update_deps`, `repodeck_dep_graph`, `repodeck_run_task`, `repodeck_runs`, `repodeck_dispatch_t3`, `repodeck_queue`, `repodeck_quota`, `repodeck_budgets`) are served over both **stdio** and **Streamable HTTP**:
 
 - **Stdio** (works even when the web UI isn't running, sharing `.repodeck-cache/`):
   ```json

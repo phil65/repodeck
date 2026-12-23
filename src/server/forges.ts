@@ -254,8 +254,9 @@ export async function syncForgeAccount(
     const summaries = await owner.listRepositorySummaries({
       excludeForks: true,
       includeArchived: true,
-      maxPrsPerRepo: 10,
-      maxIssuesPerRepo: 8,
+      // 25 is the most githarbor-rs reads per repo; the counts tell when there are more.
+      maxPrsPerRepo: 25,
+      maxIssuesPerRepo: 25,
       maxWorkflowsPerRepo: 10,
       knownUpdatedAt: Object.keys(knownUpdatedAt).length > 0 ? knownUpdatedAt : undefined,
       concurrency: 6,
@@ -370,6 +371,73 @@ export async function fetchForgeRepoDetail(params: {
 
   await writeCache(detailKey, detail)
   return detail
+}
+
+const MAX_ITEM_COMMENTS = 30
+
+/** One issue or PR with its text and latest comments, read live. */
+export async function fetchForgeItem(params: {
+  repoUrl: string
+  kind: 'issue' | 'pr'
+  number: number
+  account?: ForgeAccountConfig
+  includeComments?: boolean
+}) {
+  const { kind, number } = params
+  const repo = githarborOpen(params.repoUrl, buildClientOpts(params.account))
+  const loadComments = async () => {
+    if (params.includeComments === false) return {}
+    try {
+      const all = kind === 'pr' ? await repo.listPrComments(number) : await repo.listIssueComments(number)
+      all.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      return {
+        commentsTotal: all.length,
+        comments: all.slice(-MAX_ITEM_COMMENTS).map((c) => ({
+          author: c.author.username,
+          createdAt: c.createdAt,
+          body: c.body,
+          url: c.url ?? null,
+        })),
+      }
+    } catch (err) {
+      return { commentsError: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  const loadItem = async () => {
+    if (kind === 'issue') return { item: await repo.getIssue(number), pr: {} }
+    const p = await repo.getPullRequest(number)
+    return {
+      item: p,
+      pr: {
+        isDraft: p.draft,
+        sourceBranch: p.sourceBranch,
+        targetBranch: p.targetBranch,
+        mergeable: p.mergeable ?? null,
+        mergedAt: p.mergedAt ?? null,
+        additions: p.additions ?? null,
+        deletions: p.deletions ?? null,
+        changedFiles: p.changedFiles ?? null,
+      },
+    }
+  }
+
+  const [{ item, pr }, comments] = await Promise.all([loadItem(), loadComments()])
+  return {
+    kind,
+    number: item.number,
+    title: item.title,
+    state: item.state,
+    author: item.author?.username ?? 'ghost',
+    assignees: item.assignees.map((u) => u.username),
+    labels: item.labels.map((l) => l.name),
+    createdAt: item.createdAt ?? null,
+    updatedAt: item.updatedAt ?? null,
+    closedAt: item.closedAt ?? null,
+    url: item.url ?? null,
+    ...pr,
+    body: item.body,
+    ...comments,
+  }
 }
 
 export async function rerunForgeWorkflow(params: {
