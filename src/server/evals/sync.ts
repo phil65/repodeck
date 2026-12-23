@@ -58,18 +58,19 @@ export async function findSyncExperiments(files: readonly string[]): Promise<Syn
     const byKey = new Map(repos.map((r) => [r.repoKey, r.path]))
     return (await listEvalExperiments()).flatMap((r) => {
       const repoPath = byKey.get(r.repoKey)
-      return repoPath && !r.problem ? [{ repoKey: r.repoKey, file: r.file, experimentFile: path.join(repoPath, r.file) }] : []
+      return repoPath && !r.problem
+        ? [{ repoKey: r.repoKey, file: r.file, experimentFile: path.join(repoPath, r.file) }]
+        : []
     })
   }
   const out: SyncExperiment[] = []
   for (const f of files) {
     const abs = path.resolve(f)
-    const repo = repos
-      .filter((r) => abs.startsWith(r.path + path.sep))
-      .sort((a, b) => b.path.length - a.path.length)[0]
+    const repo = repos.filter((r) => abs.startsWith(r.path + path.sep)).sort((a, b) => b.path.length - a.path.length)[0]
     if (!repo) throw new Error(`${f}: not in a repo of the workspace`)
     const file = path.relative(repo.path, abs).split(path.sep).join('/')
-    if (!(await experimentFiles(repo.path)).includes(file)) throw new Error(`${f}: not an experiment file in ${repo.repoKey}'s evals/`)
+    if (!(await experimentFiles(repo.path)).includes(file))
+      throw new Error(`${f}: not an experiment file in ${repo.repoKey}'s evals/`)
     out.push({ repoKey: repo.repoKey, file, experimentFile: abs })
   }
   return out
@@ -133,7 +134,10 @@ const json = (value: unknown) => scrubText(`${JSON.stringify(value, null, 2)}\n`
  * The results without command lines: agents and the judge by type and model (their arguments
  * can carry secrets), an overrides file by its name only.
  */
-function safeResults(results: EvalExperimentResults, plan: Awaited<ReturnType<typeof computeExperimentResults>>['plan']): EvalExperimentResults {
+function safeResults(
+  results: EvalExperimentResults,
+  plan: Awaited<ReturnType<typeof computeExperimentResults>>['plan'],
+): EvalExperimentResults {
   const agents = new Map(plan.experiment.variants.map((v) => [v.variant_id, v.agent]))
   const judge = plan.experiment.judge?.agent
   return {
@@ -161,7 +165,11 @@ export interface StageResult {
 }
 
 /** Brings an experiment's folder in the staging folder up to date. `digestsOnly`: no run files. */
-export async function stageExperiment(exp: SyncExperiment, staging: string, options: { now?: Date; digestsOnly?: boolean } = {}): Promise<StageResult> {
+export async function stageExperiment(
+  exp: SyncExperiment,
+  staging: string,
+  options: { now?: Date; digestsOnly?: boolean } = {},
+): Promise<StageResult> {
   const now = options.now ?? new Date()
   const computed = await computeExperimentResults(exp.repoKey, exp.file, exp.experimentFile)
   const { plan, items } = computed
@@ -176,7 +184,12 @@ export async function stageExperiment(exp: SyncExperiment, staging: string, opti
 
   for (const { planned, run: digest } of items) {
     if (!digest) continue
-    const rel = syncRunPath({ taskId: planned.task.task.task_id, serverId: planned.server.id, variantId: planned.variantId, repeat: planned.repeat })
+    const rel = syncRunPath({
+      taskId: planned.task.task.task_id,
+      serverId: planned.server.id,
+      variantId: planned.variantId,
+      repeat: planned.repeat,
+    })
     if (!rel) continue
     const runDir = path.join(root, RUNS_DIR, rel)
     runs++
@@ -211,14 +224,26 @@ export async function stageExperiment(exp: SyncExperiment, staging: string, opti
     file: exp.file,
     results: { ...results, ref: { ...results.ref, syncedAt } },
     prompts: Object.fromEntries(
-      [...new Map(plan.runs.map((r) => [r.task.task.task_id, r.task.task])).values()].map((t) => [t.task_id, [t.initial_prompt, ...t.turns]]),
+      [...new Map(plan.runs.map((r) => [r.task.task.task_id, r.task.task])).values()].map((t) => [
+        t.task_id,
+        [t.initial_prompt, ...t.turns],
+      ]),
     ),
     judging,
   }
   await writeIfChanged(path.join(root, SNAPSHOT_FILE), json(snapshot))
   changed++
   const removed = await removeOthers(root, keep)
-  return { repoKey: exp.repoKey, file: exp.file, experimentId: plan.experiment.experiment_id, folder, runs, artifacts, changed, removed }
+  return {
+    repoKey: exp.repoKey,
+    file: exp.file,
+    experimentId: plan.experiment.experiment_id,
+    folder,
+    runs,
+    artifacts,
+    changed,
+    removed,
+  }
 }
 
 /**
@@ -226,7 +251,11 @@ export async function stageExperiment(exp: SyncExperiment, staging: string, opti
  * when their file is gone from a repo of the workspace. One that can't be read now (a YAML error)
  * or whose repo isn't found (an unmounted disk) stays, and so does what was sent of it.
  */
-export async function pruneStaging(staging: string, staged: readonly string[], onKept: (line: string) => void = () => {}): Promise<string[]> {
+export async function pruneStaging(
+  staging: string,
+  staged: readonly string[],
+  onKept: (line: string) => void = () => {},
+): Promise<string[]> {
   const keep = new Set(staged.map((f) => f.split(path.sep).join('/')))
   const repos = new Map((await listLocalRepoPaths()).map((r) => [r.repoKey, r.path]))
   const gone: string[] = []
@@ -243,16 +272,24 @@ export async function pruneStaging(staging: string, staged: readonly string[], o
       }
       if (sent && typeof sent.repoKey === 'string' && typeof sent.file === 'string') {
         const repoPath = repos.get(sent.repoKey)
-        const exists = repoPath ? await fs.stat(path.join(repoPath, sent.file)).then(() => true, () => false) : true
+        const exists = repoPath
+          ? await fs.stat(path.join(repoPath, sent.file)).then(
+              () => true,
+              () => false,
+            )
+          : true
         if (exists) {
-          onKept(`kept ${sent.repoKey} ${sent.file}: ${repoPath ? "can't be read now" : 'its repo is not in the workspace'}`)
+          onKept(
+            `kept ${sent.repoKey} ${sent.file}: ${repoPath ? "can't be read now" : 'its repo is not in the workspace'}`,
+          )
           continue
         }
       }
       await fs.rm(path.join(staging, rel), { recursive: true, force: true })
       gone.push(rel)
     }
-    if ((await fs.readdir(path.join(staging, repo.name)).catch(() => [])).length === 0) await fs.rmdir(path.join(staging, repo.name)).catch(() => {})
+    if ((await fs.readdir(path.join(staging, repo.name)).catch(() => [])).length === 0)
+      await fs.rmdir(path.join(staging, repo.name)).catch(() => {})
   }
   return gone
 }
@@ -269,7 +306,10 @@ export interface RsyncOptions {
 const OUT_FORMAT = '%i %l %n'
 
 /** What rsync sent (or would send) per experiment folder: files and bytes sent, files deleted. */
-export function summarizeRsync(lines: readonly string[]): { folders: Map<string, { sent: number; bytes: number; deleted: number }>; other: string[] } {
+export function summarizeRsync(lines: readonly string[]): {
+  folders: Map<string, { sent: number; bytes: number; deleted: number }>
+  other: string[]
+} {
   const folders = new Map<string, { sent: number; bytes: number; deleted: number }>()
   const other: string[] = []
   for (const line of lines) {
@@ -300,13 +340,26 @@ export function summarizeRsync(lines: readonly string[]): { folders: Map<string,
  * app's user, `--delete-delay` within what is sent, `--delay-updates` so a snapshot and its runs land
  * together. SSH in batch mode: a missing key fails instead of asking for a password.
  */
-export function rsyncArgs(staging: string, target: string, options: Pick<RsyncOptions, 'dryRun' | 'folders'> = {}): string[] {
+export function rsyncArgs(
+  staging: string,
+  target: string,
+  options: Pick<RsyncOptions, 'dryRun' | 'folders'> = {},
+): string[] {
   if (!isSyncTarget(target)) throw new Error(`not a sync target: "${target}" (an absolute folder or [user@]host:/path)`)
   if (options.folders && options.folders.length === 0) throw new Error('no experiment folder to send')
   // -s: paths reach the remote side as they are, not split or expanded by its shell
   // -c: by content, not size and time: a snapshot rewritten within the second of the last sync has
   // the same size and (to rsync) the same time, and would be skipped
-  const args = ['-rtc', '-s', '--delete-delay', '--delay-updates', '--chmod=D755,F644', '-e', 'ssh -o BatchMode=yes -o ConnectTimeout=15', `--out-format=${OUT_FORMAT}`]
+  const args = [
+    '-rtc',
+    '-s',
+    '--delete-delay',
+    '--delay-updates',
+    '--chmod=D755,F644',
+    '-e',
+    'ssh -o BatchMode=yes -o ConnectTimeout=15',
+    `--out-format=${OUT_FORMAT}`,
+  ]
   if (options.dryRun) args.push('--dry-run')
   const dest = target.endsWith('/') ? target : `${target}/`
   if (options.folders) {
@@ -318,7 +371,11 @@ export function rsyncArgs(staging: string, target: string, options: Pick<RsyncOp
   return args
 }
 
-export async function rsyncStaging(staging: string, target: string, options: RsyncOptions = {}): Promise<{ code: number; output: string[] }> {
+export async function rsyncStaging(
+  staging: string,
+  target: string,
+  options: RsyncOptions = {},
+): Promise<{ code: number; output: string[] }> {
   const args = rsyncArgs(staging, target, options)
   const output: string[] = []
   return new Promise((resolve, reject) => {
@@ -366,12 +423,17 @@ export interface SyncOptions {
  * are sent (the rest on the server stays). `dryRun` stages (a local cache folder) and lists what
  * rsync would send, without sending.
  */
-export async function syncExperiments(files: readonly string[], options: SyncOptions = {}): Promise<{ staged: StageResult[]; code: number }> {
+export async function syncExperiments(
+  files: readonly string[],
+  options: SyncOptions = {},
+): Promise<{ staged: StageResult[]; code: number }> {
   const log = options.onLine ?? (() => {})
   const experiments = await findSyncExperiments(files)
   // Nothing found (a wrong REPODECK_ROOT, an unmounted disk): a full sync must not empty the server
   if (files.length === 0 && experiments.length === 0) {
-    throw new Error('found no experiment in the workspace that can be read: nothing sent (check REPODECK_ROOT, or name the files)')
+    throw new Error(
+      'found no experiment in the workspace that can be read: nothing sent (check REPODECK_ROOT, or name the files)',
+    )
   }
   const staging = stagingDir()
   await fs.mkdir(staging, { recursive: true })
@@ -386,10 +448,17 @@ export async function syncExperiments(files: readonly string[], options: SyncOpt
       seen.set(folder, `${exp.repoKey} ${exp.file}`)
       const r = await stageExperiment(exp, staging, { digestsOnly: options.digestsOnly })
       staged.push(r)
-      log(`staged ${r.repoKey} ${r.file}: ${r.runs} runs, ${r.artifacts} artifacts${r.changed > 1 ? `, ${r.changed - 1} files changed` : ''}${r.removed ? `, ${r.removed} removed` : ''}`)
+      log(
+        `staged ${r.repoKey} ${r.file}: ${r.runs} runs, ${r.artifacts} artifacts${r.changed > 1 ? `, ${r.changed - 1} files changed` : ''}${r.removed ? `, ${r.removed} removed` : ''}`,
+      )
     }
     if (files.length === 0) {
-      for (const gone of await pruneStaging(staging, staged.map((s) => s.folder), log)) log(`no longer here, removed: ${gone}`)
+      for (const gone of await pruneStaging(
+        staging,
+        staged.map((s) => s.folder),
+        log,
+      ))
+        log(`no longer here, removed: ${gone}`)
     }
     if (files.length > 0 && staged.length === 0) return { staged, code: 0 }
     return { staged, code: await send(staging, staged, files.length > 0, options, log) }
@@ -424,7 +493,13 @@ async function lockStaging(staging: string): Promise<() => Promise<void>> {
   throw new Error(`can't take the sync lock ${lock}`)
 }
 
-async function send(staging: string, staged: StageResult[], partial: boolean, options: SyncOptions, log: (line: string) => void): Promise<number> {
+async function send(
+  staging: string,
+  staged: StageResult[],
+  partial: boolean,
+  options: SyncOptions,
+  log: (line: string) => void,
+): Promise<number> {
   const target = options.target ?? syncTarget()
   log(`${options.dryRun ? 'would send' : 'sending'} to ${target}`)
   const { code, output } = await rsyncStaging(staging, target, {
@@ -435,7 +510,9 @@ async function send(staging: string, staged: StageResult[], partial: boolean, op
   for (const line of other) log(`  ${line}`)
   for (const [folder, f] of [...folders].sort(([a], [b]) => a.localeCompare(b))) {
     const sent = f.sent ? `${f.sent} files (${formatBytes(f.bytes)})` : 'nothing'
-    log(`  ${folder}: ${options.dryRun ? 'would send' : 'sent'} ${sent}${f.deleted ? `, ${f.deleted} ${options.dryRun ? 'would be ' : ''}deleted` : ''}`)
+    log(
+      `  ${folder}: ${options.dryRun ? 'would send' : 'sent'} ${sent}${f.deleted ? `, ${f.deleted} ${options.dryRun ? 'would be ' : ''}deleted` : ''}`,
+    )
   }
   if (code === 0 && folders.size === 0) log('  nothing changed')
   return code

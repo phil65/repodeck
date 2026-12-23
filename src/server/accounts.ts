@@ -5,11 +5,7 @@ import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { z } from 'zod'
 import { getCacheDir, getConfiguredOwner, getWorkspaceRoot } from './config'
-import {
-  atomicWriteJson,
-  readValidatedListStore,
-  updateValidatedListStore,
-} from './json-store'
+import { atomicWriteJson, readValidatedListStore, updateValidatedListStore } from './json-store'
 import type { ForgeAccountConfig, ForgeKind } from '../lib/types'
 
 const execFileAsync = promisify(execFile)
@@ -109,11 +105,7 @@ async function loadOptionalTomlAccounts(): Promise<ForgeAccountConfig[] | null> 
 
 export async function loadAccounts(): Promise<ForgeAccountConfig[]> {
   // 1. Persisted UI-managed accounts in .repodeck-cache/accounts.json (empty list stays empty)
-  const stored = await readValidatedListStore(
-    getAccountsJsonPath(),
-    'accounts',
-    forgeAccountConfigSchema,
-  )
+  const stored = await readValidatedListStore(getAccountsJsonPath(), 'accounts', forgeAccountConfigSchema)
   if (stored.exists && !stored.parseError) {
     return stored.items
   }
@@ -192,48 +184,33 @@ export async function addAccount(input: {
 
   // Ensure initial accounts are seeded before mutating if accounts.json doesn't exist yet
   const initial = await loadAccounts()
-  return updateValidatedListStore(
-    getAccountsJsonPath(),
-    'accounts',
-    forgeAccountConfigSchema,
-    (stored) => {
-      const current = stored.length > 0 ? stored : initial
-      const idx = current.findIndex((a) => a.id === id)
-      const next = [...current]
-      if (idx >= 0) {
-        next[idx] = nextAccount
-      } else {
-        next.push(nextAccount)
-      }
-      return { next, result: next }
-    },
-  )
+  return updateValidatedListStore(getAccountsJsonPath(), 'accounts', forgeAccountConfigSchema, (stored) => {
+    const current = stored.length > 0 ? stored : initial
+    const idx = current.findIndex((a) => a.id === id)
+    const next = [...current]
+    if (idx >= 0) {
+      next[idx] = nextAccount
+    } else {
+      next.push(nextAccount)
+    }
+    return { next, result: next }
+  })
 }
 
 export async function toggleAccountEnabled(id: string, enabled: boolean): Promise<ForgeAccountConfig[]> {
   const initial = await loadAccounts()
-  return updateValidatedListStore(
-    getAccountsJsonPath(),
-    'accounts',
-    forgeAccountConfigSchema,
-    (stored) => {
-      const base = stored.length > 0 ? stored : initial
-      const next = base.map((a) => (a.id === id ? { ...a, enabled } : a))
-      return { next, result: next }
-    },
-  )
+  return updateValidatedListStore(getAccountsJsonPath(), 'accounts', forgeAccountConfigSchema, (stored) => {
+    const base = stored.length > 0 ? stored : initial
+    const next = base.map((a) => (a.id === id ? { ...a, enabled } : a))
+    return { next, result: next }
+  })
 }
 
 export async function removeAccount(id: string): Promise<ForgeAccountConfig[]> {
   const initial = await loadAccounts()
-  return updateValidatedListStore(
-    getAccountsJsonPath(),
-    'accounts',
-    forgeAccountConfigSchema,
-    (stored) => {
-      const base = stored.length > 0 ? stored : initial
-      const next = base.filter((a) => a.id !== id)
-      return { next, result: next }
-    },
-  )
+  return updateValidatedListStore(getAccountsJsonPath(), 'accounts', forgeAccountConfigSchema, (stored) => {
+    const base = stored.length > 0 ? stored : initial
+    const next = base.filter((a) => a.id !== id)
+    return { next, result: next }
+  })
 }

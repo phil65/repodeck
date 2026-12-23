@@ -1,11 +1,4 @@
-import {
-  AlertCircle,
-  FolderGit2,
-  GitCommitHorizontal,
-  GitPullRequest,
-  Layers,
-  Tag,
-} from 'lucide-react'
+import { AlertCircle, FolderGit2, GitCommitHorizontal, GitPullRequest, Layers, Tag } from 'lucide-react'
 import { cn } from '../lib/utils'
 import type { AttentionFilter, RepoRecord } from '../lib/types'
 
@@ -24,9 +17,7 @@ export function KpiStrip({
   onToggleAttention,
   onClearAttention,
 }: KpiStripProps) {
-  const failingCount = repos.filter(
-    (r) => r.ciState === 'FAILURE' || r.ciState === 'ERROR',
-  ).length
+  const failingCount = repos.filter((r) => r.ciState === 'FAILURE' || r.ciState === 'ERROR').length
   const unreleasedCount = repos.filter((r) => (r.unreleasedCommits ?? 0) > 0).length
   const totalOpenPrs = repos.reduce((acc, r) => acc + r.openPrCount, 0)
   const reposWithPrs = repos.filter((r) => r.openPrCount > 0).length
@@ -105,23 +96,15 @@ export function KpiStrip({
 
   return (
     <div
-      className={cn(
-        'grid grid-cols-2 gap-2.5 sm:grid-cols-3',
-        isServerMirror ? 'lg:grid-cols-5' : 'lg:grid-cols-6',
-      )}
+      className={cn('grid grid-cols-2 gap-2.5 sm:grid-cols-3', isServerMirror ? 'lg:grid-cols-5' : 'lg:grid-cols-6')}
     >
       {cards.map((card) => {
-        const isActive =
-          card.id === 'all'
-            ? activeAttention.length === 0
-            : activeAttention.includes(card.id)
+        const isActive = card.id === 'all' ? activeAttention.length === 0 : activeAttention.includes(card.id)
         return (
           <button
             key={card.id}
             type="button"
-            onClick={() =>
-              card.id === 'all' ? onClearAttention() : onToggleAttention(card.id)
-            }
+            onClick={() => (card.id === 'all' ? onClearAttention() : onToggleAttention(card.id))}
             className={cn(
               'group flex flex-col justify-between rounded-xl border p-3 text-left transition',
               isActive && card.id !== 'all'
@@ -130,15 +113,11 @@ export function KpiStrip({
             )}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                {card.label}
-              </span>
+              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">{card.label}</span>
               {card.icon}
             </div>
             <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <span className={cn('font-mono text-2xl font-semibold tabular-nums', card.accent)}>
-                {card.value}
-              </span>
+              <span className={cn('font-mono text-2xl font-semibold tabular-nums', card.accent)}>{card.value}</span>
               <span className="truncate text-[11px] text-slate-500">{card.sub}</span>
             </div>
           </button>

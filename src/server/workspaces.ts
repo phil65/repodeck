@@ -5,11 +5,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { getAllowedHostOwners } from './accounts'
 import { getCacheDir, getWorkspaceRoot } from './config'
-import {
-  atomicWriteJson,
-  readValidatedListStore,
-  updateValidatedListStore,
-} from './json-store'
+import { atomicWriteJson, readValidatedListStore, updateValidatedListStore } from './json-store'
 import { scanWorkspace } from './workspace'
 import type { WorkspaceFolderConfig, WorkspaceFolderStatus } from '../lib/types'
 
@@ -69,11 +65,7 @@ export async function loadWorkspaceFolders(): Promise<WorkspaceFolderConfig[]> {
   if (isServerMirrorMode()) {
     return defaultWorkspaceFolders()
   }
-  const stored = await readValidatedListStore(
-    getWorkspacesJsonPath(),
-    'workspaces',
-    workspaceFolderSchema,
-  )
+  const stored = await readValidatedListStore(getWorkspacesJsonPath(), 'workspaces', workspaceFolderSchema)
   if (stored.exists && !stored.parseError) {
     return stored.items
   }
@@ -143,18 +135,13 @@ export function invalidateRepoPathIndex(): void {
 }
 
 async function getRepoPathIndex(): Promise<RepoPathIndex | null> {
-  const [roots, allowedHostOwners] = await Promise.all([
-    getEnabledWorkspaceRoots(),
-    getAllowedHostOwners(),
-  ])
+  const [roots, allowedHostOwners] = await Promise.all([getEnabledWorkspaceRoots(), getAllowedHostOwners()])
   if (roots.length === 0) return null
 
   const cacheKey = `${roots.join('|')}::${[...allowedHostOwners].sort().join(',')}`
   const now = Date.now()
   let index =
-    repoPathIndexCache &&
-    repoPathIndexCache.cacheKey === cacheKey &&
-    repoPathIndexCache.expiresAt > now
+    repoPathIndexCache && repoPathIndexCache.cacheKey === cacheKey && repoPathIndexCache.expiresAt > now
       ? repoPathIndexCache
       : null
 
@@ -209,68 +196,47 @@ export async function resolveRepoLocalPath(repoKey: string): Promise<string | nu
   return null
 }
 
-export async function addWorkspaceFolder(input: {
-  label?: string
-  path: string
-}): Promise<WorkspaceFolderStatus[]> {
+export async function addWorkspaceFolder(input: { label?: string; path: string }): Promise<WorkspaceFolderStatus[]> {
   const resolved = expandHomePath(input.path)
   const label = input.label?.trim() || path.basename(resolved) || resolved
   const initial = await loadWorkspaceFolders()
-  await updateValidatedListStore(
-    getWorkspacesJsonPath(),
-    'workspaces',
-    workspaceFolderSchema,
-    (stored) => {
-      const folders = stored.length > 0 ? [...stored] : [...initial]
-      const existingIdx = folders.findIndex((f) => expandHomePath(f.path) === resolved)
-      if (existingIdx >= 0) {
-        folders[existingIdx] = { ...folders[existingIdx]!, label, path: resolved, enabled: true }
-      } else {
-        folders.push({
-          id: `ws-${crypto.randomBytes(4).toString('hex')}`,
-          label,
-          path: resolved,
-          enabled: true,
-        })
-      }
-      return { next: folders, result: folders }
-    },
-  )
+  await updateValidatedListStore(getWorkspacesJsonPath(), 'workspaces', workspaceFolderSchema, (stored) => {
+    const folders = stored.length > 0 ? [...stored] : [...initial]
+    const existingIdx = folders.findIndex((f) => expandHomePath(f.path) === resolved)
+    if (existingIdx >= 0) {
+      folders[existingIdx] = { ...folders[existingIdx]!, label, path: resolved, enabled: true }
+    } else {
+      folders.push({
+        id: `ws-${crypto.randomBytes(4).toString('hex')}`,
+        label,
+        path: resolved,
+        enabled: true,
+      })
+    }
+    return { next: folders, result: folders }
+  })
   invalidateRepoPathIndex()
   return listWorkspaceFolderStatuses()
 }
 
-export async function toggleWorkspaceFolder(
-  id: string,
-  enabled: boolean,
-): Promise<WorkspaceFolderStatus[]> {
+export async function toggleWorkspaceFolder(id: string, enabled: boolean): Promise<WorkspaceFolderStatus[]> {
   const initial = await loadWorkspaceFolders()
-  await updateValidatedListStore(
-    getWorkspacesJsonPath(),
-    'workspaces',
-    workspaceFolderSchema,
-    (stored) => {
-      const base = stored.length > 0 ? stored : initial
-      const updated = base.map((f) => (f.id === id ? { ...f, enabled } : f))
-      return { next: updated, result: updated }
-    },
-  )
+  await updateValidatedListStore(getWorkspacesJsonPath(), 'workspaces', workspaceFolderSchema, (stored) => {
+    const base = stored.length > 0 ? stored : initial
+    const updated = base.map((f) => (f.id === id ? { ...f, enabled } : f))
+    return { next: updated, result: updated }
+  })
   invalidateRepoPathIndex()
   return listWorkspaceFolderStatuses()
 }
 
 export async function removeWorkspaceFolder(id: string): Promise<WorkspaceFolderStatus[]> {
   const initial = await loadWorkspaceFolders()
-  await updateValidatedListStore(
-    getWorkspacesJsonPath(),
-    'workspaces',
-    workspaceFolderSchema,
-    (stored) => {
-      const base = stored.length > 0 ? stored : initial
-      const updated = base.filter((f) => f.id !== id)
-      return { next: updated, result: updated }
-    },
-  )
+  await updateValidatedListStore(getWorkspacesJsonPath(), 'workspaces', workspaceFolderSchema, (stored) => {
+    const base = stored.length > 0 ? stored : initial
+    const updated = base.filter((f) => f.id !== id)
+    return { next: updated, result: updated }
+  })
   invalidateRepoPathIndex()
   return listWorkspaceFolderStatuses()
 }

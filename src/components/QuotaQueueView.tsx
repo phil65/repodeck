@@ -27,10 +27,7 @@ import {
   saveQuotaPolicyFn,
   updateWorkQueueItemFn,
 } from '../functions/quota'
-import {
-  evaluateQuotaPolicy,
-  formatDurationCompact,
-} from '../lib/quota-policy'
+import { evaluateQuotaPolicy, formatDurationCompact } from '../lib/quota-policy'
 import type {
   QuotaHistoryPoint,
   QuotaOverviewResponse,
@@ -59,10 +56,7 @@ interface QuotaQueueViewProps {
   onOpenRunnersSettings: () => void
 }
 
-const VERDICT_META: Record<
-  QuotaVerdictState,
-  { label: string; badgeClass: string; borderClass: string }
-> = {
+const VERDICT_META: Record<QuotaVerdictState, { label: string; badgeClass: string; borderClass: string }> = {
   surplus_ready: {
     label: 'Surplus Ready',
     badgeClass: 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30',
@@ -210,9 +204,7 @@ function MiniSparkline({ points }: { points: QuotaHistoryPoint[] }) {
       </div>
       <svg width={w} height={h} className="shrink-0 overflow-visible">
         <line x1={0} y1={h / 2} x2={w} y2={h / 2} stroke="rgba(255,255,255,0.06)" strokeDasharray="2 2" />
-        {shortPath && (
-          <path d={shortPath} fill="none" stroke="#a78bfa" strokeWidth={1.25} strokeOpacity={0.65} />
-        )}
+        {shortPath && <path d={shortPath} fill="none" stroke="#a78bfa" strokeWidth={1.25} strokeOpacity={0.65} />}
         {longPath && <path d={longPath} fill="none" stroke="#38bdf8" strokeWidth={1.75} />}
       </svg>
     </div>
@@ -236,28 +228,20 @@ function RunnerQuotaCard({
 }) {
   const meta = VERDICT_META[verdict.state]
   const extraPools = snapshot.pools.filter(
-    (p) =>
-      p.poolId !== verdict.shortWindow?.poolId && p.poolId !== verdict.longWindow?.poolId,
+    (p) => p.poolId !== verdict.shortWindow?.poolId && p.poolId !== verdict.longWindow?.poolId,
   )
   // The page of the pool the verdict is about; another pool links its own only when it differs
   const usagePage = snapshot.pools.find((p) => p.url && !extraPools.includes(p))?.url ?? null
 
   return (
-    <div
-      className={cn(
-        'flex flex-col justify-between gap-3 rounded-xl border bg-[#111622] p-4',
-        meta.borderClass,
-      )}
-    >
+    <div className={cn('flex flex-col justify-between gap-3 rounded-xl border bg-[#111622] p-4', meta.borderClass)}>
       <div className="space-y-3">
         {/* Card header */}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Bot className="h-4 w-4 shrink-0 text-violet-400" />
-              <span className="truncate text-sm font-semibold text-white">
-                {snapshot.runnerLabel}
-              </span>
+              <span className="truncate text-sm font-semibold text-white">{snapshot.runnerLabel}</span>
               <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                 {snapshot.transport}
               </span>
@@ -280,17 +264,10 @@ function RunnerQuotaCard({
                   {snapshot.agentVersion ? ` ${snapshot.agentVersion}` : ''}
                 </span>
               )}
-              {snapshot.checkedAt && (
-                <span>checked {formatRelativeTime(snapshot.checkedAt)}</span>
-              )}
+              {snapshot.checkedAt && <span>checked {formatRelativeTime(snapshot.checkedAt)}</span>}
             </div>
           </div>
-          <span
-            className={cn(
-              'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold',
-              meta.badgeClass,
-            )}
-          >
+          <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold', meta.badgeClass)}>
             {meta.label}
           </span>
         </div>
@@ -306,11 +283,7 @@ function RunnerQuotaCard({
                 capTitle={`5h safety cap: ${policy.shortWindowCeilingPct}%`}
                 resetsAt={verdict.shortWindow.resetsAt}
                 hoursToReset={verdict.shortWindow.hoursToReset}
-                accent={
-                  verdict.shortWindow.usedPercent >= policy.shortWindowCeilingPct
-                    ? 'amber'
-                    : 'violet'
-                }
+                accent={verdict.shortWindow.usedPercent >= policy.shortWindowCeilingPct ? 'amber' : 'violet'}
               />
             )}
             {verdict.longWindow && (
@@ -319,9 +292,7 @@ function RunnerQuotaCard({
                 usedPercent={verdict.longWindow.usedPercent}
                 markerPct={verdict.expectedLongPct}
                 markerTitle={
-                  verdict.expectedLongPct != null
-                    ? `Ideal linear pace: ${verdict.expectedLongPct}%`
-                    : undefined
+                  verdict.expectedLongPct != null ? `Ideal linear pace: ${verdict.expectedLongPct}%` : undefined
                 }
                 capPct={policy.targetWeeklyPct}
                 capTitle={`Weekly target: ${policy.targetWeeklyPct}%`}
@@ -343,8 +314,7 @@ function RunnerQuotaCard({
               )}
               {verdict.remainingShortWindows != null && (
                 <span>
-                  ~<span className="font-mono text-slate-300">{verdict.remainingShortWindows}</span>{' '}
-                  short windows left
+                  ~<span className="font-mono text-slate-300">{verdict.remainingShortWindows}</span> short windows left
                 </span>
               )}
             </div>
@@ -357,10 +327,7 @@ function RunnerQuotaCard({
             {extraPools.map((pool) => {
               const firstMeter = pool.meters[0]
               return (
-                <div
-                  key={pool.poolId}
-                  className="flex items-center justify-between gap-2 text-[11px]"
-                >
+                <div key={pool.poolId} className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="truncate text-slate-400">
                     {pool.label ?? pool.poolId}
                     {pool.description ? ` · ${pool.description}` : ''}
@@ -470,26 +437,22 @@ export function QuotaQueueView({
   })
 
   const enqueueMutation = useMutation({
-    mutationFn: (payload: Parameters<typeof enqueueWorkItemFn>[0]['data']) =>
-      enqueueWorkItemFn({ data: payload }),
+    mutationFn: (payload: Parameters<typeof enqueueWorkItemFn>[0]['data']) => enqueueWorkItemFn({ data: payload }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['work-queue'] })
     },
   })
 
   const updateItemMutation = useMutation({
-    mutationFn: (payload: {
-      id: string
-      patch: { priority?: WorkQueuePriority; status?: WorkQueueItem['status'] }
-    }) => updateWorkQueueItemFn({ data: payload }),
+    mutationFn: (payload: { id: string; patch: { priority?: WorkQueuePriority; status?: WorkQueueItem['status'] } }) =>
+      updateWorkQueueItemFn({ data: payload }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['work-queue'] })
     },
   })
 
   const markStatusMutation = useMutation({
-    mutationFn: (payload: { id: string; status: WorkQueueItem['status'] }) =>
-      markQueueItemStatusFn({ data: payload }),
+    mutationFn: (payload: { id: string; status: WorkQueueItem['status'] }) => markQueueItemStatusFn({ data: payload }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['work-queue'] })
     },
@@ -518,14 +481,8 @@ export function QuotaQueueView({
     return map
   }, [quota?.history])
 
-  const queuedItems = useMemo(
-    () => (queue?.items ?? []).filter((i) => i.status === 'queued'),
-    [queue?.items],
-  )
-  const pastItems = useMemo(
-    () => (queue?.items ?? []).filter((i) => i.status !== 'queued'),
-    [queue?.items],
-  )
+  const queuedItems = useMemo(() => (queue?.items ?? []).filter((i) => i.status === 'queued'), [queue?.items])
+  const pastItems = useMemo(() => (queue?.items ?? []).filter((i) => i.status !== 'queued'), [queue?.items])
   const openSuggestions = useMemo(
     () => (queue?.suggestions ?? []).filter((s) => !s.alreadyQueued),
     [queue?.suggestions],
@@ -541,12 +498,7 @@ export function QuotaQueueView({
       watcherId: item.watcherId ?? null,
       taskId: item.taskId ?? null,
       queueItemId: item.id,
-      kind:
-        item.source === 'watcher'
-          ? 'sync'
-          : item.source === 'deps'
-            ? 'deps'
-            : 'repo',
+      kind: item.source === 'watcher' ? 'sync' : item.source === 'deps' ? 'deps' : 'repo',
       title: item.title,
       prompt: item.prompt,
     })
@@ -585,15 +537,11 @@ export function QuotaQueueView({
   }
 
   const cyclePriority = (item: WorkQueueItem) => {
-    const next: WorkQueuePriority =
-      item.priority === 'high' ? 'normal' : item.priority === 'normal' ? 'low' : 'high'
+    const next: WorkQueuePriority = item.priority === 'high' ? 'normal' : item.priority === 'normal' ? 'low' : 'high'
     updateItemMutation.mutate({ id: item.id, patch: { priority: next } })
   }
 
-  const policyDirty =
-    draftPolicy &&
-    quota?.policy &&
-    JSON.stringify(draftPolicy) !== JSON.stringify(quota.policy)
+  const policyDirty = draftPolicy && quota?.policy && JSON.stringify(draftPolicy) !== JSON.stringify(quota.policy)
 
   const switchSourceMutation = useMutation({
     mutationFn: async (quotaSource: QuotaPolicyConfig['quotaSource']) => {
@@ -625,8 +573,8 @@ export function QuotaQueueView({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              Tracks 5-hour &amp; 7-day plan windows from either ACP or T3 Network (never mixed),
-              computes surplus headroom, and stages deferred tasks.
+              Tracks 5-hour &amp; 7-day plan windows from either ACP or T3 Network (never mixed), computes surplus
+              headroom, and stages deferred tasks.
             </p>
           </div>
         </div>
@@ -642,9 +590,7 @@ export function QuotaQueueView({
               onClick={() => activeSource !== 'acp' && switchSourceMutation.mutate('acp')}
               className={cn(
                 'rounded-md px-2.5 py-1 font-medium transition',
-                activeSource === 'acp'
-                  ? 'bg-sky-500/25 text-sky-200'
-                  : 'text-slate-400 hover:text-slate-200',
+                activeSource === 'acp' ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-slate-200',
               )}
             >
               ACP
@@ -655,9 +601,7 @@ export function QuotaQueueView({
               onClick={() => activeSource !== 't3' && switchSourceMutation.mutate('t3')}
               className={cn(
                 'rounded-md px-2.5 py-1 font-medium transition',
-                activeSource === 't3'
-                  ? 'bg-violet-500/25 text-violet-200'
-                  : 'text-slate-400 hover:text-slate-200',
+                activeSource === 't3' ? 'bg-violet-500/25 text-violet-200' : 'text-slate-400 hover:text-slate-200',
               )}
             >
               T3 Network
@@ -704,8 +648,7 @@ export function QuotaQueueView({
                 Two-Window Pacing Policy (Dry-Run Preview)
               </h3>
               <p className="mt-0.5 text-[11px] text-slate-400">
-                Tweaking values updates runner verdicts immediately. Auto-dispatch remains disabled
-                in Phase 1.
+                Tweaking values updates runner verdicts immediately. Auto-dispatch remains disabled in Phase 1.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -762,9 +705,7 @@ export function QuotaQueueView({
                 min={30}
                 max={98}
                 value={draftPolicy.targetWeeklyPct}
-                onChange={(e) =>
-                  setDraftPolicy({ ...draftPolicy, targetWeeklyPct: Number(e.target.value) })
-                }
+                onChange={(e) => setDraftPolicy({ ...draftPolicy, targetWeeklyPct: Number(e.target.value) })}
                 className="w-full accent-sky-500"
               />
             </label>
@@ -772,9 +713,7 @@ export function QuotaQueueView({
             <label className="space-y-1 text-xs">
               <div className="flex justify-between text-[11px]">
                 <span className="text-slate-300">5h safety cap</span>
-                <span className="font-mono text-amber-300">
-                  {draftPolicy.shortWindowCeilingPct}%
-                </span>
+                <span className="font-mono text-amber-300">{draftPolicy.shortWindowCeilingPct}%</span>
               </div>
               <input
                 type="range"
@@ -802,9 +741,7 @@ export function QuotaQueueView({
                 max={72}
                 step={2}
                 value={draftPolicy.endWindowHours}
-                onChange={(e) =>
-                  setDraftPolicy({ ...draftPolicy, endWindowHours: Number(e.target.value) })
-                }
+                onChange={(e) => setDraftPolicy({ ...draftPolicy, endWindowHours: Number(e.target.value) })}
                 className="w-full accent-emerald-400"
               />
             </label>
@@ -819,9 +756,7 @@ export function QuotaQueueView({
                 min={5}
                 max={40}
                 value={draftPolicy.minSurplusPct}
-                onChange={(e) =>
-                  setDraftPolicy({ ...draftPolicy, minSurplusPct: Number(e.target.value) })
-                }
+                onChange={(e) => setDraftPolicy({ ...draftPolicy, minSurplusPct: Number(e.target.value) })}
                 className="w-full accent-violet-400"
               />
             </label>
@@ -836,9 +771,7 @@ export function QuotaQueueView({
             {activeSource === 't3' ? 'T3 Network Provider Quotas' : 'ACP Runner Quotas'}
           </h3>
           {quota?.checkedAt && (
-            <span className="text-[11px] text-slate-500">
-              Evaluated {formatRelativeTime(quota.checkedAt)}
-            </span>
+            <span className="text-[11px] text-slate-500">Evaluated {formatRelativeTime(quota.checkedAt)}</span>
           )}
         </div>
 
@@ -853,14 +786,14 @@ export function QuotaQueueView({
               {activeSource === 't3' ? (
                 <>
                   No paired T3 Network hubs configured yet. Pair a T3 hub and click{' '}
-                  <span className="font-semibold text-slate-200">Enable Quota</span> to track
-                  Claude Code, Codex, and Antigravity limits.
+                  <span className="font-semibold text-slate-200">Enable Quota</span> to track Claude Code, Codex, and
+                  Antigravity limits.
                 </>
               ) : (
                 <>
                   No enabled ACP runners configured yet. Add an ACP runner (or switch source to{' '}
-                  <span className="font-semibold text-violet-300">T3 Network</span> above) to track
-                  5h &amp; 7d plan quotas.
+                  <span className="font-semibold text-violet-300">T3 Network</span> above) to track 5h &amp; 7d plan
+                  quotas.
                 </>
               )}
             </div>
@@ -898,9 +831,7 @@ export function QuotaQueueView({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ListChecks className="h-4 w-4 text-sky-400" />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Deferred Work Queue
-              </h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">Deferred Work Queue</h3>
               <span className="rounded-full bg-white/8 px-2 py-0.5 font-mono text-[10px] text-slate-300">
                 {queuedItems.length} queued
               </span>
@@ -999,8 +930,8 @@ export function QuotaQueueView({
             </div>
           ) : queuedItems.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/12 bg-[#111622]/50 p-6 text-center text-xs text-slate-400">
-              No tasks queued yet. Add a manual task above or pull drifted watchers / outdated deps
-              from the suggestions panel on the right.
+              No tasks queued yet. Add a manual task above or pull drifted watchers / outdated deps from the suggestions
+              panel on the right.
             </div>
           ) : (
             <div className="space-y-2">
@@ -1029,9 +960,7 @@ export function QuotaQueueView({
                         <span className="font-mono text-[11px] text-sky-300">{item.repoKey}</span>
                       </div>
                       <div className="mt-1 text-xs font-semibold text-white">{item.title}</div>
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-400">
-                        {item.prompt}
-                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-400">{item.prompt}</p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       <button
@@ -1045,9 +974,7 @@ export function QuotaQueueView({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          markStatusMutation.mutate({ id: item.id, status: 'done' })
-                        }
+                        onClick={() => markStatusMutation.mutate({ id: item.id, status: 'done' })}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-emerald-300"
                         title="Mark done"
                       >
@@ -1115,9 +1042,7 @@ export function QuotaQueueView({
                         )}
                         <button
                           type="button"
-                          onClick={() =>
-                            markStatusMutation.mutate({ id: item.id, status: 'queued' })
-                          }
+                          onClick={() => markStatusMutation.mutate({ id: item.id, status: 'queued' })}
                           className="text-[10px] text-slate-400 hover:text-sky-300"
                         >
                           Re-queue
@@ -1143,9 +1068,7 @@ export function QuotaQueueView({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-amber-400" />
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Suggested Candidates
-              </h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">Suggested Candidates</h3>
               <span className="rounded-full bg-white/8 px-2 py-0.5 font-mono text-[10px] text-slate-400">
                 {openSuggestions.length}
               </span>
@@ -1154,8 +1077,7 @@ export function QuotaQueueView({
 
           {openSuggestions.length === 0 ? (
             <div className="rounded-xl border border-white/8 bg-[#111622]/60 p-5 text-xs text-slate-400">
-              All drifted watchers and outdated-dep repos are already queued (or everything is up to
-              date!).
+              All drifted watchers and outdated-dep repos are already queued (or everything is up to date!).
             </div>
           ) : (
             <div className="max-h-[540px] space-y-2 overflow-y-auto pr-1">
@@ -1172,18 +1094,11 @@ export function QuotaQueueView({
                         <Package className="h-3 w-3 text-sky-400" />
                       )}
                       <span className="font-mono text-slate-400">{cand.repoKey}</span>
-                      <span
-                        className={cn(
-                          'rounded px-1 py-0.2 font-mono uppercase',
-                          PRIORITY_BADGE[cand.priority],
-                        )}
-                      >
+                      <span className={cn('rounded px-1 py-0.2 font-mono uppercase', PRIORITY_BADGE[cand.priority])}>
                         {cand.priority}
                       </span>
                     </div>
-                    <div className="mt-1 truncate text-xs font-medium text-white">
-                      {cand.title}
-                    </div>
+                    <div className="mt-1 truncate text-xs font-medium text-white">{cand.title}</div>
                     <div className="mt-0.5 text-[11px] text-slate-400">{cand.subtitle}</div>
                   </div>
                   <button

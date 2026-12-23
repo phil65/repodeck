@@ -122,8 +122,18 @@ describe('a metric (lower is better)', () => {
 
 describe('cells and tasks', () => {
   test('a metric reads only passed runs', () => {
-    const base = [run('b', 1, 'passed', 20), run('b', 2, 'passed', 21), run('b', 3, 'failed', 2), run('b', 4, 'passed', 19)]
-    const mine = [run('s', 1, 'passed', 10), run('s', 2, 'passed', 11), run('s', 3, 'passed', 10), run('s', 4, 'error', 1)]
+    const base = [
+      run('b', 1, 'passed', 20),
+      run('b', 2, 'passed', 21),
+      run('b', 3, 'failed', 2),
+      run('b', 4, 'passed', 19),
+    ]
+    const mine = [
+      run('s', 1, 'passed', 10),
+      run('s', 2, 'passed', 11),
+      run('s', 3, 'passed', 10),
+      run('s', 4, 'error', 1),
+    ]
     const v = cellVerdict(mine, base, 'toolCalls')
     expect(v.runs).toEqual([3, 3])
     expect(v.kind).toBe('better')
@@ -131,8 +141,16 @@ describe('cells and tasks', () => {
   })
 
   test('verdicts per task, counted', () => {
-    const base = [1, 2, 3].flatMap((i) => [run('b', i, 'passed', 20, 'x'), run('b', i, 'passed', 50, 'y'), run('b', i, 'failed', 5, 'z')])
-    const mine = [1, 2, 3].flatMap((i) => [run('s', i, 'passed', 10 + (i % 2), 'x'), run('s', i, 'passed', 50, 'y'), run('s', i, 'failed', 5, 'z')])
+    const base = [1, 2, 3].flatMap((i) => [
+      run('b', i, 'passed', 20, 'x'),
+      run('b', i, 'passed', 50, 'y'),
+      run('b', i, 'failed', 5, 'z'),
+    ])
+    const mine = [1, 2, 3].flatMap((i) => [
+      run('s', i, 'passed', 10 + (i % 2), 'x'),
+      run('s', i, 'passed', 50, 'y'),
+      run('s', i, 'failed', 5, 'z'),
+    ])
     const verdicts = taskVerdicts(mine, base, 'toolCalls')
     expect(verdicts.get('x')!.kind).toBe('better')
     expect(verdicts.get('y')!.kind).toBe('same')
@@ -144,12 +162,19 @@ describe('cells and tasks', () => {
 describe('adaptive repeats', () => {
   const config = { servers: ['b', 's'], watch: ['toolCalls'] as const, maxRepeats: 5 }
   const cell = (repeats: number, open = 0) => [{ taskId: 't', variantId: 'a', repeats, open }]
-  const scattered = [run('b', 1, 'passed', 9), run('b', 2, 'passed', 20), run('s', 1, 'passed', 8), run('s', 2, 'passed', 15)]
+  const scattered = [
+    run('b', 1, 'passed', 9),
+    run('b', 2, 'passed', 20),
+    run('s', 1, 'passed', 8),
+    run('s', 2, 'passed', 15),
+  ]
 
   test('a cell gets another repeat while a watched verdict is unclear', () => {
     const [d] = repeatDecisions(scattered, cell(2), config)
     expect(d).toMatchObject({ unclear: true, add: true, repeats: 2 })
-    expect(describeDecision(d!, config)).toMatch(/^t\/a: toolCalls unclear \(P 0\.\d\d (better|worse)\), \+1 repeat \(#3\)$/)
+    expect(describeDecision(d!, config)).toMatch(
+      /^t\/a: toolCalls unclear \(P 0\.\d\d (better|worse)\), \+1 repeat \(#3\)$/,
+    )
   })
 
   test('judged on all its runs, also those beyond the minimum', () => {
@@ -161,7 +186,9 @@ describe('adaptive repeats', () => {
 
   test('no new round while runs are open, none beyond max_repeats', () => {
     expect(repeatDecisions(scattered, cell(2, 1), config)[0]).toMatchObject({ unclear: true, add: false })
-    expect(describeDecision(repeatDecisions(scattered, cell(2, 1), config)[0]!, config)).toEndWith('waits for 1 open runs')
+    expect(describeDecision(repeatDecisions(scattered, cell(2, 1), config)[0]!, config)).toEndWith(
+      'waits for 1 open runs',
+    )
     expect(repeatDecisions(scattered, cell(5), config)[0]).toMatchObject({ unclear: true, add: false })
     expect(describeDecision(repeatDecisions(scattered, cell(5), config)[0]!, config)).toEndWith('at max_repeats (5)')
   })

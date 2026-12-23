@@ -71,7 +71,10 @@ const DRIVER_LABELS: Record<string, string> = {
 }
 
 function normalizeOrigin(baseUrl: string): string {
-  return baseUrl.trim().replace(/\/+$/, '').replace(/\/mcp$/, '')
+  return baseUrl
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/mcp$/, '')
 }
 
 /**
@@ -176,11 +179,7 @@ async function fetchT3ProviderLimits(
       orElse: () => Effect.fail(new Error(`timed out after ${RPC_TIMEOUT_MS}ms`)),
     }),
     Effect.catchCause((cause) =>
-      Effect.fail(
-        new Error(
-          `T3 native RPC to ${normalizeOrigin(baseUrl)} failed: ${describeRpcFailure(cause)}`,
-        ),
-      ),
+      Effect.fail(new Error(`T3 native RPC to ${normalizeOrigin(baseUrl)} failed: ${describeRpcFailure(cause)}`)),
     ),
     Effect.runPromise,
   )
@@ -213,12 +212,7 @@ export function t3ProviderLimitsToQuotaPools(provider: T3NativeProviderEntry): Q
   for (const w of limits.windows) {
     const windowIso = minsToIsoDuration(w.windowDurationMins, w.kind)
     const isModelScoped = Array.isArray(w.modelIds) && w.modelIds.length > 0
-    const meterId =
-      w.kind === 'session'
-        ? 'five_hour'
-        : w.kind === 'weekly'
-          ? 'seven_day'
-          : w.id || w.kind
+    const meterId = w.kind === 'session' ? 'five_hour' : w.kind === 'weekly' ? 'seven_day' : w.id || w.kind
 
     const meter: QuotaMeter = {
       meterId,
@@ -270,8 +264,7 @@ export async function probeT3RunnerQuotas(
 
   let nativeToken = runner.nativeAccessToken
   const expired =
-    !nativeToken ||
-    (runner.nativeExpiresAt ? Date.parse(runner.nativeExpiresAt) <= Date.now() + 60_000 : false)
+    !nativeToken || (runner.nativeExpiresAt ? Date.parse(runner.nativeExpiresAt) <= Date.now() + 60_000 : false)
 
   if (expired && runner.autoRenewLocal && isLoopbackT3Url(runner.baseUrl)) {
     try {

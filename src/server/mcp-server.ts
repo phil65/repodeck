@@ -25,12 +25,7 @@ import { getHiddenRepoKeys } from './hidden-repos'
 import { getProviderBudgets } from './budgets'
 import { getQuotaOverview } from './quota'
 import { enqueueWorkItem, getWorkQueueOverview } from './queue'
-import {
-  createAgentRun,
-  getStoredRunner,
-  listRunnerSummaries,
-  loadAgentRuns,
-} from './runners'
+import { createAgentRun, getStoredRunner, listRunnerSummaries, loadAgentRuns } from './runners'
 import { discoverT3Environments, launchT3Thread } from './t3-client'
 import { withFreshT3Session } from './t3-session'
 import { collectWatchersSnapshot, executeDeclaredTask } from './watchers'
@@ -98,15 +93,13 @@ function filterRepos(
       const q = opts.repo.toLowerCase()
       const matches =
         r.key.toLowerCase() === q ||
-        (!q.includes('/') &&
-          (r.name.toLowerCase() === q || r.local?.folderName.toLowerCase() === q))
+        (!q.includes('/') && (r.name.toLowerCase() === q || r.local?.folderName.toLowerCase() === q))
       if (!matches) return false
     }
     if (opts.stack && !r.stacks.includes(opts.stack)) return false
     if (opts.tech && r.tech !== opts.tech) return false
     if (opts.attention) {
-      if (opts.attention === 'failing' && r.ciState !== 'FAILURE' && r.ciState !== 'ERROR')
-        return false
+      if (opts.attention === 'failing' && r.ciState !== 'FAILURE' && r.ciState !== 'ERROR') return false
       if (opts.attention === 'unreleased' && (r.unreleasedCommits ?? 0) <= 0) return false
       if (opts.attention === 'prs' && r.openPrCount <= 0) return false
       if (opts.attention === 'issues' && r.openIssueCount <= 0) return false
@@ -202,9 +195,7 @@ const TOOLS: McpToolDefinition[] = [
               }
             : null,
           agentSetupWarnings: r.agentSetup?.warnings ?? [],
-          publishedMcp: r.publishedMcp
-            ? { name: r.publishedMcp.name, problem: r.publishedMcp.problem }
-            : null,
+          publishedMcp: r.publishedMcp ? { name: r.publishedMcp.name, problem: r.publishedMcp.problem } : null,
           driftedWatchers: driftedByRepo.get(r.key) ?? 0,
           outdatedDeps: deps?.outdatedCount ?? 0,
           uncheckedDeps: deps?.unchecked.length ?? 0,
@@ -279,9 +270,7 @@ const TOOLS: McpToolDefinition[] = [
         return true
       })
 
-      const tasks = includeTasks
-        ? snap.tasks.filter((t) => inScope(t.repoKey))
-        : undefined
+      const tasks = includeTasks ? snap.tasks.filter((t) => inScope(t.repoKey)) : undefined
 
       return {
         generatedAt: snap.generatedAt,
@@ -580,9 +569,7 @@ const TOOLS: McpToolDefinition[] = [
       const repo = strArg(args, 'repo')?.toLowerCase()
       const limit = Math.min(Math.max(numArg(args, 'limit') ?? 20, 1), 100)
       const [runners, runs] = await Promise.all([listRunnerSummaries(), loadAgentRuns()])
-      const filteredRuns = runs
-        .filter((r) => !repo || r.repoKey.toLowerCase() === repo)
-        .slice(0, limit)
+      const filteredRuns = runs.filter((r) => !repo || r.repoKey.toLowerCase() === repo).slice(0, limit)
       return { runners, runs: filteredRuns }
     },
   },
@@ -625,8 +612,7 @@ const TOOLS: McpToolDefinition[] = [
       }
 
       const summaries = await listRunnerSummaries()
-      const runnerId =
-        strArg(args, 'runnerId') ?? summaries.find((r) => r.kind === 't3' && r.enabled)?.id
+      const runnerId = strArg(args, 'runnerId') ?? summaries.find((r) => r.kind === 't3' && r.enabled)?.id
       if (!runnerId) {
         throw new Error('No enabled T3 Network runner is configured in RepoDeck')
       }
@@ -636,11 +622,7 @@ const TOOLS: McpToolDefinition[] = [
       }
 
       return withFreshT3Session(runner, async (session, activeRunner) => {
-        const discovery = await discoverT3Environments(
-          session,
-          activeRunner.environmentId,
-          activeRunner.label,
-        )
+        const discovery = await discoverT3Environments(session, activeRunner.environmentId, activeRunner.label)
         const requestedEnvId = strArg(args, 'environmentId')
         const targetEnvId = requestedEnvId ?? activeRunner.environmentId
         const targetEnv = discovery.environments.find((e) => e.environmentId === targetEnvId)
@@ -660,11 +642,7 @@ const TOOLS: McpToolDefinition[] = [
             p.workspaceRoot?.toLowerCase().endsWith(`/${repoBase}`),
         )
 
-        const requestedStrategy = strArg(args, 'workspaceStrategy') as
-          | 'worktree'
-          | 'default'
-          | 'scratch'
-          | undefined
+        const requestedStrategy = strArg(args, 'workspaceStrategy') as 'worktree' | 'default' | 'scratch' | undefined
         const strategy: 'worktree' | 'default' | 'scratch' =
           requestedStrategy ?? (matchedProject ? 'worktree' : 'scratch')
 
@@ -788,8 +766,7 @@ const TOOLS: McpToolDefinition[] = [
           throw new Error('action="add" requires repo, title, and prompt')
         }
         const priorityRaw = strArg(args, 'priority')
-        const priority =
-          priorityRaw === 'high' || priorityRaw === 'low' ? priorityRaw : 'normal'
+        const priority = priorityRaw === 'high' || priorityRaw === 'low' ? priorityRaw : 'normal'
         const res = await enqueueWorkItem({
           source: 'manual',
           repoKey,
@@ -814,9 +791,7 @@ const TOOLS: McpToolDefinition[] = [
 const TOOL_MAP = new Map(TOOLS.map((t) => [t.name, t]))
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05'])
 
-export async function handleMcpJsonRpc(
-  rawReq: unknown,
-): Promise<JsonRpcResponse | null> {
+export async function handleMcpJsonRpc(rawReq: unknown): Promise<JsonRpcResponse | null> {
   if (!rawReq || typeof rawReq !== 'object' || Array.isArray(rawReq)) {
     return {
       jsonrpc: '2.0',
@@ -856,8 +831,7 @@ export async function handleMcpJsonRpc(
   }
 
   if (req.method === 'initialize') {
-    const requestedVersion =
-      typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : ''
+    const requestedVersion = typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : ''
     const negotiatedVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
       ? requestedVersion
       : MCP_PROTOCOL_VERSION

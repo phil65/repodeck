@@ -33,11 +33,7 @@ export function markColor(item: ActivityItem): string {
   if (item.tone === 'danger') return 'bg-rose-500'
   switch (item.kind) {
     case 'ci':
-      return item.tone === 'success'
-        ? 'bg-emerald-500/80'
-        : item.tone === 'warning'
-          ? 'bg-amber-400'
-          : 'bg-slate-500'
+      return item.tone === 'success' ? 'bg-emerald-500/80' : item.tone === 'warning' ? 'bg-amber-400' : 'bg-slate-500'
     case 'session':
       return 'bg-orange-400/75'
     case 'agent_run':
@@ -87,9 +83,7 @@ function fmtClock(t: number): string {
 function fmtDayClock(t: number, now: number): string {
   const d = new Date(t)
   const sameDay = new Date(now).toDateString() === d.toDateString()
-  return sameDay
-    ? fmtClock(t)
-    : `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric' })} ${fmtClock(t)}`
+  return sameDay ? fmtClock(t) : `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric' })} ${fmtClock(t)}`
 }
 
 function tickLabel(t: number, step: number): string {
@@ -111,7 +105,19 @@ export function scrollChildIntoView(container: HTMLElement | null, el: Element |
 // ---------------------------------------------------------------------------------------------
 // Tooltip
 
-function Tooltip({ item, entry, x, y, now }: { item: ActivityItem; entry: TimelineEntry; x: number; y: number; now: number }) {
+function Tooltip({
+  item,
+  entry,
+  x,
+  y,
+  now,
+}: {
+  item: ActivityItem
+  entry: TimelineEntry
+  x: number
+  y: number
+  now: number
+}) {
   const left = Math.min(x + 14, (typeof window !== 'undefined' ? window.innerWidth : 1600) - 330)
   return (
     <div
@@ -172,7 +178,8 @@ function Mark({ entry, win, row, rowCount, laneH, highlighted, onHover, onSelect
   if (entry.isSpan) {
     const w = ((entry.end - entry.start) / span) * 100
     const gap = 1
-    const barH = rowCount === 1 ? Math.round(laneH * 0.5) : Math.max(3, Math.floor((laneH - 6 - gap * (rowCount - 1)) / rowCount))
+    const barH =
+      rowCount === 1 ? Math.round(laneH * 0.5) : Math.max(3, Math.floor((laneH - 6 - gap * (rowCount - 1)) / rowCount))
     const total = rowCount * barH + (rowCount - 1) * gap
     const top = (laneH - total) / 2 + row * (barH + gap)
     return (
@@ -199,7 +206,11 @@ function Mark({ entry, win, row, rowCount, laneH, highlighted, onHover, onSelect
     return (
       <div
         {...common}
-        className={cn('absolute z-10 w-[2px] -translate-x-1/2 cursor-pointer rounded-sm', markColor(item), highlighted && 'ring-2 ring-white')}
+        className={cn(
+          'absolute z-10 w-[2px] -translate-x-1/2 cursor-pointer rounded-sm',
+          markColor(item),
+          highlighted && 'ring-2 ring-white',
+        )}
         style={{ left: `${x}%`, top: 3, height: laneH - 6 }}
       />
     )
@@ -449,7 +460,10 @@ export function TimelineLanes(props: TimelineLanesProps) {
   return (
     <div
       ref={scrollRef}
-      className={cn('relative min-h-0 flex-1 overflow-y-auto overscroll-contain select-none', dragging ? 'cursor-grabbing' : 'cursor-grab')}
+      className={cn(
+        'relative min-h-0 flex-1 overflow-y-auto overscroll-contain select-none',
+        dragging ? 'cursor-grabbing' : 'cursor-grab',
+      )}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -460,13 +474,24 @@ export function TimelineLanes(props: TimelineLanesProps) {
         {/* Grid lines and the now line, under the lanes */}
         <div className="pointer-events-none absolute inset-y-0 right-0" style={{ left: labelWidth }}>
           {tickTimes.map((t) => (
-            <div key={t} className="absolute inset-y-0 w-px bg-white/[0.05]" style={{ left: `${((t - win.start) / span) * 100}%` }} />
+            <div
+              key={t}
+              className="absolute inset-y-0 w-px bg-white/[0.05]"
+              style={{ left: `${((t - win.start) / span) * 100}%` }}
+            />
           ))}
           {dayLines.map((t) => (
-            <div key={`d${t}`} className="absolute inset-y-0 w-px bg-white/[0.12]" style={{ left: `${((t - win.start) / span) * 100}%` }} />
+            <div
+              key={`d${t}`}
+              className="absolute inset-y-0 w-px bg-white/[0.12]"
+              style={{ left: `${((t - win.start) / span) * 100}%` }}
+            />
           ))}
           {nowX >= 0 && nowX <= 100 && (
-            <div className="absolute inset-y-0 z-30 w-px bg-emerald-400/80 shadow-[0_0_6px_rgba(52,211,153,0.6)]" style={{ left: `${nowX}%` }} />
+            <div
+              className="absolute inset-y-0 z-30 w-px bg-emerald-400/80 shadow-[0_0_6px_rgba(52,211,153,0.6)]"
+              style={{ left: `${nowX}%` }}
+            />
           )}
         </div>
 
@@ -474,9 +499,7 @@ export function TimelineLanes(props: TimelineLanesProps) {
         <div className="sticky top-0 z-40 flex h-5 border-b border-white/8 bg-[#111622]/95 backdrop-blur">
           <div className="shrink-0 truncate px-2 text-[10px] leading-5 text-slate-500" style={{ width: labelWidth }}>
             {headerLabel ??
-              (subLanes
-                ? `${subLanes.length} ${subLanes.length === 1 ? 'lane' : 'lanes'}`
-                : `${lanes.length} active`)}
+              (subLanes ? `${subLanes.length} ${subLanes.length === 1 ? 'lane' : 'lanes'}` : `${lanes.length} active`)}
           </div>
           <div ref={axisPlotRef} className="relative flex-1 overflow-hidden">
             {tickTimes.map((t) => (
@@ -540,7 +563,10 @@ export function TimelineLanes(props: TimelineLanesProps) {
               const isOpen = expanded.has(lane.key)
               return (
                 <div key={lane.key}>
-                  <div className="relative flex border-b border-white/[0.04] hover:bg-white/[0.02]" style={{ height: LANE_H }}>
+                  <div
+                    className="relative flex border-b border-white/[0.04] hover:bg-white/[0.02]"
+                    style={{ height: LANE_H }}
+                  >
                     <button
                       type="button"
                       onClick={(e) => {
@@ -552,15 +578,30 @@ export function TimelineLanes(props: TimelineLanesProps) {
                       style={{ width: labelWidth }}
                       title={`${lane.repoKey ?? lane.label}: ${lane.entries.length} item${lane.entries.length === 1 ? '' : 's'} in window. Click for branches / worktrees`}
                     >
-                      {isOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-500" /> : <ChevronRight className="h-3 w-3 shrink-0 text-slate-600" />}
+                      {isOpen ? (
+                        <ChevronDown className="h-3 w-3 shrink-0 text-slate-500" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3 shrink-0 text-slate-600" />
+                      )}
                       <span className="truncate">{lane.label}</span>
                       <span className="ml-auto shrink-0 text-[9px] text-slate-600">{lane.entries.length}</span>
                     </button>
-                    <MarkRow entries={lane.entries} win={win} laneH={LANE_H} highlightIds={highlightIds} onHover={onHover} onSelect={select} />
+                    <MarkRow
+                      entries={lane.entries}
+                      win={win}
+                      laneH={LANE_H}
+                      highlightIds={highlightIds}
+                      onHover={onHover}
+                      onSelect={select}
+                    />
                   </div>
                   {isOpen &&
                     (lane.subLanes ?? []).map((sub, i, all) => (
-                      <div key={sub.key} className="relative flex border-b border-white/[0.03] bg-white/[0.012]" style={{ height: SUB_LANE_H }}>
+                      <div
+                        key={sub.key}
+                        className="relative flex border-b border-white/[0.03] bg-white/[0.012]"
+                        style={{ height: SUB_LANE_H }}
+                      >
                         <div
                           className="flex shrink-0 items-center gap-1 truncate border-r border-white/6 bg-[#0f1420] pl-3 pr-1.5 font-mono text-[10px] text-slate-400"
                           style={{ width: labelWidth }}
@@ -573,7 +614,15 @@ export function TimelineLanes(props: TimelineLanesProps) {
                             <span className="truncate text-[9px] text-slate-600">{sub.branch}</span>
                           )}
                         </div>
-                        <MarkRow entries={sub.entries} win={win} laneH={SUB_LANE_H} highlightIds={highlightIds} onHover={onHover} onSelect={select} line />
+                        <MarkRow
+                          entries={sub.entries}
+                          win={win}
+                          laneH={SUB_LANE_H}
+                          highlightIds={highlightIds}
+                          onHover={onHover}
+                          onSelect={select}
+                          line
+                        />
                       </div>
                     ))}
                 </div>
@@ -594,7 +643,11 @@ export function TimelineLanes(props: TimelineLanesProps) {
                 style={{ width: labelWidth }}
                 title={quiet.map(labelOf).join(', ')}
               >
-                {showQuiet ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+                {showQuiet ? (
+                  <ChevronDown className="h-3 w-3 shrink-0" />
+                ) : (
+                  <ChevronRight className="h-3 w-3 shrink-0" />
+                )}
                 {quiet.length} quiet repo{quiet.length === 1 ? '' : 's'}
               </button>
               <div className="flex-1" />
@@ -602,7 +655,10 @@ export function TimelineLanes(props: TimelineLanesProps) {
             {showQuiet &&
               quiet.map((k) => (
                 <div key={k} className="flex border-b border-white/[0.03]" style={{ height: SUB_LANE_H }}>
-                  <div className="shrink-0 truncate border-r border-white/6 bg-[#0f1420] pl-5 pr-1.5 font-mono text-[10px] leading-4 text-slate-600" style={{ width: labelWidth }}>
+                  <div
+                    className="shrink-0 truncate border-r border-white/6 bg-[#0f1420] pl-5 pr-1.5 font-mono text-[10px] leading-4 text-slate-600"
+                    style={{ width: labelWidth }}
+                  >
                     {labelOf(k)}
                   </div>
                 </div>
@@ -637,7 +693,15 @@ export function TimelineOverview({
   const range = useMemo(() => ({ start: now - RANGE_MS, end: bounds.end }), [now, bounds.end])
   const BINS = 168
   const bins = useMemo(() => densityBins(entries, range, BINS), [entries, range])
-  const failures = useMemo(() => densityBins(entries.filter((e) => e.item.tone === 'danger'), range, BINS), [entries, range])
+  const failures = useMemo(
+    () =>
+      densityBins(
+        entries.filter((e) => e.item.tone === 'danger'),
+        range,
+        BINS,
+      ),
+    [entries, range],
+  )
   const max = Math.max(1, ...bins)
   const total = range.end - range.start
   const pct = (t: number) => ((t - range.start) / total) * 100
@@ -671,9 +735,15 @@ export function TimelineOverview({
     const minSpan = 10 * 60_000
     if (d.mode === 'move') onWindowChange(panWindow(d.win0, dt, bounds))
     else if (d.mode === 'left') {
-      onWindowChange({ start: Math.max(bounds.start, Math.min(d.win0.start + dt, d.win0.end - minSpan)), end: d.win0.end })
+      onWindowChange({
+        start: Math.max(bounds.start, Math.min(d.win0.start + dt, d.win0.end - minSpan)),
+        end: d.win0.end,
+      })
     } else {
-      onWindowChange({ start: d.win0.start, end: Math.min(bounds.end, Math.max(d.win0.end + dt, d.win0.start + minSpan)) })
+      onWindowChange({
+        start: d.win0.start,
+        end: Math.min(bounds.end, Math.max(d.win0.end + dt, d.win0.start + minSpan)),
+      })
     }
   }
   const onUp = () => {
@@ -684,7 +754,10 @@ export function TimelineOverview({
   const right = Math.min(100, pct(win.end))
   return (
     <div className="flex h-[30px] shrink-0 border-b border-white/8">
-      <div className="flex shrink-0 flex-col justify-center border-r border-white/6 px-2 text-[10px] leading-tight text-slate-500" style={{ width: labelWidth }}>
+      <div
+        className="flex shrink-0 flex-col justify-center border-r border-white/6 px-2 text-[10px] leading-tight text-slate-500"
+        style={{ width: labelWidth }}
+      >
         <span>last 7 days</span>
         <span className="font-mono text-[9px] text-slate-600">{formatDuration(win.end - win.start)} window</span>
       </div>
@@ -696,14 +769,34 @@ export function TimelineOverview({
         onPointerUp={onUp}
         onPointerCancel={onUp}
       >
-        <svg className="absolute inset-0 h-full w-full" viewBox={`0 0 ${BINS} 30`} preserveAspectRatio="none" aria-hidden>
+        <svg
+          className="absolute inset-0 h-full w-full"
+          viewBox={`0 0 ${BINS} 30`}
+          preserveAspectRatio="none"
+          aria-hidden
+        >
           {bins.map((v, i) =>
-            v > 0 ? <rect key={i} x={i} width={1} y={30 - (v / max) * 26} height={(v / max) * 26} className="fill-sky-400/45" /> : null,
+            v > 0 ? (
+              <rect
+                key={i}
+                x={i}
+                width={1}
+                y={30 - (v / max) * 26}
+                height={(v / max) * 26}
+                className="fill-sky-400/45"
+              />
+            ) : null,
           )}
-          {failures.map((v, i) => (v > 0 ? <rect key={`f${i}`} x={i} width={1} y={27} height={3} className="fill-rose-500/80" /> : null))}
+          {failures.map((v, i) =>
+            v > 0 ? <rect key={`f${i}`} x={i} width={1} y={27} height={3} className="fill-rose-500/80" /> : null,
+          )}
         </svg>
         {days.map((t) => (
-          <div key={t} className="pointer-events-none absolute inset-y-0 border-l border-white/10" style={{ left: `${pct(t)}%` }}>
+          <div
+            key={t}
+            className="pointer-events-none absolute inset-y-0 border-l border-white/10"
+            style={{ left: `${pct(t)}%` }}
+          >
             <span className="absolute top-0 left-1 text-[9px] text-slate-500">
               {new Date(t).toLocaleDateString([], { weekday: 'short' })}
             </span>
@@ -718,7 +811,10 @@ export function TimelineOverview({
           <div className="absolute inset-y-0 -left-1.5 w-3 cursor-ew-resize" onPointerDown={startDrag('left')} />
           <div className="absolute inset-y-0 -right-1.5 w-3 cursor-ew-resize" onPointerDown={startDrag('right')} />
         </div>
-        <div className="pointer-events-none absolute inset-y-0 w-px bg-emerald-400/80" style={{ left: `${pct(now)}%` }} />
+        <div
+          className="pointer-events-none absolute inset-y-0 w-px bg-emerald-400/80"
+          style={{ left: `${pct(now)}%` }}
+        />
       </div>
     </div>
   )

@@ -3,11 +3,7 @@ import path from 'node:path'
 import { AcpClient, createHttpSseTransport } from 'acp-web'
 import { z } from 'zod'
 import { getCacheDir } from './config'
-import {
-  atomicWriteJson,
-  readValidatedListStore,
-  updateValidatedListStore,
-} from './json-store'
+import { atomicWriteJson, readValidatedListStore, updateValidatedListStore } from './json-store'
 import {
   acpTransportKindSchema,
   t3AccessLevelSchema,
@@ -57,10 +53,7 @@ const storedT3RunnerSchema = z.object({
   createdAt: z.string(),
 })
 
-const storedRunnerSchema = z.discriminatedUnion('kind', [
-  storedAcpRunnerSchema,
-  storedT3RunnerSchema,
-])
+const storedRunnerSchema = z.discriminatedUnion('kind', [storedAcpRunnerSchema, storedT3RunnerSchema])
 
 export type StoredAcpRunner = z.infer<typeof storedAcpRunnerSchema>
 export type StoredT3Runner = z.infer<typeof storedT3RunnerSchema>
@@ -218,18 +211,10 @@ export async function upsertAcpRunner(input: {
         transport: input.transport,
         url: input.transport === 'stdio' ? '' : (input.url ?? '').trim(),
         command: input.transport === 'stdio' ? input.command?.trim() : undefined,
-        args:
-          input.transport === 'stdio' && input.args && input.args.length > 0
-            ? input.args
-            : undefined,
-        env:
-          input.transport === 'stdio' && input.env && Object.keys(input.env).length > 0
-            ? input.env
-            : undefined,
+        args: input.transport === 'stdio' && input.args && input.args.length > 0 ? input.args : undefined,
+        env: input.transport === 'stdio' && input.env && Object.keys(input.env).length > 0 ? input.env : undefined,
         unsetEnv:
-          input.transport === 'stdio' && input.unsetEnv && input.unsetEnv.length > 0
-            ? input.unsetEnv
-            : undefined,
+          input.transport === 'stdio' && input.unsetEnv && input.unsetEnv.length > 0 ? input.unsetEnv : undefined,
         registryId: input.registryId?.trim() || undefined,
         registryVersion: input.registryVersion?.trim() || undefined,
         tokenEnv: input.tokenEnv?.trim() || undefined,
@@ -271,9 +256,7 @@ export async function savePairedT3Runner(input: {
     'runners',
     storedRunnerSchema,
     (runners) => {
-      const existingIdx = runners.findIndex(
-        (r) => r.kind === 't3' && r.environmentId === input.environmentId,
-      )
+      const existingIdx = runners.findIndex((r) => r.kind === 't3' && r.environmentId === input.environmentId)
       const existing = existingIdx >= 0 ? runners[existingIdx] : null
       const id = existing ? existing.id : `t3-${crypto.randomBytes(4).toString('hex')}`
 
@@ -288,13 +271,9 @@ export async function savePairedT3Runner(input: {
         scopes: input.scopes,
         access: input.access,
         clientId: input.clientId,
-        autoRenewLocal:
-          input.autoRenewLocal ??
-          (existing?.kind === 't3' ? existing.autoRenewLocal : undefined),
-        nativeAccessToken:
-          existing?.kind === 't3' ? existing.nativeAccessToken : undefined,
-        nativeExpiresAt:
-          existing?.kind === 't3' ? existing.nativeExpiresAt : undefined,
+        autoRenewLocal: input.autoRenewLocal ?? (existing?.kind === 't3' ? existing.autoRenewLocal : undefined),
+        nativeAccessToken: existing?.kind === 't3' ? existing.nativeAccessToken : undefined,
+        nativeExpiresAt: existing?.kind === 't3' ? existing.nativeExpiresAt : undefined,
         enabled: true,
         createdAt: existing ? existing.createdAt : new Date().toISOString(),
       }
@@ -382,10 +361,7 @@ export async function createAgentRun(
   })
 }
 
-export async function updateAgentRun(
-  id: string,
-  patch: Partial<AgentRunRecord>,
-): Promise<AgentRunRecord | null> {
+export async function updateAgentRun(id: string, patch: Partial<AgentRunRecord>): Promise<AgentRunRecord | null> {
   return updateValidatedListStore(getRunsJsonPath(), 'runs', agentRunSchema, (runs) => {
     const idx = runs.findIndex((r) => r.id === id)
     if (idx < 0) return { next: runs, result: null, skipWrite: true }
@@ -429,24 +405,19 @@ export async function probeHttpAcpRunner(runner: StoredAcpRunner): Promise<{
   })
 
   try {
-    const init = await new Promise<Awaited<ReturnType<AcpClient['initialize']>>>(
-      (resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error('Timed out after 8s waiting for ACP initialize')),
-          8000,
-        )
-        client.initialize().then(
-          (v) => {
-            clearTimeout(timer)
-            resolve(v)
-          },
-          (err) => {
-            clearTimeout(timer)
-            reject(err)
-          },
-        )
-      },
-    )
+    const init = await new Promise<Awaited<ReturnType<AcpClient['initialize']>>>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out after 8s waiting for ACP initialize')), 8000)
+      client.initialize().then(
+        (v) => {
+          clearTimeout(timer)
+          resolve(v)
+        },
+        (err) => {
+          clearTimeout(timer)
+          reject(err)
+        },
+      )
+    })
 
     const agentName = init.info?.name ?? runner.label
     const agentVersion = init.info?.version ?? null

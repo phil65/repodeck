@@ -175,7 +175,10 @@ export function passRateVerdict(
   )
 }
 
-function computePassRate(baseline: { passed: number; graded: number }, server: { passed: number; graded: number }): Verdict {
+function computePassRate(
+  baseline: { passed: number; graded: number },
+  server: { passed: number; graded: number },
+): Verdict {
   const runs: [number, number] = [baseline.graded, server.graded]
   if (baseline.graded < MIN_RUNS || server.graded < MIN_RUNS) return tooFew(runs)
   const rand = seededRandom(SEED)
@@ -231,7 +234,11 @@ export function passedValues(runs: readonly VerdictRun[], key: EvalMetricKey): n
  * One cell (a task and agent) of a server against the same cell of the baseline. For the pass
  * rate the runs may span several tasks (pooled); for a metric give one task's runs.
  */
-export function cellVerdict(runs: readonly VerdictRun[], baselineRuns: readonly VerdictRun[], key: VerdictKey): Verdict {
+export function cellVerdict(
+  runs: readonly VerdictRun[],
+  baselineRuns: readonly VerdictRun[],
+  key: VerdictKey,
+): Verdict {
   if (key === 'passes') return passRateVerdict(passCounts(baselineRuns), passCounts(runs))
   return metricVerdict(passedValues(baselineRuns, key), passedValues(runs, key), key)
 }
@@ -274,7 +281,9 @@ export function formatVerdict(v: Verdict): string {
 
 /** `3 better · 1 same · 3 unclear` (kinds with none left out) */
 export function formatCounts(counts: Record<VerdictKind, number>): string {
-  const parts = (['better', 'worse', 'same', 'unclear'] as const).filter((k) => counts[k] > 0).map((k) => `${counts[k]} ${k}`)
+  const parts = (['better', 'worse', 'same', 'unclear'] as const)
+    .filter((k) => counts[k] > 0)
+    .map((k) => `${counts[k]} ${k}`)
   return parts.join(' · ') || 'nothing to compare'
 }
 
@@ -291,9 +300,7 @@ export function explainVerdict(v: Verdict, key: VerdictKey): string {
     const tolerance = key === 'passes' ? `±${PASS_TOLERANCE * 100} points` : `±${METRIC_TOLERANCE * 100} %`
     const [lo, hi] = v.interval
     const interval =
-      key === 'passes'
-        ? `${signedPct(lo)} … ${signedPct(hi)} points`
-        : `${signedPct(lo)} % … ${signedPct(hi)} %`
+      key === 'passes' ? `${signedPct(lo)} … ${signedPct(hi)} points` : `${signedPct(lo)} % … ${signedPct(hi)} %`
     lines.push(
       `P better ${formatP(v.pBetter!)}, worse ${formatP(v.pWorse!)}, same (${tolerance}) ${formatP(v.pSame!)}`,
       `90 % interval of the change: ${interval}`,

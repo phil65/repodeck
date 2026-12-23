@@ -2,21 +2,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import {
-  evaluateQuotaPolicy,
-  extractPrimaryWindows,
-  parseIsoDurationHours,
-} from '../src/lib/quota-policy'
-import {
-  DEFAULT_QUOTA_POLICY,
-  type RunnerQuotaSnapshot,
-} from '../src/lib/quota-types'
-import {
-  enqueueWorkItem,
-  listWorkQueueItems,
-  removeWorkQueueItem,
-  updateWorkQueueItem,
-} from '../src/server/queue'
+import { evaluateQuotaPolicy, extractPrimaryWindows, parseIsoDurationHours } from '../src/lib/quota-policy'
+import { DEFAULT_QUOTA_POLICY, type RunnerQuotaSnapshot } from '../src/lib/quota-types'
+import { enqueueWorkItem, listWorkQueueItems, removeWorkQueueItem, updateWorkQueueItem } from '../src/server/queue'
 import { loadQuotaPolicy, normalizePools, saveQuotaPolicy } from '../src/server/quota'
 import { t3ProviderLimitsToQuotaPools } from '../src/server/t3-native'
 
@@ -49,9 +37,7 @@ function claudeSnapshot(opts: {
             label: '5-hour limit',
             usedPercent: opts.fiveHourPct,
             window: 'PT5H',
-            resetsAt: new Date(
-              NOW + (opts.fiveHourResetHours ?? 3) * 3600 * 1000,
-            ).toISOString(),
+            resetsAt: new Date(NOW + (opts.fiveHourResetHours ?? 3) * 3600 * 1000).toISOString(),
             status: opts.fiveHourPct >= 100 ? 'exceeded' : 'ok',
           },
           {
@@ -182,7 +168,7 @@ describe('ACP v2 quota policy math', () => {
   })
 })
 
-describe('a pool\'s usage page (QuotaPool.url)', () => {
+describe("a pool's usage page (QuotaPool.url)", () => {
   test('only an absolute http(s) link is kept', () => {
     const urls = normalizePools([
       { poolId: 'a', meters: [], url: 'https://example.com/usage' },

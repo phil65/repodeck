@@ -11,7 +11,12 @@ import {
   startEvalJob,
   stopEvalJob,
 } from '../server/eval-editor'
-import { getEvalExperimentResults, getEvalOverview, getEvalRunDetail, listEvalExperiments } from '../server/eval-results'
+import {
+  getEvalExperimentResults,
+  getEvalOverview,
+  getEvalRunDetail,
+  listEvalExperiments,
+} from '../server/eval-results'
 import { getSyncedOverview, getSyncedResults, getSyncedRunDetail, listSyncedExperiments } from '../server/eval-synced'
 import { isServerMirrorMode } from '../server/workspaces'
 
@@ -34,7 +39,9 @@ export const getEvalOverviewFn = createServerFn({ method: 'GET' }).handler(() =>
 export const getEvalExperimentResultsFn = createServerFn({ method: 'GET' })
   .validator(experimentInput)
   .handler(({ data }) =>
-    isServerMirrorMode() ? getSyncedResults(data.repoKey, data.file) : getEvalExperimentResults(data.repoKey, data.file),
+    isServerMirrorMode()
+      ? getSyncedResults(data.repoKey, data.file)
+      : getEvalExperimentResults(data.repoKey, data.file),
   )
 
 export const getEvalRunDetailFn = createServerFn({ method: 'GET' })
@@ -46,7 +53,11 @@ export const getEvalRunDetailFn = createServerFn({ method: 'GET' })
       repeat: z.number().int().positive(),
     }),
   )
-  .handler(({ data }) => (isServerMirrorMode() ? getSyncedRunDetail(data.repoKey, data.file, data) : getEvalRunDetail(data.repoKey, data.file, data)))
+  .handler(({ data }) =>
+    isServerMirrorMode()
+      ? getSyncedRunDetail(data.repoKey, data.file, data)
+      : getEvalRunDetail(data.repoKey, data.file, data),
+  )
 
 const jobInput = z.object({ repoKey: z.string().min(1), file: z.string().min(1) })
 
@@ -63,7 +74,11 @@ export const getEvalEditorDataFn = createServerFn({ method: 'GET' })
 
 export const saveEvalExperimentFn = createServerFn({ method: 'POST' })
   .validator(
-    z.object({ repoKey: z.string().min(1), previousFile: z.string().min(1).nullable(), experiment: z.record(z.string(), z.unknown()) }),
+    z.object({
+      repoKey: z.string().min(1),
+      previousFile: z.string().min(1).nullable(),
+      experiment: z.record(z.string(), z.unknown()),
+    }),
   )
   .handler(({ data }) => {
     localOnly()

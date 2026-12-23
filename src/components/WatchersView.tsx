@@ -26,22 +26,13 @@ import {
 import { cn, formatRelativeTime } from '../lib/utils'
 import { RunStatusBadge } from './RunDrawer'
 import { TechBadge } from './StatusBadges'
-import type {
-  ResolvedTask,
-  TaskRunRecord,
-  WatchCheckResult,
-  WatchersSnapshot,
-} from '../lib/manifest-schema'
+import type { ResolvedTask, TaskRunRecord, WatchCheckResult, WatchersSnapshot } from '../lib/manifest-schema'
 import type { RepoRecord } from '../lib/types'
 
 type SourceFilter = 'all' | 'manifest' | 'copier' | 'agents-md'
 type StatusFilter = 'all' | 'actionable' | 'ok' | 'unconfigured'
 
-function buildAgentSyncBrief(
-  watch: WatchCheckResult,
-  task?: ResolvedTask | null,
-  verifyCmds?: string[],
-): string {
+function buildAgentSyncBrief(watch: WatchCheckResult, task?: ResolvedTask | null, verifyCmds?: string[]): string {
   const draft = buildWatcherDispatchDraft(watch, task, null, null, { verifyCmds })
   return applyDispatchOptionsToPrompt(draft.prompt, {
     kind: 'sync',
@@ -189,8 +180,7 @@ export function WatchersView({
   }, [scopedWatchers])
 
   const runTaskMutation = useMutation({
-    mutationFn: (vars: { repoKey: string; taskId: string }) =>
-      runRepoTask({ data: vars }),
+    mutationFn: (vars: { repoKey: string; taskId: string }) => runRepoTask({ data: vars }),
     onSuccess: (record) => {
       const k = `${record.repoKey}::${record.taskId}`
       setTaskOutputs((prev) => ({ ...prev, [k]: record }))
@@ -224,9 +214,7 @@ export function WatchersView({
       {/* Sub-header / controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#111622] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Source
-          </span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Source</span>
           {(
             [
               ['all', `All (${scopedWatchers.length})`],
@@ -252,9 +240,7 @@ export function WatchersView({
 
           <div className="mx-1 h-4 w-px bg-white/10" />
 
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Status
-          </span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Status</span>
           {(
             [
               ['all', 'All'],
@@ -353,11 +339,7 @@ export function WatchersView({
                           </span>
                         )}
                       </div>
-                      {task.cmd && (
-                        <p className="mt-1 truncate font-mono text-[11px] text-slate-500">
-                          $ {task.cmd}
-                        </p>
-                      )}
+                      {task.cmd && <p className="mt-1 truncate font-mono text-[11px] text-slate-500">$ {task.cmd}</p>}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -367,9 +349,7 @@ export function WatchersView({
                           onClick={() => setExpandedTaskKey(isExpanded ? null : key)}
                           className={cn(
                             'rounded-md px-2 py-0.5 font-mono text-[10px] font-medium',
-                            latestRun.ok
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-300',
+                            latestRun.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300',
                           )}
                         >
                           {latestRun.ok ? 'passed' : `exit ${latestRun.exitCode}`} ·{' '}
@@ -401,9 +381,7 @@ export function WatchersView({
                           const taskRepo = repoByKey.get(task.repoKey)
                           const linkedWatcher = task.watch
                             ? (snapshot?.watchers ?? []).find(
-                                (w) =>
-                                  w.repoKey === task.repoKey &&
-                                  w.name.toLowerCase() === task.watch!.toLowerCase(),
+                                (w) => w.repoKey === task.repoKey && w.name.toLowerCase() === task.watch!.toLowerCase(),
                               )
                             : undefined
                           onDispatch(
@@ -442,16 +420,10 @@ export function WatchersView({
                         <button
                           type="button"
                           disabled={isRunning}
-                          onClick={() =>
-                            runTaskMutation.mutate({ repoKey: task.repoKey, taskId: task.id })
-                          }
+                          onClick={() => runTaskMutation.mutate({ repoKey: task.repoKey, taskId: task.id })}
                           className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
                         >
-                          {isRunning ? (
-                            <RefreshCw className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Play className="h-3 w-3" />
-                          )}
+                          {isRunning ? <RefreshCw className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
                           Run
                         </button>
                       )}
@@ -480,7 +452,8 @@ export function WatchersView({
           {counts.manifest === 0 && (
             <span className="flex items-center gap-1 text-[11px] text-slate-500">
               <FileCode2 className="h-3.5 w-3.5" />
-              Add <code className="text-slate-300">.repodeck.toml</code> to any repo for live drift checks (see <code className="text-slate-300">repodeck/examples/</code>)
+              Add <code className="text-slate-300">.repodeck.toml</code> to any repo for live drift checks (see{' '}
+              <code className="text-slate-300">repodeck/examples/</code>)
             </span>
           )}
         </div>
@@ -499,15 +472,10 @@ export function WatchersView({
               const repo = repoByKey.get(w.repoKey)
               const linkedTasks =
                 w.linkedTaskIds.length > 0
-                  ? (snapshot?.tasks ?? []).filter(
-                      (t) => t.repoKey === w.repoKey && w.linkedTaskIds.includes(t.id),
-                    )
+                  ? (snapshot?.tasks ?? []).filter((t) => t.repoKey === w.repoKey && w.linkedTaskIds.includes(t.id))
                   : []
-              const linkedTask =
-                linkedTasks.find((t) => t.kind === 'sync') ?? linkedTasks[0] ?? null
-              const verifyCmds = linkedTasks
-                .filter((t) => Boolean(t.cmd))
-                .map((t) => t.cmd!)
+              const linkedTask = linkedTasks.find((t) => t.kind === 'sync') ?? linkedTasks[0] ?? null
+              const verifyCmds = linkedTasks.filter((t) => Boolean(t.cmd)).map((t) => t.cmd!)
               return (
                 <div
                   key={w.id}

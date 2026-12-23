@@ -113,11 +113,7 @@ function FileRow({
             <span className="truncate font-mono text-slate-200">{title}</span>
             <span className="shrink-0 font-mono text-[10px] text-slate-500">{note}</span>
           </span>
-          {description && (
-            <span className="mt-0.5 line-clamp-2 block text-[11px] text-slate-400">
-              {description}
-            </span>
-          )}
+          {description && <span className="mt-0.5 line-clamp-2 block text-[11px] text-slate-400">{description}</span>}
         </span>
       </button>
       {open && (

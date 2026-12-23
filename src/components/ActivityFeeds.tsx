@@ -1,24 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import {
-  Bot,
-  CircleDot,
-  ExternalLink,
-  GitPullRequest,
-  Play,
-  RefreshCw,
-  Rocket,
-  Tag,
-} from 'lucide-react'
+import { Bot, CircleDot, ExternalLink, GitPullRequest, Play, RefreshCw, Rocket, Tag } from 'lucide-react'
 import { useState } from 'react'
 import { triggerWorkflowRerun } from '../functions/dashboard'
 import { topologicalReleaseOrder } from '../lib/graph'
 import { cn, formatRelativeTime, formatShortDate } from '../lib/utils'
-import {
-  CiStatusBadge,
-  StackBadge,
-  TechBadge,
-  WorkflowConclusionBadge,
-} from './StatusBadges'
+import { CiStatusBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
 import type { RepoRecord } from '../lib/types'
 
 interface FeedCommonProps {
@@ -43,11 +29,8 @@ export function PrFeedView({
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-xs text-slate-400">
-          Showing <span className="font-mono text-slate-200">{visible.length}</span> open pull
-          requests
-          {!showBots && botCount > 0 && (
-            <span className="text-slate-500"> ({botCount} bot PRs hidden)</span>
-          )}
+          Showing <span className="font-mono text-slate-200">{visible.length}</span> open pull requests
+          {!showBots && botCount > 0 && <span className="text-slate-500"> ({botCount} bot PRs hidden)</span>}
         </p>
         <button
           type="button"
@@ -78,10 +61,7 @@ export function PrFeedView({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <GitPullRequest
-                    className={cn(
-                      'h-4 w-4 shrink-0',
-                      pr.isDraft ? 'text-slate-500' : 'text-violet-400',
-                    )}
+                    className={cn('h-4 w-4 shrink-0', pr.isDraft ? 'text-slate-500' : 'text-violet-400')}
                   />
                   <button
                     type="button"
@@ -105,9 +85,7 @@ export function PrFeedView({
                     </span>
                   )}
                   {pr.isBot && (
-                    <span className="rounded bg-slate-700/50 px-1.5 py-0.5 text-[10px] text-slate-400">
-                      bot
-                    </span>
+                    <span className="rounded bg-slate-700/50 px-1.5 py-0.5 text-[10px] text-slate-400">bot</span>
                   )}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
@@ -151,8 +129,7 @@ export function CiRunsFeedView({ repos, onSelectRepo }: FeedCommonProps) {
   const [rerunStatus, setRerunStatus] = useState<Record<number, string>>({})
 
   const rerunMutation = useMutation({
-    mutationFn: (vars: { repoUrl: string; accountId: string; runId: number }) =>
-      triggerWorkflowRerun({ data: vars }),
+    mutationFn: (vars: { repoUrl: string; accountId: string; runId: number }) => triggerWorkflowRerun({ data: vars }),
     onSuccess: (res, vars) => {
       setRerunStatus((prev) => ({
         ...prev,
@@ -219,13 +196,9 @@ export function CiRunsFeedView({ repos, onSelectRepo }: FeedCommonProps) {
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="font-mono text-[11px] text-slate-500">
-                {formatRelativeTime(wf.updatedAt)}
-              </span>
+              <span className="font-mono text-[11px] text-slate-500">{formatRelativeTime(wf.updatedAt)}</span>
               {statusMsg && (
-                <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-300">
-                  {statusMsg}
-                </span>
+                <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-300">{statusMsg}</span>
               )}
               {isFail && (
                 <button
@@ -265,26 +238,16 @@ export function CiRunsFeedView({ repos, onSelectRepo }: FeedCommonProps) {
   )
 }
 
-export function ReleasesFeedView({
-  repos,
-  allRepos,
-  onSelectRepo,
-}: FeedCommonProps & { allRepos?: RepoRecord[] }) {
+export function ReleasesFeedView({ repos, allRepos, onSelectRepo }: FeedCommonProps & { allRepos?: RepoRecord[] }) {
   // Sort the full dependency graph first so transitive edges through repos without
   // unreleased commits (or filtered-out intermediate repos) still determine release order.
-  const filteredReadyKeys = new Set(
-    repos.filter((r) => (r.unreleasedCommits ?? 0) > 0).map((r) => r.key),
-  )
-  const readyRepos = topologicalReleaseOrder(allRepos ?? repos).filter((r) =>
-    filteredReadyKeys.has(r.key),
-  )
+  const filteredReadyKeys = new Set(repos.filter((r) => (r.unreleasedCommits ?? 0) > 0).map((r) => r.key))
+  const readyRepos = topologicalReleaseOrder(allRepos ?? repos).filter((r) => filteredReadyKeys.has(r.key))
 
   const recentReleases = repos
     .filter((r) => r.latestRelease !== null)
     .slice()
-    .sort((a, b) =>
-      (b.latestRelease?.publishedAt ?? '').localeCompare(a.latestRelease?.publishedAt ?? ''),
-    )
+    .sort((a, b) => (b.latestRelease?.publishedAt ?? '').localeCompare(a.latestRelease?.publishedAt ?? ''))
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -295,9 +258,7 @@ export function ReleasesFeedView({
             <Rocket className="h-3.5 w-3.5" />
             Pending Release Queue (Dependency Order)
           </h3>
-          <span className="font-mono text-[11px] text-slate-500">
-            {readyRepos.length} repos ahead of tag
-          </span>
+          <span className="font-mono text-[11px] text-slate-500">{readyRepos.length} repos ahead of tag</span>
         </div>
 
         {readyRepos.length === 0 ? (
@@ -323,12 +284,8 @@ export function ReleasesFeedView({
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="truncate text-xs font-semibold text-slate-100">
-                          {repo.key}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-500">
-                          {repo.latestRelease?.tagName}
-                        </span>
+                        <span className="truncate text-xs font-semibold text-slate-100">{repo.key}</span>
+                        <span className="font-mono text-[11px] text-slate-500">{repo.latestRelease?.tagName}</span>
                         <TechBadge tech={repo.tech} compact />
                       </div>
                       {repo.usedBy.length > 0 && (
@@ -367,9 +324,7 @@ export function ReleasesFeedView({
             <Tag className="h-3.5 w-3.5" />
             Latest Releases
           </h3>
-          <span className="font-mono text-[11px] text-slate-500">
-            {recentReleases.length} published
-          </span>
+          <span className="font-mono text-[11px] text-slate-500">{recentReleases.length} published</span>
         </div>
 
         <div className="divide-y divide-white/6 overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
@@ -394,9 +349,7 @@ export function ReleasesFeedView({
                       {rel.tagName}
                     </a>
                     {rel.isPrerelease && (
-                      <span className="rounded bg-amber-500/20 px-1 text-[9px] uppercase text-amber-300">
-                        pre
-                      </span>
+                      <span className="rounded bg-amber-500/20 px-1 text-[9px] uppercase text-amber-300">pre</span>
                     )}
                     <TechBadge tech={repo.tech} compact />
                   </div>

@@ -3,16 +3,18 @@
  * content type comes from this list by the file extension, never from the file or the client.
  */
 
-const TYPES: ReadonlyMap<string, string> = new Map(Object.entries({
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-  webm: 'video/webm',
-  mp4: 'video/mp4',
-}))
+const TYPES: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    svg: 'image/svg+xml',
+    webm: 'video/webm',
+    mp4: 'video/mp4',
+  }),
+)
 
 export const UNKNOWN_TYPE = 'application/octet-stream'
 
@@ -46,7 +48,12 @@ export function isArtifactName(name: string): boolean {
 
 /** `construction.webp` gives "construction", `final_part-2.png` "final part 2". */
 export function artifactCaption(name: string): string {
-  return name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || name
+  return (
+    name
+      .replace(/\.[^.]+$/, '')
+      .replace(/[_-]+/g, ' ')
+      .trim() || name
+  )
 }
 
 export function formatBytes(bytes: number): string {

@@ -8,15 +8,11 @@ import type {
   UrlElicitationRequest,
 } from 'acp-web'
 
-export function isFormElicitation(
-  req: CreateElicitationRequest,
-): req is FormElicitationRequest {
+export function isFormElicitation(req: CreateElicitationRequest): req is FormElicitationRequest {
   return req.mode === 'form' && 'requestedSchema' in req
 }
 
-export function isUrlElicitation(
-  req: CreateElicitationRequest,
-): req is UrlElicitationRequest {
+export function isUrlElicitation(req: CreateElicitationRequest): req is UrlElicitationRequest {
   return req.mode === 'url' && typeof req.url === 'string' && typeof req.elicitationId === 'string'
 }
 

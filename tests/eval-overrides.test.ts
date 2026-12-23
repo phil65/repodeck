@@ -122,7 +122,7 @@ describe('the overrides proxy', () => {
   })
 
   test('a file of comments only changes nothing; a list started again is checked again', async () => {
-    let c = await start('# every text back to the server\'s\n')
+    let c = await start("# every text back to the server's\n")
     expect((await c.request('initialize'))!.result.instructions).toBe('Use add.')
     expect((await listTools(c)).map((t) => t.description)).toEqual(['Adds two numbers', 'Subtracts'])
 

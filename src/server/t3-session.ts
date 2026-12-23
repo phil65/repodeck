@@ -1,8 +1,4 @@
-import {
-  getStoredRunner,
-  savePairedT3Runner,
-  type StoredT3Runner,
-} from './runners'
+import { getStoredRunner, savePairedT3Runner, type StoredT3Runner } from './runners'
 import {
   createLocalT3PairingCode,
   getT3Session,

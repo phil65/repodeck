@@ -119,9 +119,7 @@ function AcpElicitationCard({
               Open Link
             </a>
           ) : (
-            <span className="font-mono text-[11px] text-rose-300">
-              Blocked non-HTTP URL: {req.url}
-            </span>
+            <span className="font-mono text-[11px] text-rose-300">Blocked non-HTTP URL: {req.url}</span>
           )}
           <button
             type="button"
@@ -198,10 +196,7 @@ function AcpElicitationCard({
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-3 rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs"
-    >
+    <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 text-xs">
       <div>
         <div className="flex items-center gap-2 font-semibold text-sky-200">
           <Bot className="h-4 w-4 text-sky-400" />
@@ -225,9 +220,7 @@ function AcpElicitationCard({
                   className="accent-sky-500"
                 />
                 <span className="font-medium">{label}</span>
-                {prop.description && (
-                  <span className="text-[11px] text-slate-400">— {prop.description}</span>
-                )}
+                {prop.description && <span className="text-[11px] text-slate-400">— {prop.description}</span>}
               </label>
             )
           }
@@ -241,9 +234,7 @@ function AcpElicitationCard({
                   {label}
                   {isReq && <span className="ml-0.5 text-rose-400">*</span>}
                 </div>
-                {prop.description && (
-                  <p className="text-[10px] text-slate-400">{prop.description}</p>
-                )}
+                {prop.description && <p className="text-[10px] text-slate-400">{prop.description}</p>}
                 <div className="flex flex-wrap gap-1.5">
                   {multiOpts.map((opt) => {
                     const active = selected.includes(opt.value)
@@ -254,9 +245,7 @@ function AcpElicitationCard({
                         onClick={() =>
                           setValues((p) => ({
                             ...p,
-                            [key]: active
-                              ? selected.filter((v) => v !== opt.value)
-                              : [...selected, opt.value],
+                            [key]: active ? selected.filter((v) => v !== opt.value) : [...selected, opt.value],
                           }))
                         }
                         className={cn(
@@ -283,9 +272,7 @@ function AcpElicitationCard({
                   {label}
                   {isReq && <span className="ml-0.5 text-rose-400">*</span>}
                 </label>
-                {prop.description && (
-                  <p className="text-[10px] text-slate-400">{prop.description}</p>
-                )}
+                {prop.description && <p className="text-[10px] text-slate-400">{prop.description}</p>}
                 <select
                   value={String(values[key] ?? '')}
                   onChange={(e) => setValues((p) => ({ ...p, [key]: e.target.value }))}
@@ -390,11 +377,7 @@ function T3PendingQuestionCard({
   })
 
   if (pending.questions.length === 0) {
-    return (
-      <div className="mt-1.5 text-[11px] text-amber-100/80">
-        • {pending.prompt ?? pending.id}
-      </div>
-    )
+    return <div className="mt-1.5 text-[11px] text-amber-100/80">• {pending.prompt ?? pending.id}</div>
   }
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -415,9 +398,7 @@ function T3PendingQuestionCard({
         return (
           <div key={q.id} className="space-y-1.5">
             {q.header && (
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
-                {q.header}
-              </div>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">{q.header}</div>
             )}
             <p className="text-xs font-medium text-slate-100">{q.question}</p>
 
@@ -425,9 +406,7 @@ function T3PendingQuestionCard({
               <div className="flex flex-wrap gap-1.5">
                 {q.options.map((opt) => {
                   const ansVal = opt.value ?? opt.label
-                  const active = q.multiSelect
-                    ? selectedArr.includes(ansVal)
-                    : selectedStr === ansVal
+                  const active = q.multiSelect ? selectedArr.includes(ansVal) : selectedStr === ansVal
                   return (
                     <button
                       key={ansVal}
@@ -451,9 +430,7 @@ function T3PendingQuestionCard({
                       )}
                     >
                       <div className="font-medium">{opt.label}</div>
-                      {opt.description && (
-                        <div className="text-[10px] text-slate-400">{opt.description}</div>
-                      )}
+                      {opt.description && <div className="text-[10px] text-slate-400">{opt.description}</div>}
                     </button>
                   )
                 })}
@@ -465,9 +442,7 @@ function T3PendingQuestionCard({
                 type="text"
                 value={selectedStr}
                 onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
-                placeholder={
-                  q.options.length > 0 ? 'Or type a custom answer…' : 'Type your answer…'
-                }
+                placeholder={q.options.length > 0 ? 'Or type a custom answer…' : 'Type your answer…'}
                 className="w-full rounded-md border border-white/10 bg-[#111622] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-500/50"
               />
             )}
@@ -481,11 +456,7 @@ function T3PendingQuestionCard({
           disabled={isSubmitting}
           className="inline-flex items-center gap-1.5 rounded-md bg-violet-500/25 px-3 py-1 text-[11px] font-semibold text-violet-100 ring-1 ring-violet-400/40 hover:bg-violet-500/35 disabled:opacity-50"
         >
-          {isSubmitting ? (
-            <Loader2 className="h-3 w-3 animate-spin" />
-          ) : (
-            <Send className="h-3 w-3" />
-          )}
+          {isSubmitting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
           Send Answer to T3
         </button>
       </div>
@@ -581,13 +552,7 @@ function deriveAcpTurnStatus(
   return 'completed'
 }
 
-function AcpRunSessionView({
-  run,
-  runner,
-}: {
-  run: AgentRunRecord
-  runner: AcpRunnerSummary | null
-}) {
+function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRunnerSummary | null }) {
   const queryClient = useQueryClient()
   const [followUp, setFollowUp] = useState('')
   const [pendingPerms, setPendingPerms] = useState<PendingPermission[]>([])
@@ -626,9 +591,7 @@ function AcpRunSessionView({
       const target = prev.find((p) => p.id === permId)
       if (target) {
         target.resolve({
-          outcome: optionId
-            ? { outcome: 'selected', optionId }
-            : { outcome: 'cancelled' },
+          outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' },
         })
       }
       return prev.filter((p) => p.id !== permId)
@@ -730,14 +693,8 @@ function AcpRunSessionView({
         // do not falsely mark a still-running remote session as completed.
         if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
         const snap = acp.store.getSnapshot()
-        const lastAssistant = [...snap.messages]
-          .reverse()
-          .find((m) => m.role === 'assistant')
-        const finalStatus = deriveAcpTurnStatus(
-          lastAssistant?.stopReason,
-          snap.error,
-          cancelledByUserRef.current,
-        )
+        const lastAssistant = [...snap.messages].reverse().find((m) => m.role === 'assistant')
+        const finalStatus = deriveAcpTurnStatus(lastAssistant?.stopReason, snap.error, cancelledByUserRef.current)
         cancelledByUserRef.current = false
         await updateAgentRunFn({
           data: {
@@ -766,11 +723,7 @@ function AcpRunSessionView({
     if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
     const snap = acp.store.getSnapshot()
     const lastAssistant = [...snap.messages].reverse().find((m) => m.role === 'assistant')
-    const finalStatus = deriveAcpTurnStatus(
-      lastAssistant?.stopReason,
-      snap.error,
-      cancelledByUserRef.current,
-    )
+    const finalStatus = deriveAcpTurnStatus(lastAssistant?.stopReason, snap.error, cancelledByUserRef.current)
     cancelledByUserRef.current = false
     void updateAgentRunFn({
       data: {
@@ -789,10 +742,7 @@ function AcpRunSessionView({
       await acp.resume(run.acpSessionId, { replayFrom: { type: 'start' } })
       if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
       // If the replayed session is already idle after reload, sync the stored run status too.
-      if (
-        acp.store.getSnapshot().status === 'ready' &&
-        (run.status === 'running' || run.status === 'waiting')
-      ) {
+      if (acp.store.getSnapshot().status === 'ready' && (run.status === 'running' || run.status === 'waiting')) {
         persistRunIdle()
       }
     } catch {
@@ -845,11 +795,7 @@ function AcpRunSessionView({
       if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
       const snap = acp.store.getSnapshot()
       const lastAssistant = [...snap.messages].reverse().find((m) => m.role === 'assistant')
-      const finalStatus = deriveAcpTurnStatus(
-        lastAssistant?.stopReason,
-        snap.error,
-        cancelledByUserRef.current,
-      )
+      const finalStatus = deriveAcpTurnStatus(lastAssistant?.stopReason, snap.error, cancelledByUserRef.current)
       cancelledByUserRef.current = false
       await updateAgentRunFn({
         data: {
@@ -877,8 +823,7 @@ function AcpRunSessionView({
   if (!runner) {
     return (
       <div className="p-5 text-xs text-rose-300">
-        The ACP runner for this run (<code className="font-mono">{run.runnerLabel}</code>) has been
-        removed.
+        The ACP runner for this run (<code className="font-mono">{run.runnerLabel}</code>) has been removed.
       </div>
     )
   }
@@ -915,10 +860,7 @@ function AcpRunSessionView({
             </span>
           )}
           {(acp.sessionId ?? run.acpSessionId) && (
-            <span
-              className="font-mono text-[10px] text-slate-500"
-              title={acp.sessionId ?? run.acpSessionId ?? ''}
-            >
+            <span className="font-mono text-[10px] text-slate-500" title={acp.sessionId ?? run.acpSessionId ?? ''}>
               sid:{(acp.sessionId ?? run.acpSessionId ?? '').slice(0, 8)}
             </span>
           )}
@@ -986,9 +928,7 @@ function AcpRunSessionView({
         {acp.messages.length === 0 && !acp.error && (
           <div className="rounded-xl border border-white/8 bg-[#111622] p-3.5 text-xs text-slate-400">
             <div className="font-semibold text-slate-200">Initial Task Prompt</div>
-            <pre className="mt-2 whitespace-pre-wrap font-mono text-[11px] text-slate-400">
-              {run.prompt}
-            </pre>
+            <pre className="mt-2 whitespace-pre-wrap font-mono text-[11px] text-slate-400">{run.prompt}</pre>
             {acp.status === 'idle' && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {run.acpSessionId && (
@@ -1026,7 +966,7 @@ function AcpRunSessionView({
           >
             <div className="mb-1.5 flex items-center justify-between text-[10px] text-slate-500">
               <span className="font-semibold uppercase tracking-wider text-slate-400">
-                {msg.role === 'user' ? 'You' : acp.agentInfo?.name ?? 'Agent'}
+                {msg.role === 'user' ? 'You' : (acp.agentInfo?.name ?? 'Agent')}
               </span>
               {msg.usage && (
                 <span className="font-mono">
@@ -1041,22 +981,14 @@ function AcpRunSessionView({
               <div className="mb-2 rounded-lg border border-white/6 bg-[#0b0e14] px-2.5 py-1.5">
                 <button
                   type="button"
-                  onClick={() =>
-                    setOpenThoughts((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
-                  }
+                  onClick={() => setOpenThoughts((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))}
                   className="flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-slate-200"
                 >
-                  {openThoughts[msg.id] ? (
-                    <ChevronDown className="h-3 w-3" />
-                  ) : (
-                    <ChevronRight className="h-3 w-3" />
-                  )}
+                  {openThoughts[msg.id] ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                   Thinking ({msg.thoughts.length} chars)
                 </button>
                 {openThoughts[msg.id] && (
-                  <pre className="mt-1.5 whitespace-pre-wrap font-mono text-[10px] text-slate-400">
-                    {msg.thoughts}
-                  </pre>
+                  <pre className="mt-1.5 whitespace-pre-wrap font-mono text-[10px] text-slate-400">{msg.thoughts}</pre>
                 )}
               </div>
             )}
@@ -1119,10 +1051,7 @@ function AcpRunSessionView({
 
         {/* Interactive ACP permission approval cards */}
         {pendingPerms.map((perm) => (
-          <div
-            key={perm.id}
-            className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs"
-          >
+          <div key={perm.id} className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
             <div className="flex items-center gap-2 font-semibold text-amber-200">
               <ShieldAlert className="h-4 w-4 text-amber-400" />
               Permission Required: {perm.request.title}
@@ -1208,9 +1137,7 @@ function AcpRunSessionView({
               }
             }}
             placeholder={
-              isBusy && acp.promptDelivery.includes('steer')
-                ? 'Steer running agent…'
-                : 'Send follow-up message…'
+              isBusy && acp.promptDelivery.includes('steer') ? 'Steer running agent…' : 'Send follow-up message…'
             }
             className="flex-1 rounded-lg border border-white/10 bg-[#0b0e14] px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
           />
@@ -1247,8 +1174,7 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
   const queryClient = useQueryClient()
   const [followUp, setFollowUp] = useState('')
 
-  const shouldPoll =
-    run.status === 'starting' || run.status === 'running' || run.status === 'waiting'
+  const shouldPoll = run.status === 'starting' || run.status === 'running' || run.status === 'waiting'
 
   const pollQuery = useQuery({
     queryKey: ['t3-run-poll', run.id],
@@ -1257,8 +1183,7 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
   })
 
   const sendMutation = useMutation({
-    mutationFn: (message: string) =>
-      sendT3FollowUpFn({ data: { runId: run.id, message } }),
+    mutationFn: (message: string) => sendT3FollowUpFn({ data: { runId: run.id, message } }),
     onSuccess: () => {
       setFollowUp('')
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
@@ -1267,8 +1192,7 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
   })
 
   const stopMutation = useMutation({
-    mutationFn: (force: boolean) =>
-      interruptT3RunFn({ data: { runId: run.id, force } }),
+    mutationFn: (force: boolean) => interruptT3RunFn({ data: { runId: run.id, force } }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
       queryClient.invalidateQueries({ queryKey: ['t3-run-poll', run.id] })
@@ -1305,9 +1229,7 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
             </span>
           )}
           {displayRun.t3ModelLabel && (
-            <span className="truncate font-mono text-[10px] text-slate-400">
-              {displayRun.t3ModelLabel}
-            </span>
+            <span className="truncate font-mono text-[10px] text-slate-400">{displayRun.t3ModelLabel}</span>
           )}
         </div>
 
@@ -1372,9 +1294,7 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
               key={q.id}
               pending={q}
               isSubmitting={respondQuestionMutation.isPending}
-              onSubmit={(requestId, answers) =>
-                respondQuestionMutation.mutate({ requestId, answers })
-              }
+              onSubmit={(requestId, answers) => respondQuestionMutation.mutate({ requestId, answers })}
             />
           ))}
         </div>
@@ -1395,9 +1315,8 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
           </div>
         ) : (data?.items.length ?? 0) === 0 ? (
           <div className="rounded-xl border border-white/8 bg-[#111622] p-3.5 text-xs text-slate-400">
-            Thread <code className="text-violet-300">{displayRun.t3ThreadId}</code> launched.
-            Completed messages &amp; activity items appear here as T3 finishes each step (open in
-            T3 Code for live token streaming).
+            Thread <code className="text-violet-300">{displayRun.t3ThreadId}</code> launched. Completed messages &amp;
+            activity items appear here as T3 finishes each step (open in T3 Code for live token streaming).
           </div>
         ) : (
           [...(data?.items ?? [])].reverse().map((item) => (
@@ -1512,13 +1431,10 @@ export function RunDrawer({ open, activeRunId, onSelectRun, onClose }: RunDrawer
 
   const runs = runsQuery.data ?? []
   const runners: RunnerSummary[] = runnersQuery.data ?? []
-  const activeRun =
-    runs.find((r) => r.id === activeRunId) ?? (runs.length > 0 ? runs[0] : null)
+  const activeRun = runs.find((r) => r.id === activeRunId) ?? (runs.length > 0 ? runs[0] : null)
   const acpRunner =
     activeRun?.runnerKind === 'acp'
-      ? ((runners.find((r) => r.id === activeRun.runnerId && r.kind === 'acp') as
-          | AcpRunnerSummary
-          | undefined) ?? null)
+      ? ((runners.find((r) => r.id === activeRun.runnerId && r.kind === 'acp') as AcpRunnerSummary | undefined) ?? null)
       : null
 
   return (
@@ -1531,9 +1447,7 @@ export function RunDrawer({ open, activeRunId, onSelectRun, onClose }: RunDrawer
           <div className="flex min-w-0 items-center gap-2.5">
             <Bot className="h-4 w-4 shrink-0 text-sky-400" />
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-bold text-white">
-                {activeRun ? activeRun.title : 'Agent Runs'}
-              </h2>
+              <h2 className="truncate text-sm font-bold text-white">{activeRun ? activeRun.title : 'Agent Runs'}</h2>
               {activeRun && (
                 <p className="truncate font-mono text-[10px] text-slate-400">
                   {activeRun.repoKey} · started {formatRelativeTime(activeRun.createdAt)}
@@ -1565,11 +1479,7 @@ export function RunDrawer({ open, activeRunId, onSelectRun, onClose }: RunDrawer
                     : 'border-white/8 bg-[#111622] text-slate-400 hover:text-slate-200',
                 )}
               >
-                <button
-                  type="button"
-                  onClick={() => onSelectRun(r.id)}
-                  className="flex items-center gap-1.5"
-                >
+                <button type="button" onClick={() => onSelectRun(r.id)} className="flex items-center gap-1.5">
                   {r.runnerKind === 't3' ? (
                     <Network className="h-3 w-3 text-violet-400" />
                   ) : (
@@ -1610,8 +1520,8 @@ export function RunDrawer({ open, activeRunId, onSelectRun, onClose }: RunDrawer
             <Bot className="mb-2 h-8 w-8 text-slate-600" />
             <p className="font-medium text-slate-300">No agent runs yet</p>
             <p className="mt-1 max-w-xs text-slate-500">
-              Click <strong>Dispatch</strong> on any drifted watcher, declared task, or repo
-              inspector to fire off an ACP or T3 Network task.
+              Click <strong>Dispatch</strong> on any drifted watcher, declared task, or repo inspector to fire off an
+              ACP or T3 Network task.
             </p>
           </div>
         ) : activeRun.runnerKind === 't3' ? (

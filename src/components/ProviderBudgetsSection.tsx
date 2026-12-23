@@ -120,9 +120,7 @@ function EntryForm({
                 value={draft.label}
                 disabled={!isNew}
                 onChange={(e) => {
-                  const known = knownProviders.find(
-                    (p) => p.label.toLowerCase() === e.target.value.toLowerCase(),
-                  )
+                  const known = knownProviders.find((p) => p.label.toLowerCase() === e.target.value.toLowerCase())
                   onChange({
                     ...draft,
                     label: e.target.value,
@@ -253,7 +251,10 @@ function StatusCell({ row }: { row: ProviderBudgetRow }) {
   return (
     <div className="space-y-1">
       <span
-        className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium', meta.className)}
+        className={cn(
+          'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium',
+          meta.className,
+        )}
         title={row.error ?? row.hint ?? undefined}
       >
         {row.status === 'admin_key_needed' && <KeyRound className="h-3 w-3" />}
@@ -424,8 +425,8 @@ export function ProviderBudgetsSection() {
         </div>
       ) : data?.localOnly ? (
         <div className="rounded-xl border border-dashed border-white/15 bg-[#111622]/60 p-5 text-xs text-slate-400">
-          Provider budgets are local only: this server mirror has none of the API keys. Open the local RepoDeck to
-          see them.
+          Provider budgets are local only: this server mirror has none of the API keys. Open the local RepoDeck to see
+          them.
         </div>
       ) : data ? (
         <div className="space-y-3 rounded-xl border border-white/8 bg-[#111622] p-4">
@@ -474,10 +475,10 @@ export function ProviderBudgetsSection() {
 
           {tableRows.length === 0 ? (
             data.rows.length > 0 ? null : (
-            <div className="text-xs text-slate-400">
-              No provider keys found in this server's environment and no manual entries. Add a provider to track its
-              balance by hand.
-            </div>
+              <div className="text-xs text-slate-400">
+                No provider keys found in this server's environment and no manual entries. Add a provider to track its
+                balance by hand.
+              </div>
             )
           ) : (
             <div className="overflow-x-auto">
@@ -519,7 +520,10 @@ export function ProviderBudgetsSection() {
 
           {emptyRows.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-white/5 pt-3">
-              <span className="mr-1 text-[11px] text-slate-500" title="A key is set, but the provider has no balance API">
+              <span
+                className="mr-1 text-[11px] text-slate-500"
+                title="A key is set, but the provider has no balance API"
+              >
                 Key set, no balance API, nothing entered:
               </span>
               {emptyRows.map((row) => (
@@ -664,4 +668,3 @@ function BudgetRow({
     </>
   )
 }
-

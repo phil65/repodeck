@@ -6,16 +6,9 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { repodeckManifestSchema } from '../src/lib/manifest-schema'
-import {
-  cargoSpecToSemverRange,
-  compareVersions,
-  satisfiesVersionSpec,
-} from '../src/lib/versions'
+import { cargoSpecToSemverRange, compareVersions, satisfiesVersionSpec } from '../src/lib/versions'
 import { loadAccounts, removeAccount, saveAccounts } from '../src/server/accounts'
-import {
-  readValidatedListStore,
-  updateValidatedListStore,
-} from '../src/server/json-store'
+import { readValidatedListStore, updateValidatedListStore } from '../src/server/json-store'
 import { handleMcpJsonRpc, MCP_PROTOCOL_VERSION } from '../src/server/mcp-server'
 import { createAgentRun, loadAgentRuns } from '../src/server/runners'
 import { scanWorkspace } from '../src/server/workspace'
@@ -108,11 +101,7 @@ describe('#5: JSON store locking & per-record resilience', () => {
     const file = path.join(dir, 'items.json')
     const schema = z.object({ id: z.string().min(1) })
 
-    await fs.writeFile(
-      file,
-      JSON.stringify({ items: [{ id: 'ok-1' }, { bad: true }, { id: 'ok-2' }] }),
-      'utf8',
-    )
+    await fs.writeFile(file, JSON.stringify({ items: [{ id: 'ok-1' }, { bad: true }, { id: 'ok-2' }] }), 'utf8')
     const res = await readValidatedListStore(file, 'items', schema)
     expect(res.items.map((x) => x.id)).toEqual(['ok-1', 'ok-2'])
     expect(res.droppedCount).toBe(1)

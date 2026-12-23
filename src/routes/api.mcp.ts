@@ -1,10 +1,6 @@
 import crypto from 'node:crypto'
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  handleMcpJsonRpc,
-  MCP_PROTOCOL_VERSION,
-  type JsonRpcRequest,
-} from '../server/mcp-server'
+import { handleMcpJsonRpc, MCP_PROTOCOL_VERSION, type JsonRpcRequest } from '../server/mcp-server'
 
 const activeSessions = new Set<string>()
 
@@ -86,12 +82,7 @@ export const Route = createFileRoute('/api/mcp')({
 
         const responses = []
         for (const req of requests) {
-          if (
-            req &&
-            typeof req === 'object' &&
-            (req as JsonRpcRequest).method === 'initialize' &&
-            !sessionId
-          ) {
+          if (req && typeof req === 'object' && (req as JsonRpcRequest).method === 'initialize' && !sessionId) {
             sessionId = crypto.randomUUID()
             activeSessions.add(sessionId)
           }

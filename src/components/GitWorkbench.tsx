@@ -48,11 +48,7 @@ import { cn, formatRelativeTime } from '../lib/utils'
 import { GitCommitGraph } from './GitCommitGraph'
 import { GitDiffPane } from './GitDiffPane'
 import { GitFilesPane } from './GitFilesPane'
-import type {
-  GitActionResult,
-  GitChangedFile,
-  GitDiffHunk,
-} from '../lib/git-types'
+import type { GitActionResult, GitChangedFile, GitDiffHunk } from '../lib/git-types'
 import type { RepoRecord } from '../lib/types'
 
 interface GitWorkbenchProps {
@@ -62,19 +58,11 @@ interface GitWorkbenchProps {
   onOpenRepoInspector: (repoKey: string) => void
 }
 
-export function GitWorkbench({
-  localRepos,
-  selectedRepoKey,
-  onSelectRepoKey,
-  onOpenRepoInspector,
-}: GitWorkbenchProps) {
+export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onOpenRepoInspector }: GitWorkbenchProps) {
   const queryClient = useQueryClient()
 
   // Sort repos: alphabetical (matching SmartGit sidebar), with optional dirty-only filter
-  const sortedRepos = useMemo(
-    () => localRepos.slice().sort((a, b) => a.key.localeCompare(b.key)),
-    [localRepos],
-  )
+  const sortedRepos = useMemo(() => localRepos.slice().sort((a, b) => a.key.localeCompare(b.key)), [localRepos])
 
   const activeRepoKey = useMemo(() => {
     if (selectedRepoKey && sortedRepos.some((r) => r.key === selectedRepoKey)) {
@@ -200,9 +188,7 @@ export function GitWorkbench({
   }, [repoState, activeRepoKey])
 
   const isWorkingMode = selectedTarget === 'WORKING_TREE'
-  const activeStashRef = selectedTarget.startsWith('STASH:')
-    ? selectedTarget.slice('STASH:'.length)
-    : null
+  const activeStashRef = selectedTarget.startsWith('STASH:') ? selectedTarget.slice('STASH:'.length) : null
   const activeRepoRecord = useMemo(
     () => sortedRepos.find((r) => r.key === activeRepoKey) ?? null,
     [sortedRepos, activeRepoKey],
@@ -252,7 +238,13 @@ export function GitWorkbench({
     if (isWorkingMode) return repoState?.workingFiles ?? []
     if (activeStashRef) return stashDetailQuery.data?.files ?? []
     return commitDetailQuery.data?.files ?? []
-  }, [isWorkingMode, activeStashRef, repoState?.workingFiles, stashDetailQuery.data?.files, commitDetailQuery.data?.files])
+  }, [
+    isWorkingMode,
+    activeStashRef,
+    repoState?.workingFiles,
+    stashDetailQuery.data?.files,
+    commitDetailQuery.data?.files,
+  ])
 
   // Auto-select first file when switching target or when selected file disappears
   useEffect(() => {
@@ -338,8 +330,7 @@ export function GitWorkbench({
   }, [activeRepoKey, queryClient])
 
   const stageMutation = useMutation({
-    mutationFn: (paths: string[]) =>
-      stageGitFilesFn({ data: { repoKey: activeRepoKey!, paths } }),
+    mutationFn: (paths: string[]) => stageGitFilesFn({ data: { repoKey: activeRepoKey!, paths } }),
     onSuccess: (res) => {
       recordOutput(res)
       refreshGitState()
@@ -347,8 +338,7 @@ export function GitWorkbench({
   })
 
   const unstageMutation = useMutation({
-    mutationFn: (paths: string[]) =>
-      unstageGitFilesFn({ data: { repoKey: activeRepoKey!, paths } }),
+    mutationFn: (paths: string[]) => unstageGitFilesFn({ data: { repoKey: activeRepoKey!, paths } }),
     onSuccess: (res) => {
       recordOutput(res)
       refreshGitState()
@@ -485,10 +475,7 @@ export function GitWorkbench({
       const el = document.activeElement
       const tag = el?.tagName.toLowerCase()
       const isEditing =
-        tag === 'input' ||
-        tag === 'textarea' ||
-        tag === 'select' ||
-        (el instanceof HTMLElement && el.isContentEditable)
+        tag === 'input' || tag === 'textarea' || tag === 'select' || (el instanceof HTMLElement && el.isContentEditable)
 
       if (e.key === 'Escape') {
         if (shortcutsOpen) setShortcutsOpen(false)
@@ -640,8 +627,7 @@ export function GitWorkbench({
     return (
       <div className="flex h-[calc(100vh-58px)] items-center justify-center p-6 text-center text-sm text-slate-400">
         No local git repositories found in your configured dev folders. Click the{' '}
-        <strong className="mx-1 text-slate-200">folders</strong> button in the top bar to add a dev
-        directory.
+        <strong className="mx-1 text-slate-200">folders</strong> button in the top bar to add a dev directory.
       </div>
     )
   }
@@ -655,9 +641,7 @@ export function GitWorkbench({
             <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
               <FolderGit2 className="h-3.5 w-3.5 text-emerald-400" />
               Repositories
-              <span className="font-mono text-[10px] font-normal text-slate-500">
-                ({filteredSidebarRepos.length})
-              </span>
+              <span className="font-mono text-[10px] font-normal text-slate-500">({filteredSidebarRepos.length})</span>
             </span>
             <button
               type="button"
@@ -718,9 +702,7 @@ export function GitWorkbench({
                   onClick={() => onSelectRepoKey(repo.key)}
                   className={cn(
                     'flex w-full items-center gap-1.5 px-2.5 py-1 text-left transition',
-                    active
-                      ? 'bg-sky-500/22 text-white'
-                      : 'text-slate-300 hover:bg-white/[0.04]',
+                    active ? 'bg-sky-500/22 text-white' : 'text-slate-300 hover:bg-white/[0.04]',
                   )}
                 >
                   <span
@@ -730,15 +712,11 @@ export function GitWorkbench({
                     )}
                   />
                   <span className="truncate font-medium" title={repo.key}>
-                    {hasMultipleOwners && (
-                      <span className="font-normal text-slate-500">{repo.owner}/</span>
-                    )}
+                    {hasMultipleOwners && <span className="font-normal text-slate-500">{repo.owner}/</span>}
                     {repo.name}
                     {dirty > 0 && <span className="text-amber-300">*</span>}
                   </span>
-                  <span className="truncate text-[10px] text-slate-500">
-                    ({loc?.branch ?? '?'})
-                  </span>
+                  <span className="truncate text-[10px] text-slate-500">({loc?.branch ?? '?'})</span>
                   {(ahead > 0 || behind > 0) && (
                     <span className="ml-auto flex shrink-0 items-center gap-0.5 text-[9.5px]">
                       {ahead > 0 && <span className="text-emerald-400">↑{ahead}</span>}
@@ -767,9 +745,7 @@ export function GitWorkbench({
                 <PanelLeftOpen className="h-3.5 w-3.5" />
               </button>
             )}
-            <span className="truncate font-mono text-xs font-bold text-white">
-              {activeRepoKey}
-            </span>
+            <span className="truncate font-mono text-xs font-bold text-white">{activeRepoKey}</span>
             {repoState && (
               <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-emerald-200">
                 <GitBranch className="h-3 w-3" />
@@ -946,9 +922,7 @@ export function GitWorkbench({
             >
               <Terminal className="h-3 w-3" />
               Output
-              {outputLog.length > 0 && (
-                <span className="font-mono text-[10px] opacity-80">{outputLog.length}</span>
-              )}
+              {outputLog.length > 0 && <span className="font-mono text-[10px] opacity-80">{outputLog.length}</span>}
             </button>
 
             <button
@@ -1003,8 +977,8 @@ export function GitWorkbench({
               <div className="min-w-0 flex-1">
                 <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-emerald-200">
-                    Commit to <code className="text-sky-300">{repoState?.branch}</code> (
-                    {repoState?.stagedCount ?? 0} staged file
+                    Commit to <code className="text-sky-300">{repoState?.branch}</code> ({repoState?.stagedCount ?? 0}{' '}
+                    staged file
                     {(repoState?.stagedCount ?? 0) === 1 ? '' : 's'})
                   </span>
                   <div className="flex items-center gap-3">
@@ -1058,9 +1032,7 @@ export function GitWorkbench({
                 <button
                   type="submit"
                   disabled={
-                    commitMutation.isPending ||
-                    !commitMsg.trim() ||
-                    (!amendMode && (repoState?.stagedCount ?? 0) === 0)
+                    commitMutation.isPending || !commitMsg.trim() || (!amendMode && (repoState?.stagedCount ?? 0) === 0)
                   }
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/40 hover:bg-emerald-500/35 disabled:opacity-40"
                 >
@@ -1086,11 +1058,7 @@ export function GitWorkbench({
         {/* Main Resizable 3-Pane SmartGit Layout */}
         <div ref={mainAreaRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Top Half: Graph | Files */}
-          <div
-            ref={topRowRef}
-            className="flex min-h-0 overflow-hidden"
-            style={{ height: `${topHeightPct}%` }}
-          >
+          <div ref={topRowRef} className="flex min-h-0 overflow-hidden" style={{ height: `${topHeightPct}%` }}>
             <div className="min-h-0 min-w-0 overflow-hidden" style={{ width: `${graphWidthPct}%` }}>
               <GitCommitGraph
                 state={repoState}
@@ -1271,12 +1239,8 @@ export function GitWorkbench({
                                 </div>
                                 {(b.ahead > 0 || b.behind > 0) && (
                                   <div className="ml-4 text-[9.5px]">
-                                    {b.ahead > 0 && (
-                                      <span className="mr-1 text-emerald-400">↑{b.ahead}</span>
-                                    )}
-                                    {b.behind > 0 && (
-                                      <span className="text-rose-400">↓{b.behind}</span>
-                                    )}
+                                    {b.ahead > 0 && <span className="mr-1 text-emerald-400">↑{b.ahead}</span>}
+                                    {b.behind > 0 && <span className="text-rose-400">↓{b.behind}</span>}
                                   </div>
                                 )}
                               </div>
@@ -1309,9 +1273,7 @@ export function GitWorkbench({
                                   <button
                                     type="button"
                                     disabled={deleteBranchMutation.isPending}
-                                    onClick={() =>
-                                      deleteBranchMutation.mutate({ branch: b.name, force: false })
-                                    }
+                                    onClick={() => deleteBranchMutation.mutate({ branch: b.name, force: false })}
                                     className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100"
                                     title="Delete merged local branch (-d)"
                                   >
@@ -1368,9 +1330,7 @@ export function GitWorkbench({
                   />
                   <button
                     type="submit"
-                    disabled={
-                      createStashMutation.isPending || (repoState?.workingFiles.length ?? 0) === 0
-                    }
+                    disabled={createStashMutation.isPending || (repoState?.workingFiles.length ?? 0) === 0}
                     className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/20 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
                     title="Push current working tree changes onto the stash stack"
                   >
@@ -1397,10 +1357,8 @@ export function GitWorkbench({
                 ) : (
                   (stashesQuery.data ?? []).map((st) => {
                     const isSelected = activeStashRef === st.ref
-                    const isConfirmingPop =
-                      confirmStashAction?.ref === st.ref && confirmStashAction.action === 'pop'
-                    const isConfirmingDrop =
-                      confirmStashAction?.ref === st.ref && confirmStashAction.action === 'drop'
+                    const isConfirmingPop = confirmStashAction?.ref === st.ref && confirmStashAction.action === 'pop'
+                    const isConfirmingDrop = confirmStashAction?.ref === st.ref && confirmStashAction.action === 'drop'
                     return (
                       <div
                         key={st.ref}
@@ -1414,9 +1372,7 @@ export function GitWorkbench({
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[10.5px] font-semibold text-amber-300">
-                            {st.ref}
-                          </span>
+                          <span className="font-mono text-[10.5px] font-semibold text-amber-300">{st.ref}</span>
                           <span className="font-mono text-[10px] text-slate-500">
                             {formatRelativeTime(st.createdAt)}
                           </span>
@@ -1424,16 +1380,11 @@ export function GitWorkbench({
                         <p className="mt-0.5 truncate text-[11.5px] text-slate-200" title={st.message}>
                           {st.message}
                         </p>
-                        <div
-                          className="mt-1.5 flex items-center gap-1.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
+                        <div className="mt-1.5 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             disabled={applyStashMutation.isPending}
-                            onClick={() =>
-                              applyStashMutation.mutate({ stashRef: st.ref, action: 'apply' })
-                            }
+                            onClick={() => applyStashMutation.mutate({ stashRef: st.ref, action: 'apply' })}
                             className="rounded border border-emerald-500/30 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
                             title="Apply stash without removing it from stack"
                           >
@@ -1463,9 +1414,7 @@ export function GitWorkbench({
                             <button
                               type="button"
                               disabled={applyStashMutation.isPending}
-                              onClick={() =>
-                                setConfirmStashAction({ ref: st.ref, action: 'pop' })
-                              }
+                              onClick={() => setConfirmStashAction({ ref: st.ref, action: 'pop' })}
                               className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10 disabled:opacity-50"
                             >
                               Pop
@@ -1495,9 +1444,7 @@ export function GitWorkbench({
                             <button
                               type="button"
                               disabled={applyStashMutation.isPending}
-                              onClick={() =>
-                                setConfirmStashAction({ ref: st.ref, action: 'drop' })
-                              }
+                              onClick={() => setConfirmStashAction({ ref: st.ref, action: 'drop' })}
                               className="ml-auto rounded p-0.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-50"
                               title="Drop this stash permanently"
                             >
@@ -1579,8 +1526,8 @@ export function GitWorkbench({
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 font-mono text-[11px]">
                 {outputLog.length === 0 ? (
                   <p className="text-slate-500">
-                    No git commands run in this session yet. Fetch, Pull, Push, Stage, Commit, or
-                    Checkout actions will log here.
+                    No git commands run in this session yet. Fetch, Pull, Push, Stage, Commit, or Checkout actions will
+                    log here.
                   </p>
                 ) : (
                   outputLog.map((entry, idx) => (
@@ -1588,9 +1535,7 @@ export function GitWorkbench({
                       key={`${entry.ranAt}-${idx}`}
                       className={cn(
                         'rounded border p-2',
-                        entry.ok
-                          ? 'border-white/8 bg-[#111622]/60'
-                          : 'border-rose-500/30 bg-rose-500/[0.08]',
+                        entry.ok ? 'border-white/8 bg-[#111622]/60' : 'border-rose-500/30 bg-rose-500/[0.08]',
                       )}
                     >
                       <div className="flex items-center justify-between gap-2 text-[10.5px]">
@@ -1604,8 +1549,7 @@ export function GitWorkbench({
                           <span className="text-slate-100">$ {entry.command}</span>
                         </span>
                         <span className="shrink-0 text-[10px] text-slate-500">
-                          exit {entry.exitCode} · {entry.durationMs}ms ·{' '}
-                          {formatRelativeTime(entry.ranAt)}
+                          exit {entry.exitCode} · {entry.durationMs}ms · {formatRelativeTime(entry.ranAt)}
                         </span>
                       </div>
                       {(entry.stdout || entry.stderr) && (

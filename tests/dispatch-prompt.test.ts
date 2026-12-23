@@ -118,10 +118,7 @@ describe('applyDispatchOptionsToPrompt', () => {
     expect(withTriageDraft).toContain('gh pr create --draft')
 
     // Simulate user editing the main body above the generated sections
-    const userEdited = withTriageDraft.replace(
-      'Review upstream.',
-      'Review upstream and pay attention to auth.',
-    )
+    const userEdited = withTriageDraft.replace('Review upstream.', 'Review upstream and pay attention to auth.')
 
     // Switch strategy to implement-all and delivery to local
     const updated = applyDispatchOptionsToPrompt(userEdited, {
@@ -213,14 +210,8 @@ describe('isRemoteDispatchTarget', () => {
     expect(isRemoteDispatchTarget({ isServerMirror: true, runner: stdioAcp })).toBe(true)
     expect(isRemoteDispatchTarget({ isServerMirror: false, runner: stdioAcp })).toBe(false)
     expect(isRemoteDispatchTarget({ isServerMirror: false, runner: remoteAcp })).toBe(true)
-    expect(
-      isRemoteDispatchTarget({ isServerMirror: false, runner: localT3, t3Env: localEnv }),
-    ).toBe(false)
-    expect(
-      isRemoteDispatchTarget({ isServerMirror: false, runner: localT3, t3Env: linkedRemoteEnv }),
-    ).toBe(true)
-    expect(
-      isRemoteDispatchTarget({ isServerMirror: false, runner: remoteT3, t3Env: localEnv }),
-    ).toBe(true)
+    expect(isRemoteDispatchTarget({ isServerMirror: false, runner: localT3, t3Env: localEnv })).toBe(false)
+    expect(isRemoteDispatchTarget({ isServerMirror: false, runner: localT3, t3Env: linkedRemoteEnv })).toBe(true)
+    expect(isRemoteDispatchTarget({ isServerMirror: false, runner: remoteT3, t3Env: localEnv })).toBe(true)
   })
 })

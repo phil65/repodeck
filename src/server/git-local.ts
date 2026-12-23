@@ -88,12 +88,7 @@ async function runGit(
   } catch (err: any) {
     return {
       stdout: typeof err?.stdout === 'string' ? err.stdout : '',
-      stderr:
-        typeof err?.stderr === 'string'
-          ? err.stderr
-          : err instanceof Error
-            ? err.message
-            : String(err),
+      stderr: typeof err?.stderr === 'string' ? err.stderr : err instanceof Error ? err.message : String(err),
       exitCode: typeof err?.code === 'number' ? err.code : 1,
       durationMs: Date.now() - t0,
     }
@@ -187,7 +182,10 @@ function parseDecorations(raw: string): GitRef[] {
   const trimmed = raw.trim()
   if (!trimmed) return []
   const refs: GitRef[] = []
-  for (const part of trimmed.split(',').map((s) => s.trim()).filter(Boolean)) {
+  for (const part of trimmed
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)) {
     if (part.startsWith('HEAD -> ')) {
       refs.push({ name: part.slice('HEAD -> '.length).trim(), kind: 'head', isCurrent: true })
     } else if (part === 'HEAD') {
@@ -287,13 +285,7 @@ function parsePorcelainStatus(stdout: string): {
     const untracked = x === '?' && y === '?'
     const staged = !untracked && x !== ' '
     const unstaged = untracked || y !== ' '
-    const primary: GitFileStatusCode = untracked
-      ? '?'
-      : y !== ' '
-        ? y
-        : x !== ' '
-          ? x
-          : 'M'
+    const primary: GitFileStatusCode = untracked ? '?' : y !== ' ' ? y : x !== ' ' ? x : 'M'
 
     files.push({
       path: filePath,
@@ -318,8 +310,7 @@ function parseLogOutput(stdout: string): GitCommitNode[] {
     if (!trimmed) continue
     const parts = trimmed.split('\x1f')
     if (parts.length < 8) continue
-    const [oid, shortOid, parentsRaw, subject, body, authorName, authorEmail, committedAt, decRaw] =
-      parts
+    const [oid, shortOid, parentsRaw, subject, body, authorName, authorEmail, committedAt, decRaw] = parts
     commits.push({
       oid: oid.trim(),
       shortOid: shortOid.trim(),
@@ -389,20 +380,12 @@ export async function getGitRepoState(opts: {
   }
 }
 
-export async function getGitCommitDetail(opts: {
-  repoKey: string
-  oid: string
-}): Promise<GitCommitDetail> {
+export async function getGitCommitDetail(opts: { repoKey: string; oid: string }): Promise<GitCommitDetail> {
   const localPath = await resolveSafeRepoPath(opts.repoKey)
   const oid = assertSafeRefName(opts.oid)
 
   const [metaRes, statusRes, numstatRes] = await Promise.all([
-    runGit(localPath, [
-      'show',
-      '-s',
-      '--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1f%D',
-      oid,
-    ]),
+    runGit(localPath, ['show', '-s', '--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1f%D', oid]),
     runGit(localPath, ['diff-tree', '--no-commit-id', '--name-status', '-r', '-m', '--root', '-z', oid]),
     runGit(localPath, ['diff-tree', '--no-commit-id', '--numstat', '-r', '-m', '--root', '-z', oid]),
   ])
@@ -653,7 +636,12 @@ export async function getGitFileDiff(opts: {
         isBinary: false,
         isUntracked: true,
         truncated,
-        patchHeader: [`diff --git a/${relPath} b/${relPath}`, 'new file mode 100644', '--- /dev/null', `+++ b/${relPath}`],
+        patchHeader: [
+          `diff --git a/${relPath} b/${relPath}`,
+          'new file mode 100644',
+          '--- /dev/null',
+          `+++ b/${relPath}`,
+        ],
         hunks:
           hunkLines.length > 0
             ? [
@@ -724,8 +712,7 @@ export async function getGitBranches(repoKey: string): Promise<GitBranchInfo[]> 
   const branches: GitBranchInfo[] = []
   for (const line of branchRes.stdout.split('\n')) {
     if (!line.trim()) continue
-    const [fullRef, shortName, headMark, oid, upstream, track, subject, committedAt] =
-      line.split('\x1f')
+    const [fullRef, shortName, headMark, oid, upstream, track, subject, committedAt] = line.split('\x1f')
     if (!shortName || fullRef.endsWith('/HEAD') || shortName.endsWith('/HEAD')) continue
     const kind = fullRef.startsWith('refs/remotes/') ? 'remote' : 'local'
     const aheadM = (track ?? '').match(/ahead\s+(\d+)/)
@@ -774,18 +761,11 @@ export async function stageGitFiles(repoKey: string, paths: string[]): Promise<G
 export async function unstageGitFiles(repoKey: string, paths: string[]): Promise<GitActionResult> {
   const localPath = await resolveSafeRepoPath(repoKey)
   const safePaths = paths.map(assertSafeRelativeFilePath)
-  const args =
-    safePaths.length === 0
-      ? ['reset', 'HEAD']
-      : ['reset', 'HEAD', '--', ...safePaths]
+  const args = safePaths.length === 0 ? ['reset', 'HEAD'] : ['reset', 'HEAD', '--', ...safePaths]
   return toActionResult(args, await runGit(localPath, args))
 }
 
-export async function discardGitFile(
-  repoKey: string,
-  filePath: string,
-  untracked: boolean,
-): Promise<GitActionResult> {
+export async function discardGitFile(repoKey: string, filePath: string, untracked: boolean): Promise<GitActionResult> {
   const localPath = await resolveSafeRepoPath(repoKey)
   const safePath = assertSafeRelativeFilePath(filePath)
   if (untracked) {
@@ -890,10 +870,7 @@ export async function getGitStashes(repoKey: string, limit = 100): Promise<GitSt
   return out
 }
 
-export async function getGitStashDetail(
-  repoKey: string,
-  stashRef: string,
-): Promise<GitStashDetail> {
+export async function getGitStashDetail(repoKey: string, stashRef: string): Promise<GitStashDetail> {
   const localPath = await resolveSafeRepoPath(repoKey)
   const ref = assertSafeStashRef(stashRef)
 
@@ -1063,12 +1040,7 @@ export async function draftGitCommitMessage(repoKey: string): Promise<{ message:
   const scopePart = topScope ? `(${topScope})` : ''
 
   const basenames = files.slice(0, 3).map((f) => path.basename(f.path))
-  const subjectVerb =
-    allAdded
-      ? 'add'
-      : files.every((f) => f.status === 'D')
-        ? 'remove'
-        : 'update'
+  const subjectVerb = allAdded ? 'add' : files.every((f) => f.status === 'D') ? 'remove' : 'update'
   const subjectTarget =
     files.length === 1
       ? basenames[0]

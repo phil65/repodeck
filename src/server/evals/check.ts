@@ -49,7 +49,8 @@ export function runShell(
     let aborted = false
     child.stdout.on('data', (c: Buffer) => {
       stdout += c.toString()
-      if (options.stdoutTail !== undefined && stdout.length > options.stdoutTail) stdout = stdout.slice(-options.stdoutTail)
+      if (options.stdoutTail !== undefined && stdout.length > options.stdoutTail)
+        stdout = stdout.slice(-options.stdoutTail)
     })
     child.stderr.on('data', (c: Buffer) => {
       stderr = (stderr + c.toString()).slice(-4000)

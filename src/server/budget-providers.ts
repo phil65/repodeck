@@ -330,8 +330,7 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
     envVars: ['OPENROUTER_API_KEY'],
     api: {
       envVars: ['OPENROUTER_API_KEY'],
-      run: async (key, get) =>
-        parseOpenRouterCredits(await get('https://openrouter.ai/api/v1/credits', bearer(key))),
+      run: async (key, get) => parseOpenRouterCredits(await get('https://openrouter.ai/api/v1/credits', bearer(key))),
     },
   },
   {
@@ -341,8 +340,7 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
     envVars: ['DEEPSEEK_API_KEY'],
     api: {
       envVars: ['DEEPSEEK_API_KEY'],
-      run: async (key, get) =>
-        parseDeepSeekBalance(await get('https://api.deepseek.com/user/balance', bearer(key))),
+      run: async (key, get) => parseDeepSeekBalance(await get('https://api.deepseek.com/user/balance', bearer(key))),
     },
   },
   {
@@ -352,8 +350,7 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
     envVars: ['AI_GATEWAY_API_KEY'],
     api: {
       envVars: ['AI_GATEWAY_API_KEY'],
-      run: async (key, get) =>
-        parseVercelCredits(await get('https://ai-gateway.vercel.sh/v1/credits', bearer(key))),
+      run: async (key, get) => parseVercelCredits(await get('https://ai-gateway.vercel.sh/v1/credits', bearer(key))),
     },
   },
   {
@@ -402,9 +399,7 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
         const ids = projects.map((p) => str(obj(p).project_id)).filter((id): id is string => !!id)
         if (ids.length === 0) throw new Error('Deepgram: the key sees no project')
         const pages = await Promise.all(
-          ids.map((id) =>
-            get(`https://api.deepgram.com/v1/projects/${encodeURIComponent(id)}/balances`, headers),
-          ),
+          ids.map((id) => get(`https://api.deepgram.com/v1/projects/${encodeURIComponent(id)}/balances`, headers)),
         )
         return parseDeepgramBalances(pages)
       },
@@ -417,8 +412,7 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
     envVars: ['FAL_API_KEY', 'FAL_KEY'],
     api: {
       envVars: ['FAL_ADMIN_KEY', 'FAL_API_KEY', 'FAL_KEY'],
-      forbiddenHint:
-        'the key needs the billing:usage:read scope (BILLING or READONLY preset): set FAL_ADMIN_KEY',
+      forbiddenHint: 'the key needs the billing:usage:read scope (BILLING or READONLY preset): set FAL_ADMIN_KEY',
       run: async (key, get) =>
         parseFalBilling(
           await get('https://api.fal.ai/v1/account/billing?expand=credits', {
@@ -449,7 +443,12 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
       run: async (key, get, now) => {
         const start = Math.floor(monthStart(now).getTime() / 1000)
         const base = `https://api.openai.com/v1/organization/costs?start_time=${start}&bucket_width=1d&limit=31`
-        const { pages, truncated } = await getPages(get, base, bearer(key), (p) => `${base}&page=${encodeURIComponent(p)}`)
+        const { pages, truncated } = await getPages(
+          get,
+          base,
+          bearer(key),
+          (p) => `${base}&page=${encodeURIComponent(p)}`,
+        )
         return markPartial(parseOpenAICosts(pages), truncated)
       },
     },
@@ -484,19 +483,49 @@ export const BUDGET_PROVIDERS: BudgetProvider[] = [
     },
   },
   // Manual: no documented balance endpoint usable with an API key (December 2026).
-  { id: 'mistral', label: 'Mistral', billingUrl: 'https://admin.mistral.ai/organization/billing', envVars: ['MISTRAL_API_KEY', 'CODESTRAL_API_KEY'] },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    billingUrl: 'https://admin.mistral.ai/organization/billing',
+    envVars: ['MISTRAL_API_KEY', 'CODESTRAL_API_KEY'],
+  },
   { id: 'upstage', label: 'Upstage', billingUrl: 'https://console.upstage.ai/billing', envVars: ['UPSTAGE_API_KEY'] },
   { id: 'xai', label: 'xAI', billingUrl: 'https://console.x.ai/', envVars: ['XAI_API_KEY', 'X_AI_API_KEY'] },
   { id: 'groq', label: 'Groq', billingUrl: 'https://console.groq.com/settings/billing', envVars: ['GROQ_API_KEY'] },
   { id: 'cerebras', label: 'Cerebras', billingUrl: 'https://cloud.cerebras.ai/', envVars: ['CEREBRAS_API_KEY'] },
-  { id: 'together', label: 'Together AI', billingUrl: 'https://api.together.ai/settings/billing', envVars: ['TOGETHER_API_KEY'] },
+  {
+    id: 'together',
+    label: 'Together AI',
+    billingUrl: 'https://api.together.ai/settings/billing',
+    envVars: ['TOGETHER_API_KEY'],
+  },
   { id: 'sambanova', label: 'SambaNova', billingUrl: 'https://cloud.sambanova.ai/', envVars: ['SAMBANOVA_API_KEY'] },
   { id: 'cohere', label: 'Cohere', billingUrl: 'https://dashboard.cohere.com/billing', envVars: ['COHERE_API_KEY'] },
-  { id: 'gemini', label: 'Google AI Studio', billingUrl: 'https://aistudio.google.com/', envVars: ['GEMINI_API_KEY', 'GOOGLE_AI_API_KEY'] },
-  { id: 'replicate', label: 'Replicate', billingUrl: 'https://replicate.com/account/billing', envVars: ['REPLICATE_API_TOKEN'] },
-  { id: 'huggingface', label: 'Hugging Face', billingUrl: 'https://huggingface.co/settings/billing', envVars: ['HF_TOKEN'] },
+  {
+    id: 'gemini',
+    label: 'Google AI Studio',
+    billingUrl: 'https://aistudio.google.com/',
+    envVars: ['GEMINI_API_KEY', 'GOOGLE_AI_API_KEY'],
+  },
+  {
+    id: 'replicate',
+    label: 'Replicate',
+    billingUrl: 'https://replicate.com/account/billing',
+    envVars: ['REPLICATE_API_TOKEN'],
+  },
+  {
+    id: 'huggingface',
+    label: 'Hugging Face',
+    billingUrl: 'https://huggingface.co/settings/billing',
+    envVars: ['HF_TOKEN'],
+  },
   { id: 'jina', label: 'Jina AI', billingUrl: 'https://jina.ai/api-dashboard', envVars: ['JINA_API_KEY'] },
-  { id: 'baseten', label: 'Baseten', billingUrl: 'https://app.baseten.co/settings/billing', envVars: ['BASETEN_API_KEY'] },
+  {
+    id: 'baseten',
+    label: 'Baseten',
+    billingUrl: 'https://app.baseten.co/settings/billing',
+    envVars: ['BASETEN_API_KEY'],
+  },
   { id: 'nscale', label: 'Nscale', billingUrl: 'https://console.nscale.com/', envVars: ['NSCALE_API_KEY'] },
   { id: 'portkey', label: 'Portkey', billingUrl: 'https://app.portkey.ai/', envVars: ['PORTKEY_API_KEY'] },
   { id: 'modal', label: 'Modal', billingUrl: 'https://modal.com/settings/usage', envVars: ['MODAL_API_KEY'] },

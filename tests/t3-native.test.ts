@@ -25,8 +25,7 @@ function startT3(answer: (frame: Frame) => unknown) {
         // T3 rejects anything else with an empty HTTP 400.
         if (
           form.get('requested_token_type') !== 'urn:ietf:params:oauth:token-type:access_token' ||
-          form.get('subject_token_type') !==
-            'urn:t3:params:oauth:token-type:environment-bootstrap'
+          form.get('subject_token_type') !== 'urn:t3:params:oauth:token-type:environment-bootstrap'
         ) {
           return new Response('', { status: 400 })
         }
@@ -116,9 +115,9 @@ test('reports defects, typed errors, dropped sockets and refused tokens', async 
     return snap?.error
   }
   const failure = (cause: unknown) => ({ _tag: 'Failure', cause: [cause] })
-  expect(
-    await errorFor(failure({ _tag: 'Die', defect: 'Unknown request tag: server.refreshProviders' })),
-  ).toContain('Unknown request tag')
+  expect(await errorFor(failure({ _tag: 'Die', defect: 'Unknown request tag: server.refreshProviders' }))).toContain(
+    'Unknown request tag',
+  )
   expect(
     await errorFor(
       failure({

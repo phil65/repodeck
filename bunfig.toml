@@ -5,8 +5,4 @@ bun = true
 # Supply chain: only install versions published at least 12 hours ago (43200s).
 minimumReleaseAge = 43200
 # Our own packages (npm user phil65), by name: bun takes no patterns.
-minimumReleaseAgeExcludes = [
-  "acp-web",
-  "githarbor-rs",
-  "shlens",
-]
+minimumReleaseAgeExcludes = ["acp-web", "githarbor-rs", "shlens"]

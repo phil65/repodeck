@@ -1,10 +1,4 @@
-import {
-  GitBranch,
-  GitCommitHorizontal,
-  Search,
-  Tag,
-  X,
-} from 'lucide-react'
+import { GitBranch, GitCommitHorizontal, Search, Tag, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { computeCommitGraphLayout } from '../lib/git-graph'
 import { cn, formatRelativeTime } from '../lib/utils'
@@ -147,9 +141,7 @@ export function GitCommitGraph({
           onClick={() => onSelectTarget('WORKING_TREE')}
           className={cn(
             'flex w-full items-center gap-2 border-b border-white/8 px-2.5 text-left transition',
-            isWorkingSelected
-              ? 'bg-sky-500/20 text-white'
-              : 'bg-[#111622]/70 text-slate-300 hover:bg-white/[0.04]',
+            isWorkingSelected ? 'bg-sky-500/20 text-white' : 'bg-[#111622]/70 text-slate-300 hover:bg-white/[0.04]',
           )}
           style={{ height: ROW_H + 2 }}
         >
@@ -204,13 +196,9 @@ export function GitCommitGraph({
         </button>
 
         {isLoading && commits.length === 0 ? (
-          <div className="py-12 text-center font-sans text-xs text-slate-500">
-            Loading commit history...
-          </div>
+          <div className="py-12 text-center font-sans text-xs text-slate-500">Loading commit history...</div>
         ) : filteredCommits.length === 0 ? (
-          <div className="py-12 text-center font-sans text-xs text-slate-500">
-            No commits match the filter.
-          </div>
+          <div className="py-12 text-center font-sans text-xs text-slate-500">No commits match the filter.</div>
         ) : (
           <div>
             {filteredCommits.map((commit: GitCommitNode, idx: number) => {
@@ -226,37 +214,21 @@ export function GitCommitGraph({
                   onClick={() => onSelectTarget(commit.oid)}
                   className={cn(
                     'flex w-full items-center gap-2 border-b border-white/[0.03] px-2.5 text-left transition',
-                    isSelected
-                      ? 'bg-sky-500/22 text-white'
-                      : 'text-slate-300 hover:bg-white/[0.035]',
+                    isSelected ? 'bg-sky-500/22 text-white' : 'text-slate-300 hover:bg-white/[0.035]',
                   )}
                   style={{ height: ROW_H }}
                 >
                   {/* Short SHA */}
-                  <span className="w-[54px] shrink-0 text-[10.5px] text-slate-500">
-                    {commit.shortOid}
-                  </span>
+                  <span className="w-[54px] shrink-0 text-[10.5px] text-slate-500">{commit.shortOid}</span>
 
                   {/* SVG Graph lanes */}
-                  <svg
-                    width={svgWidth}
-                    height={ROW_H}
-                    className="shrink-0 overflow-visible"
-                  >
+                  <svg width={svgWidth} height={ROW_H} className="shrink-0 overflow-visible">
                     {row.topEdges.map((e, ei) => {
                       const x1 = 9 + e.fromCol * LANE_W
                       const x2 = 9 + e.toCol * LANE_W
                       if (x1 === x2) {
                         return (
-                          <line
-                            key={`t-${ei}`}
-                            x1={x1}
-                            y1={0}
-                            x2={x2}
-                            y2={cy}
-                            stroke={e.color}
-                            strokeWidth={1.6}
-                          />
+                          <line key={`t-${ei}`} x1={x1} y1={0} x2={x2} y2={cy} stroke={e.color} strokeWidth={1.6} />
                         )
                       }
                       return (
@@ -275,15 +247,7 @@ export function GitCommitGraph({
                       const x2 = 9 + e.toCol * LANE_W
                       if (x1 === x2) {
                         return (
-                          <line
-                            key={`b-${ei}`}
-                            x1={x1}
-                            y1={cy}
-                            x2={x2}
-                            y2={ROW_H}
-                            stroke={e.color}
-                            strokeWidth={1.6}
-                          />
+                          <line key={`b-${ei}`} x1={x1} y1={cy} x2={x2} y2={ROW_H} stroke={e.color} strokeWidth={1.6} />
                         )
                       }
                       return (
@@ -327,10 +291,7 @@ export function GitCommitGraph({
                       </span>
                     )}
                     <span
-                      className={cn(
-                        'truncate',
-                        isSelected ? 'font-medium text-white' : 'text-slate-200',
-                      )}
+                      className={cn('truncate', isSelected ? 'font-medium text-white' : 'text-slate-200')}
                       title={`${commit.subject}\nby ${commit.authorName} · ${commit.committedAt}`}
                     >
                       {commit.subject}

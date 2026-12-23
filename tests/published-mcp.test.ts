@@ -88,7 +88,10 @@ test('flags versions the package has moved past', async () => {
 
   await write('Cargo.toml', '[workspace]\nmembers = []\n[workspace.package]\nversion = "1.3.0"\n')
   expect(await problem()).toBe(stale)
-  await write('Cargo.toml', '[package]\nname = "app"\nversion.workspace = true\n[workspace.package]\nversion = "1.3.0"\n')
+  await write(
+    'Cargo.toml',
+    '[package]\nname = "app"\nversion.workspace = true\n[workspace.package]\nversion = "1.3.0"\n',
+  )
   expect(await problem()).toBe(stale)
 
   // Both versions in the file have to follow.

@@ -1,22 +1,8 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import type {
-  QuotaOverviewResponse,
-  QuotaPolicyConfig,
-  WorkQueueItem,
-  WorkQueueResponse,
-} from '../lib/quota-types'
-import {
-  getQuotaOverview,
-  recordLiveRunnerQuota,
-  saveQuotaPolicy,
-} from '../server/quota'
-import {
-  enqueueWorkItem,
-  getWorkQueueOverview,
-  removeWorkQueueItem,
-  updateWorkQueueItem,
-} from '../server/queue'
+import type { QuotaOverviewResponse, QuotaPolicyConfig, WorkQueueItem, WorkQueueResponse } from '../lib/quota-types'
+import { getQuotaOverview, recordLiveRunnerQuota, saveQuotaPolicy } from '../server/quota'
+import { enqueueWorkItem, getWorkQueueOverview, removeWorkQueueItem, updateWorkQueueItem } from '../server/queue'
 
 const quotaMeterSchema = z.object({
   meterId: z.string(),
@@ -45,11 +31,9 @@ export const getQuotaOverviewFn = createServerFn({ method: 'GET' })
     return getQuotaOverview({ refresh: Boolean(data?.refresh) })
   })
 
-export const refreshQuotasFn = createServerFn({ method: 'POST' }).handler(
-  async (): Promise<QuotaOverviewResponse> => {
-    return getQuotaOverview({ refresh: true })
-  },
-)
+export const refreshQuotasFn = createServerFn({ method: 'POST' }).handler(async (): Promise<QuotaOverviewResponse> => {
+  return getQuotaOverview({ refresh: true })
+})
 
 export const recordLiveQuotaFn = createServerFn({ method: 'POST' })
   .validator(
@@ -85,11 +69,9 @@ export const saveQuotaPolicyFn = createServerFn({ method: 'POST' })
     return saveQuotaPolicy(data)
   })
 
-export const getWorkQueueFn = createServerFn({ method: 'GET' }).handler(
-  async (): Promise<WorkQueueResponse> => {
-    return getWorkQueueOverview()
-  },
-)
+export const getWorkQueueFn = createServerFn({ method: 'GET' }).handler(async (): Promise<WorkQueueResponse> => {
+  return getWorkQueueOverview()
+})
 
 export const enqueueWorkItemFn = createServerFn({ method: 'POST' })
   .validator(

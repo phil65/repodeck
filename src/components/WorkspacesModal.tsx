@@ -1,13 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import {
-  CheckCircle2,
-  FolderGit2,
-  FolderPlus,
-  Loader2,
-  Trash2,
-  X,
-  XCircle,
-} from 'lucide-react'
+import { CheckCircle2, FolderGit2, FolderPlus, Loader2, Trash2, X, XCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
   addWorkspaceFolderFn,
@@ -131,8 +123,8 @@ export function WorkspacesModal({ open, folders, onClose }: WorkspacesModalProps
             </h3>
             {folders.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/10 bg-[#111622] px-4 py-5 text-center text-xs text-slate-400">
-                No local dev folders configured — showing remote forge repos only. Add a folder
-                below to scan local git checkouts.
+                No local dev folders configured — showing remote forge repos only. Add a folder below to scan local git
+                checkouts.
               </div>
             ) : (
               folders.map((f) => (
@@ -140,9 +132,7 @@ export function WorkspacesModal({ open, folders, onClose }: WorkspacesModalProps
                   key={f.id}
                   className={cn(
                     'flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5',
-                    f.enabled
-                      ? 'border-white/10 bg-[#111622]'
-                      : 'border-white/5 bg-[#0b0e14] opacity-60',
+                    f.enabled ? 'border-white/10 bg-[#111622]' : 'border-white/5 bg-[#0b0e14] opacity-60',
                   )}
                 >
                   <div className="min-w-0">
@@ -160,9 +150,7 @@ export function WorkspacesModal({ open, folders, onClose }: WorkspacesModalProps
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
-                      {f.path}
-                    </div>
+                    <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">{f.path}</div>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2">
@@ -196,10 +184,7 @@ export function WorkspacesModal({ open, folders, onClose }: WorkspacesModalProps
           </div>
 
           {/* Add folder form */}
-          <form
-            onSubmit={handleAdd}
-            className="space-y-3 rounded-xl border border-white/8 bg-[#111622] p-4"
-          >
+          <form onSubmit={handleAdd} className="space-y-3 rounded-xl border border-white/8 bg-[#111622] p-4">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
               <FolderPlus className="h-3.5 w-3.5 text-emerald-400" />
               Add Dev Folder
@@ -239,19 +224,14 @@ export function WorkspacesModal({ open, folders, onClose }: WorkspacesModalProps
 
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] text-slate-500">
-                Also configurable via <code className="text-slate-300">REPODECK_ROOTS</code> env
-                var.
+                Also configurable via <code className="text-slate-300">REPODECK_ROOTS</code> env var.
               </span>
               <button
                 type="submit"
                 disabled={isBusy}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/25 px-3.5 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/40 hover:bg-emerald-500/35 disabled:opacity-50"
               >
-                {isBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <FolderPlus className="h-3.5 w-3.5" />
-                )}
+                {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderPlus className="h-3.5 w-3.5" />}
                 Add Folder
               </button>
             </div>

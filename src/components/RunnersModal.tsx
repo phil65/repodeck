@@ -34,12 +34,7 @@ import {
   testAcpRunnerFn,
 } from '../functions/runners'
 import { cn, formatRelativeTime } from '../lib/utils'
-import type {
-  AcpTransportKind,
-  RunnerSummary,
-  T3AccessLevel,
-  T3RunnerSummary,
-} from '../lib/runner-types'
+import type { AcpTransportKind, RunnerSummary, T3AccessLevel, T3RunnerSummary } from '../lib/runner-types'
 
 interface RunnersModalProps {
   open: boolean
@@ -94,7 +89,11 @@ const ACP_PRESETS: Array<{
 
 const T3_ACCESS_OPTIONS: Array<{ value: T3AccessLevel; label: string; desc: string }> = [
   { value: 'auto', label: 'auto', desc: 'Run edits & tools without asking (recommended for syncs)' },
-  { value: 'auto-accept-edits', label: 'auto-accept-edits', desc: 'Auto-approve file edits; ask before shell commands' },
+  {
+    value: 'auto-accept-edits',
+    label: 'auto-accept-edits',
+    desc: 'Auto-approve file edits; ask before shell commands',
+  },
   { value: 'approval-required', label: 'approval-required', desc: 'Approve commands/edits in T3 Code UI' },
   { value: 'full-access', label: 'full-access', desc: 'Includes creating/cloning projects & full control' },
   { value: 'read-only', label: 'read-only', desc: 'Inspect & analyze only' },
@@ -143,12 +142,7 @@ function T3HubPeersPreview({ runner }: { runner: T3RunnerSummary }) {
             )}
             title={env.error ?? `${env.hostname ?? env.label} (${env.environmentId})`}
           >
-            <span
-              className={cn(
-                'h-1.5 w-1.5 rounded-full',
-                env.online ? 'bg-emerald-400' : 'bg-slate-500',
-              )}
-            />
+            <span className={cn('h-1.5 w-1.5 rounded-full', env.online ? 'bg-emerald-400' : 'bg-slate-500')} />
             <span className="font-medium">{env.label}</span>
             {env.isHub && <span className="text-[9px] text-sky-300">hub</span>}
             {env.online && (
@@ -173,9 +167,7 @@ function T3HubPeersPreview({ runner }: { runner: T3RunnerSummary }) {
 
 export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersModalProps) {
   const queryClient = useQueryClient()
-  const [addKind, setAddKind] = useState<'t3' | 'registry' | 'acp'>(
-    isServerMirror ? 't3' : 'registry',
-  )
+  const [addKind, setAddKind] = useState<'t3' | 'registry' | 'acp'>(isServerMirror ? 't3' : 'registry')
 
   // ACP Registry browser state
   const [registrySearch, setRegistrySearch] = useState('')
@@ -183,9 +175,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
 
   // ACP form
   const [acpLabel, setAcpLabel] = useState('')
-  const [acpTransport, setAcpTransport] = useState<AcpTransportKind>(
-    isServerMirror ? 'http-sse' : 'stdio',
-  )
+  const [acpTransport, setAcpTransport] = useState<AcpTransportKind>(isServerMirror ? 'http-sse' : 'stdio')
   const [acpUrl, setAcpUrl] = useState('')
   const [acpCommand, setAcpCommand] = useState('')
   const [acpArgsText, setAcpArgsText] = useState('')
@@ -203,9 +193,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
   const [formError, setFormError] = useState<string | null>(null)
   const [nativeQuotaRunnerId, setNativeQuotaRunnerId] = useState<string | null>(null)
   const [nativeQuotaCode, setNativeQuotaCode] = useState('')
-  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; detail: string }>>(
-    {},
-  )
+  const [testResults, setTestResults] = useState<Record<string, { ok: boolean; detail: string }>>({})
 
   useEffect(() => {
     if (!open) return
@@ -329,9 +317,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
     if (!q) return agents
     return agents.filter(
       (a) =>
-        a.name.toLowerCase().includes(q) ||
-        a.id.toLowerCase().includes(q) ||
-        a.description.toLowerCase().includes(q),
+        a.name.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.description.toLowerCase().includes(q),
     )
   }, [registryQuery.data?.agents, registrySearch])
 
@@ -347,10 +333,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
         setFormError('Label and command are required for a stdio ACP runner.')
         return
       }
-      const args = acpArgsText
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
+      const args = acpArgsText.trim().split(/\s+/).filter(Boolean)
       const unsetEnv = acpUnsetEnvText
         .split(/[,\s]+/)
         .map((s) => s.trim())
@@ -413,8 +396,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
             <div>
               <h2 className="text-sm font-bold text-white">Agent Runners &amp; T3 Network</h2>
               <p className="text-[11px] text-slate-400">
-                Dispatch sync tasks via{' '}
-                <code className="text-sky-300">acp-web</code> (ACP v2/v1) or{' '}
+                Dispatch sync tasks via <code className="text-sky-300">acp-web</code> (ACP v2/v1) or{' '}
                 <code className="text-violet-300">T3 Code /mcp</code> (multi-machine network)
               </p>
             </div>
@@ -430,8 +412,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {/* Auto-detected local loopback runners */}
-          {!isServerMirror &&
-            (detectedQuery.data ?? []).filter((d) => !d.alreadyConfigured).length > 0 && (
+          {!isServerMirror && (detectedQuery.data ?? []).filter((d) => !d.alreadyConfigured).length > 0 && (
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.07] p-3.5">
               <div className="mb-2 flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 font-semibold text-emerald-200">
@@ -459,11 +440,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                           <span className="font-semibold text-slate-100">{d.label}</span>
                           <span className="font-mono text-[10px] text-slate-400">{d.url}</span>
                         </div>
-                        {d.detail && (
-                          <p className="truncate font-mono text-[10px] text-slate-500">
-                            {d.detail}
-                          </p>
-                        )}
+                        {d.detail && <p className="truncate font-mono text-[10px] text-slate-500">{d.detail}</p>}
                       </div>
                       <button
                         type="button"
@@ -507,24 +484,19 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
 
             {runners.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/10 bg-[#111622] px-4 py-5 text-center text-xs text-slate-400">
-                No runners configured yet. Pair a T3 Code server or add an ACP endpoint below to
-                dispatch sync tasks directly from RepoDeck.
+                No runners configured yet. Pair a T3 Code server or add an ACP endpoint below to dispatch sync tasks
+                directly from RepoDeck.
               </div>
             ) : (
               runners.map((r) => (
-                <div
-                  key={r.id}
-                  className="rounded-xl border border-white/8 bg-[#111622] px-3.5 py-3"
-                >
+                <div key={r.id} className="rounded-xl border border-white/8 bg-[#111622] px-3.5 py-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={cn(
                             'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase',
-                            r.kind === 't3'
-                              ? 'bg-violet-500/20 text-violet-300'
-                              : 'bg-sky-500/20 text-sky-300',
+                            r.kind === 't3' ? 'bg-violet-500/20 text-violet-300' : 'bg-sky-500/20 text-sky-300',
                           )}
                         >
                           {r.kind === 't3' ? (
@@ -602,8 +574,8 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
 
                       {r.kind === 't3' && (
                         <div className="mt-1 text-[10px] text-slate-500">
-                          env <code className="text-slate-400">{r.environmentId}</code> · token
-                          expires {formatRelativeTime(r.expiresAt)}
+                          env <code className="text-slate-400">{r.environmentId}</code> · token expires{' '}
+                          {formatRelativeTime(r.expiresAt)}
                         </div>
                       )}
                     </div>
@@ -642,16 +614,10 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       )}
                       <button
                         type="button"
-                        onClick={() =>
-                          removeMutation.mutate({ data: { id: r.id, revokeRemote: true } })
-                        }
+                        onClick={() => removeMutation.mutate({ data: { id: r.id, revokeRemote: true } })}
                         disabled={removeMutation.isPending}
                         className="rounded-md p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300"
-                        title={
-                          r.kind === 't3'
-                            ? 'Remove runner & revoke T3 token'
-                            : 'Remove runner'
-                        }
+                        title={r.kind === 't3' ? 'Remove runner & revoke T3 token' : 'Remove runner'}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -751,9 +717,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                   }}
                   className={cn(
                     'rounded-md px-2.5 py-1 font-medium transition',
-                    addKind === 't3'
-                      ? 'bg-violet-500/25 text-violet-200'
-                      : 'text-slate-400 hover:text-slate-200',
+                    addKind === 't3' ? 'bg-violet-500/25 text-violet-200' : 'text-slate-400 hover:text-slate-200',
                   )}
                 >
                   T3 Network
@@ -766,9 +730,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                   }}
                   className={cn(
                     'rounded-md px-2.5 py-1 font-medium transition',
-                    addKind === 'acp'
-                      ? 'bg-sky-500/25 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200',
+                    addKind === 'acp' ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-slate-200',
                   )}
                 >
                   ACP Custom
@@ -789,8 +751,8 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                     >
                       ACP Agent Registry
                     </a>{' '}
-                    — spawns locally over stdio via{' '}
-                    <code className="text-emerald-300">acp-web/stdio</code> (no manual bridge).
+                    — spawns locally over stdio via <code className="text-emerald-300">acp-web/stdio</code> (no manual
+                    bridge).
                   </span>
                   {registryQuery.data?.platform && (
                     <span className="font-mono text-[10px] text-slate-500">
@@ -819,9 +781,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                     disabled={registryQuery.isFetching}
                     className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-white/20"
                   >
-                    <RefreshCw
-                      className={cn('h-3 w-3', registryQuery.isFetching && 'animate-spin')}
-                    />
+                    <RefreshCw className={cn('h-3 w-3', registryQuery.isFetching && 'animate-spin')} />
                     Refresh
                   </button>
                 </div>
@@ -844,8 +804,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                 ) : (
                   <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                     {filteredRegistryAgents.map((agent) => {
-                      const isInstalling =
-                        installRegistryMutation.isPending && installingId === agent.id
+                      const isInstalling = installRegistryMutation.isPending && installingId === agent.id
                       const alreadyAdded = Boolean(agent.installedRunnerId)
                       return (
                         <div
@@ -854,9 +813,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-xs font-semibold text-white">
-                                {agent.name}
-                              </span>
+                              <span className="text-xs font-semibold text-white">{agent.name}</span>
                               <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                                 v{agent.version}
                               </span>
@@ -888,9 +845,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                               )}
                             </div>
                             {agent.description && (
-                              <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">
-                                {agent.description}
-                              </p>
+                              <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{agent.description}</p>
                             )}
                           </div>
                           <button
@@ -934,21 +889,18 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                   {isServerMirror ? (
                     <>
                       Generate a pairing code on your T3 Code host with{' '}
-                      <code className="rounded bg-white/6 px-1 py-0.5 text-violet-300">
-                        t3 auth pairing create
-                      </code>{' '}
-                      and enter its tailnet URL below. Any remote machines linked to that hub are
-                      discovered automatically.
+                      <code className="rounded bg-white/6 px-1 py-0.5 text-violet-300">t3 auth pairing create</code> and
+                      enter its tailnet URL below. Any remote machines linked to that hub are discovered automatically.
                     </>
                   ) : (
                     <>
-                      For a local T3 server, click{' '}
-                      <strong className="text-violet-200">Auto-Pair Local</strong> — RepoDeck runs{' '}
+                      For a local T3 server, click <strong className="text-violet-200">Auto-Pair Local</strong> —
+                      RepoDeck runs{' '}
                       <code className="rounded bg-white/6 px-1 py-0.5 text-violet-300">
                         t3 auth pairing create --json
                       </code>{' '}
-                      and silently auto-renews before expiry. Any remote machines linked to that
-                      local hub are discovered automatically.
+                      and silently auto-renews before expiry. Any remote machines linked to that local hub are
+                      discovered automatically.
                     </>
                   )}
                 </p>
@@ -1104,9 +1056,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       onChange={(e) => setAcpTransport(e.target.value as AcpTransportKind)}
                       className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-sky-500/50"
                     >
-                      {!isServerMirror && (
-                        <option value="stdio">Stdio (local CLI command)</option>
-                      )}
+                      {!isServerMirror && <option value="stdio">Stdio (local CLI command)</option>}
                       <option value="websocket">WebSocket (direct / acp-web bridge)</option>
                       <option value="http-sse">HTTP / SSE (server-proxied)</option>
                     </select>
@@ -1176,9 +1126,7 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
                       value={acpUrl}
                       onChange={(e) => setAcpUrl(e.target.value)}
                       placeholder={
-                        acpTransport === 'websocket'
-                          ? 'ws://127.0.0.1:4174'
-                          : 'http://phil65-cloud:8765/acp'
+                        acpTransport === 'websocket' ? 'ws://127.0.0.1:4174' : 'http://phil65-cloud:8765/acp'
                       }
                       className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
                     />

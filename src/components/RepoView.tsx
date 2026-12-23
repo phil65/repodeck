@@ -31,12 +31,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import {
-  getActivitySnapshot,
-  getLocalActivity,
-  getRepoDetail,
-  triggerWorkflowRerun,
-} from '../functions/dashboard'
+import { getActivitySnapshot, getLocalActivity, getRepoDetail, triggerWorkflowRerun } from '../functions/dashboard'
 import { triggerDepUpdate, triggerSolverDryRun } from '../functions/deps'
 import {
   buildRepoDispatchDraft,
@@ -58,34 +53,17 @@ import {
 } from '../lib/timeline'
 import { cn, formatRelativeTime, formatShortDate } from '../lib/utils'
 import { ALL_KINDS, ActivityItemPopover, ActivityRow, KIND_META } from './ActivityRow'
-import {
-  TIMELINE_PRESETS,
-  TimelineLanes,
-  TimelineOverview,
-  kindLabel,
-  markColor,
-} from './ActivityTimeline'
+import { TIMELINE_PRESETS, TimelineLanes, TimelineOverview, kindLabel, markColor } from './ActivityTimeline'
 import { AgentSetupSection } from './AgentSetupSection'
 import { SeverityBadge } from './DepsView'
 import { useSetReposHidden } from './HiddenReposModal'
 import { PublishedMcpSection } from './PublishedMcp'
 import { RunStatusBadge } from './RunDrawer'
-import {
-  CiStatusBadge,
-  StackBadge,
-  TechBadge,
-  WorkflowConclusionBadge,
-} from './StatusBadges'
+import { CiStatusBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
 import { WatchStatusPill } from './WatchersView'
 import type { WatchCheckResult } from '../lib/manifest-schema'
 import type { TimeWindow } from '../lib/timeline'
-import type {
-  ActivityEventKind,
-  ActivityItem,
-  ActivitySnapshot,
-  RepoDetail,
-  RepoRecord,
-} from '../lib/types'
+import type { ActivityEventKind, ActivityItem, ActivitySnapshot, RepoDetail, RepoRecord } from '../lib/types'
 import type {
   DepEcosystem,
   DepGroup,
@@ -249,10 +227,7 @@ function RepoActivityTimeline({
     () => buildSubLanes(windowEntries, repo.defaultBranch, repoWorktrees),
     [windowEntries, repo.defaultBranch, repoWorktrees],
   )
-  const windowEvents = useMemo(
-    () => filterItemsInWindow(visibleEvents, win, now),
-    [visibleEvents, win, now],
-  )
+  const windowEvents = useMemo(() => filterItemsInWindow(visibleEvents, win, now), [visibleEvents, win, now])
   const running = useMemo(() => runningNow(repoEvents), [repoEvents])
 
   const highlightIds = useMemo(() => {
@@ -289,10 +264,7 @@ function RepoActivityTimeline({
   const lanesHeight = Math.min(240, Math.max(66, 22 + Math.max(1, subLanes.length) * 22 + 8))
 
   return (
-    <section
-      ref={containerRef}
-      className="overflow-hidden rounded-xl border border-white/8 bg-[#111622]"
-    >
+    <section ref={containerRef} className="overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-white/8 px-3 py-2 text-[11px]">
         <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
@@ -317,9 +289,7 @@ function RepoActivityTimeline({
                 >
                   <span className={cn('h-1.5 w-1.5 animate-pulse rounded-full', markColor(item))} />
                   <span className="max-w-[140px] truncate">{kindLabel(item)}</span>
-                  <span className="font-mono text-[9px] text-amber-300/80">
-                    {formatDuration(now - start)}
-                  </span>
+                  <span className="font-mono text-[9px] text-amber-300/80">{formatDuration(now - start)}</span>
                 </button>
               )
             })}
@@ -431,9 +401,7 @@ function RepoActivityTimeline({
             className="rounded border border-white/10 p-1 text-slate-400 hover:border-white/20 hover:text-white disabled:opacity-50"
             title="Refresh activity feed"
           >
-            <RefreshCw
-              className={cn('h-3 w-3', (isRefreshing || isActivityLoading) && 'animate-spin')}
-            />
+            <RefreshCw className={cn('h-3 w-3', (isRefreshing || isActivityLoading) && 'animate-spin')} />
           </button>
         </div>
       </div>
@@ -488,9 +456,7 @@ function RepoActivityTimeline({
       {showList && (
         <div className="max-h-72 overflow-y-auto border-t border-white/8 bg-[#0d111a]">
           {windowEvents.length === 0 ? (
-            <div className="px-3 py-4 text-center text-[11px] text-slate-500">
-              No events in this time window.
-            </div>
+            <div className="px-3 py-4 text-center text-[11px] text-slate-500">No events in this time window.</div>
           ) : (
             <div className="divide-y divide-white/6">
               {windowEvents.slice(0, 50).map((item) => (
@@ -509,12 +475,7 @@ function RepoActivityTimeline({
       )}
 
       {popover && (
-        <ActivityItemPopover
-          popover={popover}
-          hideRepo
-          onClose={() => setPopover(null)}
-          onOpenRun={onOpenRun}
-        />
+        <ActivityItemPopover popover={popover} hideRepo onClose={() => setPopover(null)} onOpenRun={onOpenRun} />
       )}
     </section>
   )
@@ -557,8 +518,7 @@ export function RepoView({
   }, [repo.key])
 
   const dryRunMutation = useMutation({
-    mutationFn: (vars: { repoKey: string; ecosystem: DepEcosystem }) =>
-      triggerSolverDryRun({ data: vars }),
+    mutationFn: (vars: { repoKey: string; ecosystem: DepEcosystem }) => triggerSolverDryRun({ data: vars }),
     onSuccess: (res) => setDryRunResult(res),
   })
 
@@ -610,8 +570,7 @@ export function RepoView({
   })
 
   const rerunMutation = useMutation({
-    mutationFn: (vars: { repoUrl: string; accountId: string; runId: number }) =>
-      triggerWorkflowRerun({ data: vars }),
+    mutationFn: (vars: { repoUrl: string; accountId: string; runId: number }) => triggerWorkflowRerun({ data: vars }),
     onSuccess: () => {
       setTimeout(() => {
         queryClient.invalidateQueries({ queryKey: ['repo-detail', repo.url] })
@@ -622,20 +581,14 @@ export function RepoView({
 
   const detail = detailQuery.data
 
-  const hasDepsSection = Boolean(
-    depsSummary && (depsSummary.outdated.length > 0 || depsSummary.ecosystems.length > 0),
-  )
+  const hasDepsSection = Boolean(depsSummary && (depsSummary.outdated.length > 0 || depsSummary.ecosystems.length > 0))
   const hasInternalDeps =
     repo.requiredDeps.length > 0 ||
     repo.optionalDeps.length > 0 ||
     repo.usedBy.length > 0 ||
     repo.optionalUsedBy.length > 0
   const hasRightColumn =
-    watchers.length > 0 ||
-    hasDepsSection ||
-    hasInternalDeps ||
-    Boolean(repo.publishedMcp) ||
-    Boolean(repo.agentSetup)
+    watchers.length > 0 || hasDepsSection || hasInternalDeps || Boolean(repo.publishedMcp) || Boolean(repo.agentSetup)
 
   const driftedWatchers = watchers.filter(
     (w) => w.status === 'drifted' || w.status === 'overdue' || w.status === 'error',
@@ -795,19 +748,14 @@ export function RepoView({
                 )}
                 <span className="font-mono text-xs text-slate-400">{repo.fullName}</span>
               </div>
-              {repo.description && (
-                <p className="mt-1 max-w-3xl text-xs text-slate-300">{repo.description}</p>
-              )}
+              {repo.description && <p className="mt-1 max-w-3xl text-xs text-slate-300">{repo.description}</p>}
               {(repo.stacks.length > 0 || repo.topics.length > 0) && (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   {repo.stacks.map((s) => (
                     <StackBadge key={s} stack={s} />
                   ))}
                   {repo.topics.slice(0, 10).map((t) => (
-                    <span
-                      key={t}
-                      className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400"
-                    >
+                    <span key={t} className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-400">
                       #{t}
                     </span>
                   ))}
@@ -1048,9 +996,7 @@ export function RepoView({
               <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
               <span>
                 Failed to load forge detail:{' '}
-                {detailQuery.error instanceof Error
-                  ? detailQuery.error.message
-                  : String(detailQuery.error)}
+                {detailQuery.error instanceof Error ? detailQuery.error.message : String(detailQuery.error)}
               </span>
             </div>
           ) : detail ? (
@@ -1067,8 +1013,7 @@ export function RepoView({
                 ) : (
                   <div className="divide-y divide-white/6">
                     {detail.workflowRuns.map((run) => {
-                      const isFail =
-                        run.conclusion === 'failure' || run.conclusion === 'timed_out'
+                      const isFail = run.conclusion === 'failure' || run.conclusion === 'timed_out'
                       return (
                         <div
                           key={run.id}
@@ -1076,10 +1021,7 @@ export function RepoView({
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <WorkflowConclusionBadge
-                                status={run.status}
-                                conclusion={run.conclusion}
-                              />
+                              <WorkflowConclusionBadge status={run.status} conclusion={run.conclusion} />
                               <a
                                 href={run.url}
                                 target="_blank"
@@ -1088,9 +1030,7 @@ export function RepoView({
                               >
                                 {run.name}
                               </a>
-                              <span className="font-mono text-[10px] text-slate-500">
-                                #{run.runNumber}
-                              </span>
+                              <span className="font-mono text-[10px] text-slate-500">#{run.runNumber}</span>
                               {run.displayTitle && run.displayTitle !== run.name && (
                                 <span className="hidden truncate text-[11px] text-slate-400 sm:inline">
                                   · {run.displayTitle}
@@ -1154,9 +1094,7 @@ export function RepoView({
                         className="flex items-baseline justify-between gap-2 px-3.5 py-1.5 hover:bg-white/[0.03]"
                       >
                         <div className="min-w-0 flex-1 truncate">
-                          <span className="mr-2 font-mono text-[10px] text-amber-300/80">
-                            {c.shortOid}
-                          </span>
+                          <span className="mr-2 font-mono text-[10px] text-amber-300/80">{c.shortOid}</span>
                           <span className="text-slate-200">{c.headline}</span>
                         </div>
                         <span className="shrink-0 font-mono text-[10px] text-slate-500">
@@ -1237,8 +1175,7 @@ export function RepoView({
                             (run) =>
                               run.watcherId &&
                               (run.watcherId.toLowerCase() === w.id.toLowerCase() ||
-                                `${run.repoKey}::${run.watcherId}`.toLowerCase() ===
-                                  w.id.toLowerCase()),
+                                `${run.repoKey}::${run.watcherId}`.toLowerCase() === w.id.toLowerCase()),
                           )
                           if (!r) return null
                           return (
@@ -1293,9 +1230,7 @@ export function RepoView({
                   <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
                     <Package className="h-3.5 w-3.5" />
                     Outdated Direct Deps ({depsSummary.outdatedCount}/{depsSummary.totalDirect}
-                    {depsSummary.unchecked.length > 0 &&
-                      `, ${depsSummary.unchecked.length} not checked`}
-                    )
+                    {depsSummary.unchecked.length > 0 && `, ${depsSummary.unchecked.length} not checked`})
                   </h3>
                   {!isServerMirror && (
                     <div className="flex flex-wrap items-center gap-1">
@@ -1310,13 +1245,10 @@ export function RepoView({
                             <button
                               type="button"
                               disabled={dryRunMutation.isPending || depUpdateMutation.isPending}
-                              onClick={() =>
-                                dryRunMutation.mutate({ repoKey: repo.key, ecosystem: eco })
-                              }
+                              onClick={() => dryRunMutation.mutate({ repoKey: repo.key, ecosystem: eco })}
                               className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200 disabled:opacity-50"
                             >
-                              {dryRunMutation.isPending &&
-                              dryRunMutation.variables?.ecosystem === eco ? (
+                              {dryRunMutation.isPending && dryRunMutation.variables?.ecosystem === eco ? (
                                 <RefreshCw className="h-2.5 w-2.5 animate-spin" />
                               ) : (
                                 <Play className="h-2.5 w-2.5" />
@@ -1363,12 +1295,8 @@ export function RepoView({
                           depUpdateResult.ok ? 'text-emerald-300' : 'text-rose-300',
                         )}
                       >
-                        {depUpdateResult.ok ? (
-                          <CheckCircle2 className="h-3 w-3" />
-                        ) : (
-                          <XCircle className="h-3 w-3" />
-                        )}
-                        $ {depUpdateResult.cmd} ({depUpdateResult.durationMs}ms)
+                        {depUpdateResult.ok ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}${' '}
+                        {depUpdateResult.cmd} ({depUpdateResult.durationMs}ms)
                       </span>
                       <button
                         type="button"
@@ -1388,8 +1316,7 @@ export function RepoView({
                   <div className="border-b border-white/8 bg-[#0b0e14] p-3">
                     <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-slate-400">
                       <span>
-                        $ {dryRunResult.cmd} ({dryRunResult.durationMs}ms · exit{' '}
-                        {dryRunResult.exitCode})
+                        $ {dryRunResult.cmd} ({dryRunResult.durationMs}ms · exit {dryRunResult.exitCode})
                       </span>
                       <button
                         type="button"
@@ -1415,8 +1342,7 @@ export function RepoView({
                   <>
                     <div className="divide-y divide-white/6">
                       {visibleOutdatedDeps.map((d) => {
-                        const canBump =
-                          d.constrained && !(d.ecosystem === 'pypi' && d.group === 'optional')
+                        const canBump = d.constrained && !(d.ecosystem === 'pypi' && d.group === 'optional')
                         const isUpdatingThis =
                           depUpdateMutation.isPending &&
                           depUpdateMutation.variables?.packageName === d.name &&
@@ -1436,9 +1362,7 @@ export function RepoView({
                                 >
                                   {d.name}
                                 </a>
-                                <span className="font-mono text-[9px] text-slate-500">
-                                  {d.group}
-                                </span>
+                                <span className="font-mono text-[9px] text-slate-500">{d.group}</span>
                               </div>
                               <div className="flex items-center gap-1 font-mono text-[10px]">
                                 <span className="text-slate-400">{d.locked}</span>
@@ -1498,9 +1422,7 @@ export function RepoView({
                         className="flex w-full items-center justify-center gap-1 border-t border-white/6 py-1.5 font-mono text-[10px] text-slate-400 hover:bg-white/[0.03] hover:text-sky-300"
                       >
                         <ChevronDown className={cn('h-3 w-3 transition', showAllDeps && 'rotate-180')} />
-                        {showAllDeps
-                          ? 'Show fewer'
-                          : `Show all ${depsSummary.outdated.length} outdated deps`}
+                        {showAllDeps ? 'Show fewer' : `Show all ${depsSummary.outdated.length} outdated deps`}
                       </button>
                     )}
                   </>
@@ -1550,12 +1472,8 @@ export function RepoView({
                 )}
                 {(repo.optionalDeps.length > 0 || repo.optionalUsedBy.length > 0) && (
                   <div className="text-[10px] text-slate-500">
-                    {repo.optionalDeps.length > 0 && (
-                      <div>Optional deps: {repo.optionalDeps.join(', ')}</div>
-                    )}
-                    {repo.optionalUsedBy.length > 0 && (
-                      <div>Optional users: {repo.optionalUsedBy.join(', ')}</div>
-                    )}
+                    {repo.optionalDeps.length > 0 && <div>Optional deps: {repo.optionalDeps.join(', ')}</div>}
+                    {repo.optionalUsedBy.length > 0 && <div>Optional users: {repo.optionalUsedBy.join(', ')}</div>}
                   </div>
                 )}
               </section>

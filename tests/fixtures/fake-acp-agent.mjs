@@ -26,10 +26,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     send({ id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1.2.3' }, agentCapabilities } })
   } else if (method === 'session/new') {
     cwd = params.cwd
-    fs.writeFileSync(path.join(cwd, 'session.json'), JSON.stringify({ params, key: process.env.ANTHROPIC_API_KEY ?? null }))
+    fs.writeFileSync(
+      path.join(cwd, 'session.json'),
+      JSON.stringify({ params, key: process.env.ANTHROPIC_API_KEY ?? null }),
+    )
     send({ id, result: { sessionId: 's' } })
   } else if (method === 'session/cancel') {
-    if (hanging !== undefined) send({ id: hanging, result: { stopReason: 'cancelled', usage: { totalTokens: 5, inputTokens: 5, outputTokens: 0 } } })
+    if (hanging !== undefined)
+      send({
+        id: hanging,
+        result: { stopReason: 'cancelled', usage: { totalTokens: 5, inputTokens: 5, outputTokens: 0 } },
+      })
   } else if (method === 'session/prompt') {
     const text = params.prompt.map((b) => b.text ?? '').join('')
     if (text.startsWith('You judge') || judgeMode) {
@@ -51,9 +58,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     if (text === 'per-call' || text === 'total-only') {
       // ACP token usage: one update per model call, `inputTokens` with the cached ones in it
-      const usage = text === 'per-call'
-        ? { totalTokens: 107, inputTokens: 100, outputTokens: 7, cachedReadTokens: 60, cachedWriteTokens: 30 }
-        : { totalTokens: 107 }
+      const usage =
+        text === 'per-call'
+          ? { totalTokens: 107, inputTokens: 100, outputTokens: 7, cachedReadTokens: 60, cachedWriteTokens: 30 }
+          : { totalTokens: 107 }
       update({ sessionUpdate: 'token_usage', usage, model: 'fake-1' })
       update({ sessionUpdate: 'token_usage', usage, model: 'fake-1' })
       update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `did ${text}` } })
@@ -112,7 +120,9 @@ function judge(id, text, images) {
               : 'good'
   judgeScale ??= scaleOf(text)
   const retry = text.includes("can't be used")
-  const letters = [...new Set([...fs.readdirSync(cwd)].filter((f) => /^run-[A-H]$/.test(f)).map((f) => f.slice(4)))].sort()
+  const letters = [
+    ...new Set([...fs.readdirSync(cwd)].filter((f) => /^run-[A-H]$/.test(f)).map((f) => f.slice(4))),
+  ].sort()
   const value = (l) => {
     try {
       return fs.readFileSync(path.join(cwd, `run-${l}`, 'final.txt'), 'utf8').trim()
@@ -121,12 +131,20 @@ function judge(id, text, images) {
     }
   }
   const ranking = [...letters].sort((a, b) => (value(a) < value(b) ? 1 : value(a) > value(b) ? -1 : 0))
-  const reasons = Object.fromEntries(letters.map((l) => [l, `value ${value(l)}; images ${images}; summary ${fs.existsSync(path.join(cwd, `run-${l}`, 'summary.md'))}`]))
+  const reasons = Object.fromEntries(
+    letters.map((l) => [
+      l,
+      `value ${value(l)}; images ${images}; summary ${fs.existsSync(path.join(cwd, `run-${l}`, 'summary.md'))}`,
+    ]),
+  )
   const points = Object.fromEntries(
     ranking.map((l, p) => [
       l,
       Object.fromEntries(
-        judgeScale.map((c) => [c.id, c.levels[Math.round(((ranking.length - 1 - p) / Math.max(1, ranking.length - 1)) * (c.levels.length - 1))]]),
+        judgeScale.map((c) => [
+          c.id,
+          c.levels[Math.round(((ranking.length - 1 - p) / Math.max(1, ranking.length - 1)) * (c.levels.length - 1))],
+        ]),
       ),
     ]),
   )

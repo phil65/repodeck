@@ -54,12 +54,20 @@ function isSnapshot(raw: unknown): raw is EvalSyncSnapshot {
     Array.isArray(r.tasks) &&
     r.tasks.every((t) => isObject(t) && typeof t.id === 'string') &&
     Array.isArray(r.servers) &&
-    r.servers.every((v) => isObject(v) && typeof v.id === 'string' && Array.isArray(v.tools) && Array.isArray(v.toolsHashes)) &&
+    r.servers.every(
+      (v) => isObject(v) && typeof v.id === 'string' && Array.isArray(v.tools) && Array.isArray(v.toolsHashes),
+    ) &&
     Array.isArray(r.variants) &&
     r.variants.every((v) => isObject(v) && typeof v.id === 'string') &&
     Array.isArray(r.runs) &&
     r.runs.every(
-      (x) => isObject(x) && typeof x.taskId === 'string' && typeof x.serverId === 'string' && typeof x.variantId === 'string' && typeof x.repeat === 'number' && typeof x.state === 'string',
+      (x) =>
+        isObject(x) &&
+        typeof x.taskId === 'string' &&
+        typeof x.serverId === 'string' &&
+        typeof x.variantId === 'string' &&
+        typeof x.repeat === 'number' &&
+        typeof x.state === 'string',
     ) &&
     isObject(s.prompts) &&
     isObject(s.judging)
@@ -102,7 +110,9 @@ async function findSnapshots(): Promise<Found[]> {
   // Experiments removed by a sync leave the cache too
   for (const file of cache.keys()) if (!seen.has(file)) cache.delete(file)
   // Directory order is the file system's: by repo and file, as a local RepoDeck lists them
-  return out.sort((a, b) => a.snapshot.repoKey.localeCompare(b.snapshot.repoKey) || a.snapshot.file.localeCompare(b.snapshot.file))
+  return out.sort(
+    (a, b) => a.snapshot.repoKey.localeCompare(b.snapshot.repoKey) || a.snapshot.file.localeCompare(b.snapshot.file),
+  )
 }
 
 async function findSnapshot(repoKey: string, file: string): Promise<Found> {
@@ -112,7 +122,12 @@ async function findSnapshot(repoKey: string, file: string): Promise<Found> {
 }
 
 export async function listSyncedExperiments(): Promise<EvalExperimentRef[]> {
-  return (await findSnapshots()).map(({ snapshot: s }) => ({ ...s.results.ref, repoKey: s.repoKey, file: s.file, syncedAt: s.syncedAt }))
+  return (await findSnapshots()).map(({ snapshot: s }) => ({
+    ...s.results.ref,
+    repoKey: s.repoKey,
+    file: s.file,
+    syncedAt: s.syncedAt,
+  }))
 }
 
 function resultsOf(s: EvalSyncSnapshot): EvalExperimentResults {
@@ -139,7 +154,12 @@ export async function getSyncedOverview(): Promise<EvalOverviewEntry[]> {
 async function runFolder(found: Found, key: SyncRunKey): Promise<{ dir: string; rel: string }> {
   const rel = syncRunPath(key)
   const listed = found.snapshot.results.runs.some(
-    (r) => r.taskId === key.taskId && r.serverId === key.serverId && r.variantId === key.variantId && r.repeat === key.repeat && r.state !== 'missing',
+    (r) =>
+      r.taskId === key.taskId &&
+      r.serverId === key.serverId &&
+      r.variantId === key.variantId &&
+      r.repeat === key.repeat &&
+      r.state !== 'missing',
   )
   if (!rel || !listed) throw new Error('No such run in this experiment')
   const base = path.join(found.dir, RUNS_DIR)
@@ -163,7 +183,12 @@ export async function getSyncedRunDetail(repoKey: string, file: string, key: Syn
   const rawRun = await readJson(path.join(dir, 'run.json')).catch(() => null)
   const parsed = rawRun ? evalRunSchema.safeParse(rawRun) : null
   const run = parsed?.success ? parsed.data : null
-  const judging = found.snapshot.judging[rel] ?? { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: null }
+  const judging = found.snapshot.judging[rel] ?? {
+    judgments: [],
+    judgeScore: null,
+    judgeScale: null,
+    judgeProblem: null,
+  }
   return {
     digest,
     run: run ? browserRun(run) : null,
@@ -173,7 +198,12 @@ export async function getSyncedRunDetail(repoKey: string, file: string, key: Syn
 }
 
 /** An artifact of a synced run: a name its digest lists, a plain file in its `artifacts/`. */
-export async function getSyncedArtifact(repoKey: string, file: string, key: SyncRunKey, name: string): Promise<EvalArtifactFile | null> {
+export async function getSyncedArtifact(
+  repoKey: string,
+  file: string,
+  key: SyncRunKey,
+  name: string,
+): Promise<EvalArtifactFile | null> {
   if (!isArtifactName(name)) return null
   const found = await findSnapshot(repoKey, file)
   const { dir } = await runFolder(found, key)

@@ -4,12 +4,7 @@ import { collectDashboardSnapshot } from './collector'
 import { getGithubToken } from './github'
 import { loadAgentRuns } from './runners'
 import { runPool } from './workspace'
-import type {
-  ActivityCommitItem,
-  ActivityItem,
-  ActivitySnapshot,
-  RepoRecord,
-} from '../lib/types'
+import type { ActivityCommitItem, ActivityItem, ActivitySnapshot, RepoRecord } from '../lib/types'
 
 const EVENTS_TTL_MS = 3 * 60 * 1000 // 3 minutes
 const ZERO_SHA = '0000000000000000000000000000000000000000'
@@ -177,7 +172,17 @@ const ACTIVE_CI_STATUSES = new Set([
   'scheduled',
   'blocked',
 ])
-const QUEUED_CI_STATUSES = new Set(['queued', 'waiting', 'requested', 'pending', 'created', 'preparing', 'waiting_for_resource', 'scheduled', 'blocked'])
+const QUEUED_CI_STATUSES = new Set([
+  'queued',
+  'waiting',
+  'requested',
+  'pending',
+  'created',
+  'preparing',
+  'waiting_for_resource',
+  'scheduled',
+  'blocked',
+])
 
 /** Tone, status and duration of a CI run from its status/conclusion and times. */
 export function ciRunTiming(input: {
@@ -253,17 +258,11 @@ function normalizeGithubEvent(
         commits[0]?.message ??
         (headSha &&
         matchedRepo?.headCommit &&
-        (matchedRepo.headCommit.oid === headSha ||
-          headSha.startsWith(matchedRepo.headCommit.shortOid))
+        (matchedRepo.headCommit.oid === headSha || headSha.startsWith(matchedRepo.headCommit.shortOid))
           ? matchedRepo.headCommit.headline
           : undefined)
-      const action =
-        count > 0
-          ? `pushed ${count} commit${count === 1 ? '' : 's'}`
-          : 'pushed commits'
-      const title =
-        firstMsg ??
-        (headSha ? `Updated ${ref} to ${headSha.slice(0, 7)}` : `Pushed to ${ref}`)
+      const action = count > 0 ? `pushed ${count} commit${count === 1 ? '' : 's'}` : 'pushed commits'
+      const title = firstMsg ?? (headSha ? `Updated ${ref} to ${headSha.slice(0, 7)}` : `Pushed to ${ref}`)
 
       return {
         id: `gh:${ev.id}`,
@@ -395,11 +394,7 @@ function normalizeGithubEvent(
       if (!pr?.number) return null
       const state = String(review?.state || 'reviewed').toLowerCase()
       const verb =
-        state === 'approved'
-          ? 'approved'
-          : state === 'changes_requested'
-            ? 'requested changes on'
-            : 'reviewed'
+        state === 'approved' ? 'approved' : state === 'changes_requested' ? 'requested changes on' : 'reviewed'
       return {
         id: `gh:${ev.id}`,
         kind: 'comment',
@@ -413,12 +408,7 @@ function normalizeGithubEvent(
         title: pr.title || `PR #${pr.number}`,
         subtitle: review?.body ? String(review.body).replace(/\s+/g, ' ').trim().slice(0, 140) : null,
         url: review?.html_url || pr.html_url || `${repoHtmlUrl}/pull/${pr.number}`,
-        tone:
-          state === 'approved'
-            ? 'success'
-            : state === 'changes_requested'
-              ? 'danger'
-              : 'neutral',
+        tone: state === 'approved' ? 'success' : state === 'changes_requested' ? 'danger' : 'neutral',
         source: 'github_events',
       }
     }
@@ -438,9 +428,7 @@ function normalizeGithubEvent(
         isBot,
         action: `review comment on PR #${pr.number}`,
         title: pr.title || `PR #${pr.number}`,
-        subtitle: comment?.body
-          ? String(comment.body).replace(/\s+/g, ' ').trim().slice(0, 140)
-          : null,
+        subtitle: comment?.body ? String(comment.body).replace(/\s+/g, ' ').trim().slice(0, 140) : null,
         url: comment?.html_url || pr.html_url || `${repoHtmlUrl}/pull/${pr.number}`,
         ref: comment?.path ?? null,
         tone: 'neutral',
@@ -537,9 +525,7 @@ function normalizeGithubEvent(
   }
 }
 
-export async function collectActivitySnapshot(opts?: {
-  force?: boolean
-}): Promise<ActivitySnapshot> {
+export async function collectActivitySnapshot(opts?: { force?: boolean }): Promise<ActivitySnapshot> {
   const force = opts?.force ?? false
 
   const [dashboard, accounts, agentRuns] = await Promise.all([
@@ -833,9 +819,7 @@ export async function collectActivitySnapshot(opts?: {
       repoKey: run.repoKey,
       repoFullName: run.repoFullName || matched?.fullName || run.repoKey,
       accountId: matched?.accountId ?? null,
-      actor: run.t3EnvironmentLabel
-        ? `${run.runnerLabel} (${run.t3EnvironmentLabel})`
-        : run.runnerLabel,
+      actor: run.t3EnvironmentLabel ? `${run.runnerLabel} (${run.t3EnvironmentLabel})` : run.runnerLabel,
       isBot: false,
       action: `${run.runnerKind.toUpperCase()} run · ${run.status}`,
       title: run.title,

@@ -12,7 +12,13 @@ import {
   planBatches,
   seedOf,
 } from '../src/lib/eval-judge'
-import { type EvalDigest, type EvalScaleCriterion, evalTaskSchema, type JudgeBatch, judgmentsSchema } from '../src/lib/eval-schema'
+import {
+  type EvalDigest,
+  type EvalScaleCriterion,
+  evalTaskSchema,
+  type JudgeBatch,
+  judgmentsSchema,
+} from '../src/lib/eval-schema'
 import { compactCandidates, compactRuns, runExperiment } from '../src/server/evals/run'
 import {
   fitScores,
@@ -43,7 +49,7 @@ describe('batches', () => {
     expect(new Set(pairs).size).toBe(pairs.length)
     // One linked group: the rankings say how every run stands against every other
     const group = new Set([runs[0]])
-    for (let changed = true; changed; ) {
+    for (let changed = true; changed;) {
       changed = false
       for (const b of batches) {
         if (b.some((r) => group.has(r)) && b.some((r) => !group.has(r))) {
@@ -87,7 +93,9 @@ describe('answers', () => {
       ranking: ['B', 'A'],
       reasons: { A: 'x', B: 'y' },
     })
-    expect(checkAnswer({ ranking: ['A', 'A'] }, ['A', 'B'])).toMatchObject({ error: expect.stringContaining('more than once') })
+    expect(checkAnswer({ ranking: ['A', 'A'] }, ['A', 'B'])).toMatchObject({
+      error: expect.stringContaining('more than once'),
+    })
     expect(checkAnswer({ ranking: ['A'] }, ['A', 'B'])).toMatchObject({ error: expect.stringContaining('misses B') })
     expect(checkAnswer({ ranking: ['A', 'C'] }, ['A', 'B'])).toMatchObject({ error: expect.stringContaining('"C"') })
     expect(checkAnswer('A > B', ['A', 'B'])).toHaveProperty('error')
@@ -95,28 +103,58 @@ describe('answers', () => {
 
   test('JSON in a text answer', () => {
     expect(answerFromText('So:\n```json\n{"ranking": ["A","B"]}\n```')).toEqual({ ranking: ['A', 'B'] })
-    expect(answerFromText('the result {"ranking": ["B","A"], "reasons": {"A": "{x}"}} done')).toEqual({ ranking: ['B', 'A'], reasons: { A: '{x}' } })
+    expect(answerFromText('the result {"ranking": ["B","A"], "reasons": {"A": "{x}"}} done')).toEqual({
+      ranking: ['B', 'A'],
+      reasons: { A: '{x}' },
+    })
     expect(answerFromText('no json here')).toBeNull()
     // Braces after the answer, an upper-case fence
-    expect(answerFromText('{"ranking": ["B","A"], "reasons": {"B": "x"}} note: {foo} and {bar}')).toEqual({ ranking: ['B', 'A'], reasons: { B: 'x' } })
+    expect(answerFromText('{"ranking": ["B","A"], "reasons": {"B": "x"}} note: {foo} and {bar}')).toEqual({
+      ranking: ['B', 'A'],
+      reasons: { B: 'x' },
+    })
     expect(answerFromText('```JSON\n{"ranking": ["A"]}\n```')).toEqual({ ranking: ['A'] })
-    expect(answerFromText('{"ranking": ["A"], "reasons": {"A": "a } in a string"}}')).toEqual({ ranking: ['A'], reasons: { A: 'a } in a string' } })
+    expect(answerFromText('{"ranking": ["A"], "reasons": {"A": "a } in a string"}}')).toEqual({
+      ranking: ['A'],
+      reasons: { A: 'a } in a string' },
+    })
   })
 })
 
 test('an input named summary.md clashes with the run summary', () => {
-  const base = { task_id: 't', description: 'd', initial_prompt: 'p', success_criteria: [{ type: 'run_command', command: 'true', description: 'x' }] }
+  const base = {
+    task_id: 't',
+    description: 'd',
+    initial_prompt: 'p',
+    success_criteria: [{ type: 'run_command', command: 'true', description: 'x' }],
+  }
   expect(evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', inputs: ['summary.md'] } }).success).toBe(false)
-  expect(evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', inputs: ['summary.md'], include_summary: false } }).success).toBe(true)
+  expect(
+    evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', inputs: ['summary.md'], include_summary: false } })
+      .success,
+  ).toBe(true)
 })
 
 const SCALE: EvalScaleCriterion[] = [
-  { id: 'mechanism', label: 'Mechanism', levels: { '1': 'nothing moves', '3': "it moves but isn't plausibly connected", '5': 'a convincing drive chain with bearings' } },
+  {
+    id: 'mechanism',
+    label: 'Mechanism',
+    levels: {
+      '1': 'nothing moves',
+      '3': "it moves but isn't plausibly connected",
+      '5': 'a convincing drive chain with bearings',
+    },
+  },
   { id: 'looks', label: 'Looks', levels: { '0': 'ugly', '1': 'fine', '2': 'beautiful' } },
 ]
 
 describe('points scale', () => {
-  const base = { task_id: 't', description: 'd', initial_prompt: 'p', success_criteria: [{ type: 'run_command', command: 'true', description: 'x' }] }
+  const base = {
+    task_id: 't',
+    description: 'd',
+    initial_prompt: 'p',
+    success_criteria: [{ type: 'run_command', command: 'true', description: 'x' }],
+  }
   const parse = (scale: unknown) => evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', scale } })
 
   test('config: criteria with integer levels, at least 2, unique ids', () => {
@@ -136,11 +174,14 @@ describe('points scale', () => {
     expect(rubricHash(judge)).toBe(hashOf('r', ['a.png'], true))
     const scaled = rubricHash({ ...judge, scale: SCALE })
     expect(scaled).not.toBe(rubricHash(judge))
-    expect(rubricHash({ ...judge, scale: [SCALE[0]!, { ...SCALE[1]!, levels: { ...SCALE[1]!.levels, '2': 'stunning' } }] })).not.toBe(scaled)
+    expect(
+      rubricHash({ ...judge, scale: [SCALE[0]!, { ...SCALE[1]!, levels: { ...SCALE[1]!.levels, '2': 'stunning' } }] }),
+    ).not.toBe(scaled)
   })
 
   test('optional inputs: validated, in the hash only when set, named in the prompt', () => {
-    const parse = (judge: Record<string, unknown>) => evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', ...judge } })
+    const parse = (judge: Record<string, unknown>) =>
+      evalTaskSchema.safeParse({ ...base, judge: { rubric: 'r', ...judge } })
     expect(parse({ inputs: ['a.png'], optional_inputs: ['a.png'] }).success).toBe(false)
     expect(parse({ optional_inputs: ['summary.md'] }).success).toBe(false)
     const judge = evalTaskSchema.parse({ ...base, judge: { rubric: 'r', inputs: ['a.png'] } }).judge!
@@ -148,38 +189,71 @@ describe('points scale', () => {
     const withInside = { ...judge, optional_inputs: ['inside.png'] }
     expect(rubricHash(withInside)).not.toBe(rubricHash(judge))
     expect(rubricHash({ ...withInside, scale: SCALE })).not.toBe(rubricHash({ ...judge, scale: SCALE }))
-    const task = evalTaskSchema.parse({ ...base, judge: { rubric: 'r', inputs: ['a.png'], optional_inputs: ['inside.png'] } })
-    const prompt = judgePrompt({ task, dir: '/x', promptHash: '', checkHash: '' } as LoadedTask, task.judge!, ['A', 'B'], '/w')
+    const task = evalTaskSchema.parse({
+      ...base,
+      judge: { rubric: 'r', inputs: ['a.png'], optional_inputs: ['inside.png'] },
+    })
+    const prompt = judgePrompt(
+      { task, dir: '/x', promptHash: '', checkHash: '' } as LoadedTask,
+      task.judge!,
+      ['A', 'B'],
+      '/w',
+    )
     expect(prompt).toContain('Some also have inside.png')
   })
 
   test('the prompt shows the scale and asks for points', () => {
     const task = evalTaskSchema.parse({ ...base, judge: { rubric: 'Better gears.', scale: SCALE } })
-    const prompt = judgePrompt({ task, dir: '/x', promptHash: '', checkHash: '' } as LoadedTask, task.judge!, ['A', 'B'], '/w')
+    const prompt = judgePrompt(
+      { task, dir: '/x', promptHash: '', checkHash: '' } as LoadedTask,
+      task.judge!,
+      ['A', 'B'],
+      '/w',
+    )
     expect(prompt).toContain('## Points on a fixed scale')
     expect(prompt).toContain('### mechanism: Mechanism')
-    expect(prompt).toContain('- 3: it moves but isn\'t plausibly connected')
+    expect(prompt).toContain("- 3: it moves but isn't plausibly connected")
     expect(prompt).toContain('- 0: ugly')
     expect(prompt).toContain('"points"')
     expect(prompt).toContain('"mechanism": 3')
     const plain = { ...task.judge!, scale: undefined }
-    expect(judgePrompt({ task, dir: '/x', promptHash: '', checkHash: '' } as LoadedTask, plain, ['A', 'B'], '/w')).not.toContain('points')
+    expect(
+      judgePrompt({ task, dir: '/x', promptHash: '', checkHash: '' } as LoadedTask, plain, ['A', 'B'], '/w'),
+    ).not.toContain('points')
   })
 
   test('answers: every run, every criterion, a defined level', () => {
-    const ok = { ranking: ['A', 'B'], reasons: {}, points: { A: { mechanism: 5, looks: '2' }, 'run-B': { mechanism: 1, looks: 0 } } }
-    expect(checkAnswer(ok, ['A', 'B'], SCALE)).toEqual({ ranking: ['A', 'B'], reasons: {}, points: { A: { mechanism: 5, looks: 2 }, B: { mechanism: 1, looks: 0 } } })
+    const ok = {
+      ranking: ['A', 'B'],
+      reasons: {},
+      points: { A: { mechanism: 5, looks: '2' }, 'run-B': { mechanism: 1, looks: 0 } },
+    }
+    expect(checkAnswer(ok, ['A', 'B'], SCALE)).toEqual({
+      ranking: ['A', 'B'],
+      reasons: {},
+      points: { A: { mechanism: 5, looks: 2 }, B: { mechanism: 1, looks: 0 } },
+    })
     // Without a scale points are ignored
     expect(checkAnswer(ok, ['A', 'B'])).toEqual({ ranking: ['A', 'B'], reasons: {} })
-    expect(checkAnswer({ ranking: ['A', 'B'] }, ['A', 'B'], SCALE)).toMatchObject({ error: expect.stringContaining('"points" is missing') })
-    expect(checkAnswer({ ...ok, points: { A: ok.points.A } }, ['A', 'B'], SCALE)).toMatchObject({ error: expect.stringContaining('misses B') })
-    expect(checkAnswer({ ...ok, points: { A: { mechanism: 5 }, B: ok.points['run-B'] } }, ['A', 'B'], SCALE)).toMatchObject({
+    expect(checkAnswer({ ranking: ['A', 'B'] }, ['A', 'B'], SCALE)).toMatchObject({
+      error: expect.stringContaining('"points" is missing'),
+    })
+    expect(checkAnswer({ ...ok, points: { A: ok.points.A } }, ['A', 'B'], SCALE)).toMatchObject({
+      error: expect.stringContaining('misses B'),
+    })
+    expect(
+      checkAnswer({ ...ok, points: { A: { mechanism: 5 }, B: ok.points['run-B'] } }, ['A', 'B'], SCALE),
+    ).toMatchObject({
       error: expect.stringContaining('A has no "looks"'),
     })
-    expect(checkAnswer({ ...ok, points: { A: { mechanism: 4, looks: 1 }, B: ok.points['run-B'] } }, ['A', 'B'], SCALE)).toMatchObject({
+    expect(
+      checkAnswer({ ...ok, points: { A: { mechanism: 4, looks: 1 }, B: ok.points['run-B'] } }, ['A', 'B'], SCALE),
+    ).toMatchObject({
       error: expect.stringContaining('"mechanism" is 4, not one of 1, 3, 5'),
     })
-    expect(checkAnswer({ ...ok, points: { A: { mechanism: 'high', looks: 1 }, B: 3 } }, ['A', 'B'], SCALE)).toMatchObject({
+    expect(
+      checkAnswer({ ...ok, points: { A: { mechanism: 'high', looks: 1 }, B: 3 } }, ['A', 'B'], SCALE),
+    ).toMatchObject({
       error: expect.stringMatching(/"high".*B is not an object/),
     })
   })
@@ -218,13 +292,25 @@ describe('points scale', () => {
       cost_usd: null,
     })
     const scores = fitScores(
-      [batch('b1', ['A', 'B'], { A: { mechanism: 5, looks: 2 }, B: { mechanism: 1, looks: 0 } }), batch('b2', ['B', 'A'], { A: { mechanism: 3, looks: 2 }, B: { mechanism: 3, looks: 1 } })],
+      [
+        batch('b1', ['A', 'B'], { A: { mechanism: 5, looks: 2 }, B: { mechanism: 1, looks: 0 } }),
+        batch('b2', ['B', 'A'], { A: { mechanism: 3, looks: 2 }, B: { mechanism: 3, looks: 1 } }),
+      ],
       SCALE,
     )
-    expect(scores['x/a/1']!.points).toEqual({ criteria: { mechanism: { mean: 4, n: 2 }, looks: { mean: 2, n: 2 } }, total: 87.5 })
+    expect(scores['x/a/1']!.points).toEqual({
+      criteria: { mechanism: { mean: 4, n: 2 }, looks: { mean: 2, n: 2 } },
+      total: 87.5,
+    })
     expect(scores['y/a/1']!.points!.criteria.mechanism).toEqual({ mean: 2, n: 2 })
 
-    const old = { format: 1, task_id: 't', batches: [batch('b1', ['A', 'B'])], scores: { 'x/a/1': { score: 0.3, rank: 1, wins: 1, comparisons: 1, batches: 1 } }, fitted_at: null }
+    const old = {
+      format: 1,
+      task_id: 't',
+      batches: [batch('b1', ['A', 'B'])],
+      scores: { 'x/a/1': { score: 0.3, rank: 1, wins: 1, comparisons: 1, batches: 1 } },
+      fitted_at: null,
+    }
     const parsed = judgmentsSchema.parse(JSON.parse(JSON.stringify(old)))
     expect(parsed.batches[0]!.points).toBeUndefined()
     expect(parsed.scores['x/a/1']!.points).toBeUndefined()
@@ -304,7 +390,8 @@ test("a run's summary for the judge names no server, agent, model or version", (
   expect(text).toContain('- failed: ratio: off by 2 %')
   expect(text).toContain('and 1 more failed')
   expect(text).toContain('2. build: failed: [VALIDATION_ERROR] bad step')
-  for (const secret of ['srv', '0.34.0', 'haiku', 'claude', 'formcad', 'exp-secret', '9.9.9']) expect(text).not.toContain(secret)
+  for (const secret of ['srv', '0.34.0', 'haiku', 'claude', 'formcad', 'exp-secret', '9.9.9'])
+    expect(text).not.toContain(secret)
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -318,7 +405,8 @@ const SERVER = { command: process.execPath, args: [path.join(FIXTURES, 'fake-mcp
 const AGENT = { type: 'acp', command: process.execPath, args: [path.join(FIXTURES, 'fake-acp-agent.mjs')] }
 // final.txt says which run it is: `new-2`; the fake judge ranks by it, highest first (old-2 > old-1 > new-2 > new-1)
 const POST_RUN = {
-  command: 'd=$(dirname "$EVAL_ARTIFACTS"); r=$(basename "$d"); s=$(basename "$(dirname "$(dirname "$d")")"); echo "$s-$r" > "$EVAL_ARTIFACTS/final.txt"',
+  command:
+    'd=$(dirname "$EVAL_ARTIFACTS"); r=$(basename "$d"); s=$(basename "$(dirname "$(dirname "$d")")"); echo "$s-$r" > "$EVAL_ARTIFACTS/final.txt"',
   description: 'final',
 }
 
@@ -333,7 +421,15 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true })
 })
 
-async function write(options: { rubric?: string; repeats?: number; judge?: Record<string, unknown>; inputs?: string[]; scale?: unknown } = {}) {
+async function write(
+  options: {
+    rubric?: string
+    repeats?: number
+    judge?: Record<string, unknown>
+    inputs?: string[]
+    scale?: unknown
+  } = {},
+) {
   if (options.repeats === 1) options.judge = { rounds: 1, ...options.judge }
   await fs.mkdir(path.join(dir, 't'), { recursive: true })
   await fs.writeFile(
@@ -344,7 +440,11 @@ async function write(options: { rubric?: string; repeats?: number; judge?: Recor
       initial_prompt: 'one',
       success_criteria: [{ type: 'run_command', command: 'true', description: 'ok' }],
       post_run: [POST_RUN],
-      judge: { rubric: options.rubric ?? 'Higher is better.', inputs: options.inputs ?? ['final.txt'], ...(options.scale ? { scale: options.scale } : {}) },
+      judge: {
+        rubric: options.rubric ?? 'Higher is better.',
+        inputs: options.inputs ?? ['final.txt'],
+        ...(options.scale ? { scale: options.scale } : {}),
+      },
     }),
   )
   await fs.writeFile(
@@ -407,7 +507,10 @@ describe('judge', () => {
   test('a missing optional input does not keep a run from being judged', async () => {
     await write({ repeats: 1, judge: { rounds: 1 } })
     const taskFile = path.join(dir, 't', 'task.yaml')
-    await fs.writeFile(taskFile, (await fs.readFile(taskFile, 'utf8')).replace('inputs:', 'optional_inputs:\n    - inside.png\n  inputs:'))
+    await fs.writeFile(
+      taskFile,
+      (await fs.readFile(taskFile, 'utf8')).replace('inputs:', 'optional_inputs:\n    - inside.png\n  inputs:'),
+    )
     await runExperiment(await planExperiment(file))
     const plan = await planExperiment(file)
     await runJudging(plan)
@@ -456,12 +559,19 @@ describe('judge', () => {
     await write({ repeats: 1, inputs: ['final.txt'], judge: { agent: { ...AGENT, env: { FAKE_IMAGES: '1' } } } })
     await runExperiment(await planExperiment(file))
     // A png for one run only: the other is skipped
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    )
     await fs.writeFile(path.join(dir, 'results/e/t/new/a/1/artifacts/final.png'), png)
     let plan = await planExperiment(file)
     const { recordArtifacts } = await import('../src/server/evals/digest')
     await recordArtifacts(path.join(dir, 'results/e/t/new/a/1'), null)
-    await write({ repeats: 1, inputs: ['final.txt', 'final.png'], judge: { agent: { ...AGENT, env: { FAKE_IMAGES: '1' } } } })
+    await write({
+      repeats: 1,
+      inputs: ['final.txt', 'final.png'],
+      judge: { agent: { ...AGENT, env: { FAKE_IMAGES: '1' } } },
+    })
     plan = await planExperiment(file)
     const [t] = await judgePlan(plan, (await judgeSetup(plan))!)
     expect(t!.skipped).toEqual([{ key: 'old/a/1', why: 'no final.png' }])
@@ -509,7 +619,10 @@ describe('judge', () => {
     await runJudging(plan)
     const j = await readJudgments(plan, 't')
     const withGone = j.batches.filter((b) => Object.values(b.runs).some((r) => r.key === 'old/a/1'))
-    expect(withGone.map((b) => [b.status, b.attempts])).toEqual([['failed', 0], ['failed', 0]])
+    expect(withGone.map((b) => [b.status, b.attempts])).toEqual([
+      ['failed', 0],
+      ['failed', 0],
+    ])
     expect(withGone[0]!.error).toContain('inputs could not be prepared')
     expect(j.batches.filter((b) => b.status === 'ok').length).toBe(2)
 
@@ -538,8 +651,14 @@ describe('judge', () => {
       expect(b.points![b.ranking[1]!]).toEqual({ mechanism: 1, looks: 0 })
     }
     // old-2 is the best run: it won both its batches
-    expect(j.scores['old/a/2']!.points).toEqual({ criteria: { mechanism: { mean: 5, n: 2 }, looks: { mean: 2, n: 2 } }, total: 100 })
-    expect(j.scores['new/a/1']!.points).toEqual({ criteria: { mechanism: { mean: 1, n: 2 }, looks: { mean: 0, n: 2 } }, total: 0 })
+    expect(j.scores['old/a/2']!.points).toEqual({
+      criteria: { mechanism: { mean: 5, n: 2 }, looks: { mean: 2, n: 2 } },
+      total: 100,
+    })
+    expect(j.scores['new/a/1']!.points).toEqual({
+      criteria: { mechanism: { mean: 1, n: 2 }, looks: { mean: 0, n: 2 } },
+      total: 0,
+    })
 
     // A changed scale makes the batches stale
     const [before] = await judgePlan(plan, (await judgeSetup(plan))!)

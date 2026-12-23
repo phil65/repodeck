@@ -156,8 +156,7 @@ describe('Git stashes & conventional commit auto-draft', () => {
 
     repoDir = path.join(tmpRoot, 'sample-repo')
     await fs.mkdir(repoDir, { recursive: true })
-    const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: repoDir, encoding: 'utf8' })
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf8' })
     git('init', '-b', 'main')
     git('config', 'user.email', 'test@example.com')
     git('config', 'user.name', 'Test Dev')
@@ -214,9 +213,9 @@ describe('Git stashes & conventional commit auto-draft', () => {
     expect(diff.additions).toBe(1)
     expect(diff.deletions).toBe(1)
 
-    await expect(
-      applyGitStash({ repoKey: 'acme/sample-repo', stashRef: 'HEAD~1', action: 'drop' }),
-    ).rejects.toThrow(/Invalid stash ref/)
+    await expect(applyGitStash({ repoKey: 'acme/sample-repo', stashRef: 'HEAD~1', action: 'drop' })).rejects.toThrow(
+      /Invalid stash ref/,
+    )
 
     const popped = await applyGitStash({
       repoKey: 'acme/sample-repo',

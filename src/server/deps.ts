@@ -3,11 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
-import {
-  compareVersions,
-  getReleaseTuple,
-  satisfiesVersionSpec,
-} from '../lib/versions'
+import { compareVersions, getReleaseTuple, satisfiesVersionSpec } from '../lib/versions'
 import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
 import { scanWorkspace } from './workspace'
@@ -100,7 +96,10 @@ interface RawDirectDep {
 }
 
 function normPyName(name: string): string {
-  return name.trim().replace(/[-_.]+/g, '-').toLowerCase()
+  return name
+    .trim()
+    .replace(/[-_.]+/g, '-')
+    .toLowerCase()
 }
 
 function classifyBump(locked: string, latest: string): BumpSeverity {
@@ -112,11 +111,7 @@ function classifyBump(locked: string, latest: string): BumpSeverity {
   return 'patch'
 }
 
-function isLatestConstrained(
-  ecosystem: DepEcosystem,
-  spec: string,
-  latest: string,
-): boolean {
+function isLatestConstrained(ecosystem: DepEcosystem, spec: string, latest: string): boolean {
   const s = spec.trim()
   if (!s || s === '*') return false
   return !satisfiesVersionSpec(ecosystem, latest, s)
@@ -171,10 +166,7 @@ async function extractPythonDeps(repoPath: string): Promise<RawDirectDep[]> {
   const tomlPath = path.join(repoPath, 'pyproject.toml')
   if (!(await fileExists(tomlPath))) return []
   try {
-    const [raw, uvLocked] = await Promise.all([
-      fs.readFile(tomlPath, 'utf8'),
-      parseUvLock(repoPath),
-    ])
+    const [raw, uvLocked] = await Promise.all([fs.readFile(tomlPath, 'utf8'), parseUvLock(repoPath)])
     const data = parseToml(raw) as Record<string, any>
     const seen = new Map<string, RawDirectDep>()
 
@@ -243,18 +235,11 @@ async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
   const tomlPath = path.join(repoPath, 'Cargo.toml')
   if (!(await fileExists(tomlPath))) return []
   try {
-    const [raw, cargoLocked] = await Promise.all([
-      fs.readFile(tomlPath, 'utf8'),
-      parseCargoLock(repoPath),
-    ])
+    const [raw, cargoLocked] = await Promise.all([fs.readFile(tomlPath, 'utf8'), parseCargoLock(repoPath)])
     const top = parseToml(raw) as Record<string, any>
     const seen = new Map<string, RawDirectDep>()
 
-    const collectTable = (
-      table: unknown,
-      group: DepGroup,
-      locationFactory: (depKey: string) => CargoDepLocation,
-    ) => {
+    const collectTable = (table: unknown, group: DepGroup, locationFactory: (depKey: string) => CargoDepLocation) => {
       if (!table || typeof table !== 'object') return
       for (const [depName, val] of Object.entries(table as Record<string, any>)) {
         let pkgName = depName
@@ -273,11 +258,13 @@ async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
         if (versions && versions.length > 0) {
           // Pick the highest locked version satisfying this manifest's requirement,
           // so a newer transitive version of the same crate doesn't hide an outdated direct dep.
-          const matching = spec
-            ? versions.filter((v) => satisfiesVersionSpec('crates', v, spec))
-            : versions
+          const matching = spec ? versions.filter((v) => satisfiesVersionSpec('crates', v, spec)) : versions
           const pool = matching.length > 0 ? matching : versions
-          locked = pool.slice().sort((a, b) => compareVersions(a, b, 'crates')).at(-1) ?? null
+          locked =
+            pool
+              .slice()
+              .sort((a, b) => compareVersions(a, b, 'crates'))
+              .at(-1) ?? null
         }
         seen.set(key, {
           ecosystem: 'crates',
@@ -290,8 +277,7 @@ async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
       }
     }
 
-    const rootPkgName =
-      typeof top.package?.name === 'string' ? (top.package.name as string) : null
+    const rootPkgName = typeof top.package?.name === 'string' ? (top.package.name as string) : null
     const rootLoc = (): CargoDepLocation =>
       rootPkgName && top.workspace ? { kind: 'member', packageName: rootPkgName } : { kind: 'root' }
 
@@ -395,10 +381,7 @@ async function extractNpmDeps(repoPath: string): Promise<RawDirectDep[]> {
   const pkgPath = path.join(repoPath, 'package.json')
   if (!(await fileExists(pkgPath))) return []
   try {
-    const [raw, npmLocked] = await Promise.all([
-      fs.readFile(pkgPath, 'utf8'),
-      parseBunOrNpmLock(repoPath),
-    ])
+    const [raw, npmLocked] = await Promise.all([fs.readFile(pkgPath, 'utf8'), parseBunOrNpmLock(repoPath)])
     const data = JSON.parse(raw) as Record<string, any>
     const seen = new Map<string, RawDirectDep>()
 
@@ -453,10 +436,7 @@ function failedLookup(res: Response): RegistryLookup {
   return { error: `HTTP ${res.status}` }
 }
 
-async function fetchLatestFromRegistry(
-  ecosystem: DepEcosystem,
-  name: string,
-): Promise<RegistryLookup> {
+async function fetchLatestFromRegistry(ecosystem: DepEcosystem, name: string): Promise<RegistryLookup> {
   try {
     if (ecosystem === 'pypi') {
       const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, {
@@ -495,13 +475,10 @@ async function fetchLatestFromRegistry(
     }
 
     // npm
-    const res = await fetch(
-      `https://registry.npmjs.org/${encodeURIComponent(name)}/latest`,
-      {
-        headers: { 'User-Agent': 'repodeck' },
-        signal: AbortSignal.timeout(7000),
-      },
-    )
+    const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}/latest`, {
+      headers: { 'User-Agent': 'repodeck' },
+      signal: AbortSignal.timeout(7000),
+    })
     if (!res.ok) return failedLookup(res)
     const data = (await res.json()) as { version?: string }
     return { version: data.version ?? null }
@@ -516,11 +493,7 @@ function registryPageUrl(ecosystem: DepEcosystem, name: string): string {
   return `https://www.npmjs.com/package/${name}`
 }
 
-async function runPool<T, R>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
+async function runPool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length)
   let idx = 0
   async function next() {
@@ -585,14 +558,8 @@ async function computeOutdatedDepsSnapshot(options?: {
   const cacheKey = DEPS_CACHE_KEY
 
   const t0 = Date.now()
-  const [workspaceRoots, allowedHostOwners] = await Promise.all([
-    getEnabledWorkspaceRoots(),
-    getAllowedHostOwners(),
-  ])
-  const ws = await scanWorkspace(
-    workspaceRoots,
-    allowedHostOwners.size > 0 ? allowedHostOwners : null,
-  )
+  const [workspaceRoots, allowedHostOwners] = await Promise.all([getEnabledWorkspaceRoots(), getAllowedHostOwners()])
+  const ws = await scanWorkspace(workspaceRoots, allowedHostOwners.size > 0 ? allowedHostOwners : null)
 
   // Map `ecosystem:normalizedName` -> canonical repoKey (`owner/repo`) for ecosystem-safe own-stack detection
   const ownPkgOwner = new Map<string, string>()
@@ -635,9 +602,7 @@ async function computeOutdatedDepsSnapshot(options?: {
 
   // Step 3: Load registry version cache, only fetch missing/stale entries (or all if force)
   const regCacheKey = 'registry_latest_versions_v1'
-  const regCached = await readCache<Record<string, { version: string; checkedAt: number }>>(
-    regCacheKey,
-  )
+  const regCached = await readCache<Record<string, { version: string; checkedAt: number }>>(regCacheKey)
   const regMap: Record<string, { version: string; checkedAt: number }> = {
     ...(regCached?.data ?? {}),
   }
@@ -764,17 +729,12 @@ async function computeOutdatedDepsSnapshot(options?: {
 
 async function usesNpmInsteadOfBun(repoPath: string): Promise<boolean> {
   const hasBun =
-    (await fileExists(path.join(repoPath, 'bun.lock'))) ||
-    (await fileExists(path.join(repoPath, 'bun.lockb')))
+    (await fileExists(path.join(repoPath, 'bun.lock'))) || (await fileExists(path.join(repoPath, 'bun.lockb')))
   if (hasBun) return false
   return fileExists(path.join(repoPath, 'package-lock.json'))
 }
 
-async function updateCargoWorkspaceDepVersion(
-  repoPath: string,
-  depKey: string,
-  newVersion: string,
-): Promise<boolean> {
+async function updateCargoWorkspaceDepVersion(repoPath: string, depKey: string, newVersion: string): Promise<boolean> {
   const cargoPath = path.join(repoPath, 'Cargo.toml')
   const raw = await fs.readFile(cargoPath, 'utf8')
   const lines = raw.split('\n')
@@ -810,10 +770,7 @@ async function updateCargoWorkspaceDepVersion(
   return updated
 }
 
-export async function runSolverDryRun(params: {
-  repoKey: string
-  ecosystem: DepEcosystem
-}): Promise<DryRunResult> {
+export async function runSolverDryRun(params: { repoKey: string; ecosystem: DepEcosystem }): Promise<DryRunResult> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
   if (!repoPath) {
     throw new Error(`Repository "${params.repoKey}" has no local checkout in enabled workspaces`)
@@ -945,15 +902,9 @@ export async function runDepUpdate(params: {
       const rsDeps = await extractRustDeps(repoPath)
       const match = rsDeps.find((d) => d.name.toLowerCase() === pkg.toLowerCase())
       if (match?.cargoLocation?.kind === 'workspace-deps') {
-        const edited = await updateCargoWorkspaceDepVersion(
-          repoPath,
-          match.cargoLocation.depKey,
-          ver,
-        )
+        const edited = await updateCargoWorkspaceDepVersion(repoPath, match.cargoLocation.depKey, ver)
         if (!edited) {
-          throw new Error(
-            `Could not update "${match.cargoLocation.depKey}" in [workspace.dependencies] of Cargo.toml`,
-          )
+          throw new Error(`Could not update "${match.cargoLocation.depKey}" in [workspace.dependencies] of Cargo.toml`)
         }
         cmdPrefixNote = `[updated workspace.dependencies.${match.cargoLocation.depKey} = "${ver}"] && `
         args = ['update', '-p', match.locked ? `${pkg}@${match.locked}` : pkg]

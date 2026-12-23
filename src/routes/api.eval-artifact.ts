@@ -52,7 +52,8 @@ export const Route = createFileRoute('/api/eval-artifact')({
       GET: async ({ request }) => {
         const url = new URL(request.url)
         const parsed = query.safeParse(Object.fromEntries(url.searchParams))
-        if (!parsed.success) return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain' } })
+        if (!parsed.success)
+          return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain' } })
         const { repoKey, file, name, ...key } = parsed.data
         const find = isServerMirrorMode() ? getSyncedArtifact : getEvalArtifact
         const artifact = await find(repoKey, file, key, name).catch(() => null)
@@ -69,7 +70,8 @@ export const Route = createFileRoute('/api/eval-artifact')({
           etag,
         }
         // An SVG opened on its own in a tab: nothing in it runs or loads
-        if (artifact.type === 'image/svg+xml') headers['content-security-policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        if (artifact.type === 'image/svg+xml')
+          headers['content-security-policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
         if (artifactKind(artifact.type) === 'file') {
           headers['content-disposition'] = `attachment; filename="${name.replace(/[^\w.\- ]/g, '_')}"`
         }
@@ -83,7 +85,9 @@ export const Route = createFileRoute('/api/eval-artifact')({
         const { start, end } = range ?? { start: 0, end: Math.max(0, stat.size - 1) }
         const length = stat.size === 0 ? 0 : end - start + 1
         const body =
-          length === 0 ? null : (Readable.toWeb(createReadStream(artifact.path, { start, end })) as ReadableStream<Uint8Array>)
+          length === 0
+            ? null
+            : (Readable.toWeb(createReadStream(artifact.path, { start, end })) as ReadableStream<Uint8Array>)
         return new Response(body, {
           status: range ? 206 : 200,
           headers: {

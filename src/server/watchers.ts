@@ -83,10 +83,7 @@ function describePinSource(item: WatchItem): string | null {
   return null
 }
 
-async function resolvePin(
-  repoPath: string,
-  item: WatchItem,
-): Promise<{ value: string | null; error?: string }> {
+async function resolvePin(repoPath: string, item: WatchItem): Promise<{ value: string | null; error?: string }> {
   if (item.type === 'http-schema' && item.pin_sha256) {
     return { value: item.pin_sha256.toLowerCase() }
   }
@@ -154,19 +151,14 @@ async function resolvePin(
 export async function readRepoManifest(
   repoPath: string,
 ): Promise<{ manifest: RepodeckManifest | null; filePath: string | null; error: string | null }> {
-  const candidates = [
-    path.join(repoPath, '.repodeck.toml'),
-    path.join(repoPath, '.github', 'repodeck.toml'),
-  ]
+  const candidates = [path.join(repoPath, '.repodeck.toml'), path.join(repoPath, '.github', 'repodeck.toml')]
   for (const filePath of candidates) {
     try {
       const raw = await fs.readFile(filePath, 'utf8')
       const tomlObj = parseToml(raw)
       const parsed = repodeckManifestSchema.safeParse(tomlObj)
       if (!parsed.success) {
-        const msg = parsed.error.issues
-          .map((i) => `${i.path.join('.') || 'root'}: ${i.message}`)
-          .join('; ')
+        const msg = parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join('; ')
         return { manifest: null, filePath, error: msg }
       }
       return { manifest: parsed.data, filePath, error: null }
@@ -204,9 +196,7 @@ async function parseAgentsMdSpecs(repoPath: string): Promise<ParsedAgentsSpec[]>
       sectionLines.push(line)
     }
 
-    const rows = sectionLines
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith('|') && l.endsWith('|'))
+    const rows = sectionLines.map((l) => l.trim()).filter((l) => l.startsWith('|') && l.endsWith('|'))
 
     const results: ParsedAgentsSpec[] = []
     for (const row of rows) {
@@ -238,9 +228,7 @@ async function parseAgentsMdSpecs(repoPath: string): Promise<ParsedAgentsSpec[]>
   }
 }
 
-async function parseCopierAnswers(
-  repoPath: string,
-): Promise<{ commit: string; srcPath: string | null } | null> {
+async function parseCopierAnswers(repoPath: string): Promise<{ commit: string; srcPath: string | null } | null> {
   try {
     const raw = await fs.readFile(path.join(repoPath, '.copier-answers.yml'), 'utf8')
     const commitMatch = raw.match(/^_commit:\s*['"]?([^\s'"]+)['"]?/m)
@@ -259,11 +247,7 @@ async function getLatestCopierTemplateTag(workspaceRoot: string): Promise<string
   // Fast local check first via copier-phil65 repo if cloned
   const localCopier = path.join(workspaceRoot, 'copier-phil65')
   try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', localCopier, 'tag', '--sort=-v:refname'],
-      { timeout: 3000 },
-    )
+    const { stdout } = await execFileAsync('git', ['-C', localCopier, 'tag', '--sort=-v:refname'], { timeout: 3000 })
     const first = stdout
       .split('\n')
       .map((s) => s.trim())
@@ -474,9 +458,7 @@ async function runWatchCheck(
       }
       const latest = match.tag_name
       const normalizedPin =
-        pinned && item.prefix && !pinned.startsWith(item.prefix)
-          ? `${item.prefix}${pinned}`
-          : pinned
+        pinned && item.prefix && !pinned.startsWith(item.prefix) ? `${item.prefix}${pinned}` : pinned
       const drifted = Boolean(normalizedPin && normalizedPin !== latest)
       const diffUrl =
         normalizedPin && drifted
@@ -613,11 +595,7 @@ async function runWatchCheck(
         commits: number
         updated_at: string
         head?: { sha?: string }
-      }>(
-        `/repos/${item.repo}/pulls/${item.number}`,
-        `watch_gh_pr_${item.repo}_${item.number}`,
-        onGithubFailure,
-      )
+      }>(`/repos/${item.repo}/pulls/${item.number}`, `watch_gh_pr_${item.repo}_${item.number}`, onGithubFailure)
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/pull/${item.number}`
       if (!pr) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch PR' }
@@ -632,7 +610,9 @@ async function runWatchCheck(
         const matchesState = p === stateLabel.toLowerCase()
         const matchesSha =
           Boolean(headSha) &&
-          (headSha.toLowerCase().startsWith(p) || p === `${stateLabel}@${headShort}`.toLowerCase() || p === `${stateLabel}@${headSha}`.toLowerCase())
+          (headSha.toLowerCase().startsWith(p) ||
+            p === `${stateLabel}@${headShort}`.toLowerCase() ||
+            p === `${stateLabel}@${headSha}`.toLowerCase())
         // If pinned to a SHA or state@SHA, any new commit or state change drifts;
         // if pinned to MERGED/CLOSED, mark handled; if pinned to OPEN, closing/merging drifts.
         drifted = !(matchesSha || (matchesState && stateLabel !== 'OPEN'))
@@ -689,10 +669,9 @@ async function runWatchCheck(
     case 'pypi': {
       const upstreamUrl = item.url ?? `https://pypi.org/project/${item.package}/`
       try {
-        const res = await fetch(
-          `https://pypi.org/pypi/${encodeURIComponent(item.package)}/json`,
-          { signal: AbortSignal.timeout(8000) },
-        )
+        const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(item.package)}/json`, {
+          signal: AbortSignal.timeout(8000),
+        })
         if (!res.ok) {
           return { ...base, upstreamUrl, status: 'error', latest: null, summary: `PyPI HTTP ${res.status}` }
         }
@@ -714,13 +693,10 @@ async function runWatchCheck(
     case 'crate': {
       const upstreamUrl = item.url ?? `https://crates.io/crates/${item.package}`
       try {
-        const res = await fetch(
-          `https://crates.io/api/v1/crates/${encodeURIComponent(item.package)}`,
-          {
-            headers: { 'User-Agent': 'repodeck (https://github.com/phil65/repodeck)' },
-            signal: AbortSignal.timeout(8000),
-          },
-        )
+        const res = await fetch(`https://crates.io/api/v1/crates/${encodeURIComponent(item.package)}`, {
+          headers: { 'User-Agent': 'repodeck (https://github.com/phil65/repodeck)' },
+          signal: AbortSignal.timeout(8000),
+        })
         if (!res.ok) {
           return { ...base, upstreamUrl, status: 'error', latest: null, summary: `crates.io HTTP ${res.status}` }
         }
@@ -731,11 +707,7 @@ async function runWatchCheck(
             newest_version?: string | null
           }
         }
-        const latest =
-          data.crate?.max_stable_version ||
-          data.crate?.max_version ||
-          data.crate?.newest_version ||
-          null
+        const latest = data.crate?.max_stable_version || data.crate?.max_version || data.crate?.newest_version || null
         const drifted = Boolean(pinned && latest && pinned !== latest)
         return {
           ...base,
@@ -775,11 +747,7 @@ async function runWatchCheck(
   }
 }
 
-async function runPool<T, R>(
-  items: T[],
-  concurrency: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
+async function runPool<T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length)
   let idx = 0
   async function worker() {
@@ -814,9 +782,7 @@ async function withLatestTaskRuns(snapshot: WatchersSnapshot): Promise<WatchersS
   const tasks = snapshot.tasks.map((t) => {
     const lastRun = runs[`${t.repoKey}::${t.id}`] ?? t.lastRun
     const cadenceMs = parseCadenceMs(t.cadence)
-    const isOverdue = Boolean(
-      cadenceMs && (!lastRun || Date.now() - Date.parse(lastRun.ranAt) > cadenceMs),
-    )
+    const isOverdue = Boolean(cadenceMs && (!lastRun || Date.now() - Date.parse(lastRun.ranAt) > cadenceMs))
     return { ...t, lastRun, isOverdue }
   })
   return { ...snapshot, fromCache: true, tasks }
@@ -837,9 +803,7 @@ export async function collectWatchersSnapshot(options?: {
     const cached = await readCache<WatchersSnapshot>(WATCHERS_CACHE_KEY, WATCHERS_TTL_MS)
     if (cached) {
       if (!cached.isFresh) {
-        void refreshWatchersSnapshot({ force: false, githubOwner: options?.githubOwner }).catch(
-          () => {},
-        )
+        void refreshWatchersSnapshot({ force: false, githubOwner: options?.githubOwner }).catch(() => {})
       }
       return withLatestTaskRuns(cached.data)
     }
@@ -872,16 +836,9 @@ async function computeWatchersSnapshot(options?: {
 }): Promise<WatchersSnapshot> {
   const cacheKey = WATCHERS_CACHE_KEY
 
-  const [workspaceRoots, allowedHostOwners] = await Promise.all([
-    getEnabledWorkspaceRoots(),
-    getAllowedHostOwners(),
-  ])
+  const [workspaceRoots, allowedHostOwners] = await Promise.all([getEnabledWorkspaceRoots(), getAllowedHostOwners()])
   const primaryRoot = workspaceRoots[0] ?? getWorkspaceRoot()
-  const ownerFilter = options?.githubOwner
-    ? options.githubOwner
-    : allowedHostOwners.size > 0
-      ? allowedHostOwners
-      : null
+  const ownerFilter = options?.githubOwner ? options.githubOwner : allowedHostOwners.size > 0 ? allowedHostOwners : null
   const [ws, copierLatestTag, taskRuns] = await Promise.all([
     scanWorkspace(workspaceRoots, ownerFilter),
     getLatestCopierTemplateTag(primaryRoot),
@@ -904,9 +861,7 @@ async function computeWatchersSnapshot(options?: {
       for (const task of manifest.tasks) {
         const lastRun = taskRuns[`${repo.repoKey}::${task.id}`] ?? null
         const cadenceMs = parseCadenceMs(task.cadence)
-        const isOverdue = Boolean(
-          cadenceMs && (!lastRun || Date.now() - Date.parse(lastRun.ranAt) > cadenceMs),
-        )
+        const isOverdue = Boolean(cadenceMs && (!lastRun || Date.now() - Date.parse(lastRun.ranAt) > cadenceMs))
         tasks.push({
           repoKey: repo.repoKey,
           repoFullName: repo.remoteFullName,
@@ -1080,9 +1035,7 @@ function runShellCommandInProcessGroup(
       clearTimeout(timer)
       if (sigkillTimer) clearTimeout(sigkillTimer)
       const trimmed = out.trim()
-      const suffix = timedOut
-        ? `\n[Timed out after ${Math.round(timeoutMs / 1000)}s — terminated process group]`
-        : ''
+      const suffix = timedOut ? `\n[Timed out after ${Math.round(timeoutMs / 1000)}s — terminated process group]` : ''
       resolve({
         exitCode: timedOut ? 124 : code,
         output: `${trimmed}${suffix}`.trim(),
@@ -1100,10 +1053,7 @@ function runShellCommandInProcessGroup(
   })
 }
 
-export async function executeDeclaredTask(params: {
-  repoKey: string
-  taskId: string
-}): Promise<TaskRunRecord> {
+export async function executeDeclaredTask(params: { repoKey: string; taskId: string }): Promise<TaskRunRecord> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
   if (!repoPath) {
     throw new Error(`Repository "${params.repoKey}" has no local checkout in enabled workspaces`)

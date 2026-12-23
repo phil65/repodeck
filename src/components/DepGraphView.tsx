@@ -1,13 +1,5 @@
 import { useMemo, useState } from 'react'
-import {
-  Background,
-  Controls,
-  Handle,
-  MarkerType,
-  MiniMap,
-  Position,
-  ReactFlow,
-} from '@xyflow/react'
+import { Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow } from '@xyflow/react'
 import { Network } from 'lucide-react'
 import { computeLayeredLayout, getFocusedRepoKeys } from '../lib/graph'
 import { cn } from '../lib/utils'
@@ -50,29 +42,16 @@ function RepoGraphNode({ data }: NodeProps<Node<RepoNodeData>>) {
         isDimmed && 'opacity-25',
       )}
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        className="!h-2 !w-2 !border-0 !bg-slate-500"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!h-2 !w-2 !border-0 !bg-sky-400"
-      />
+      <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-0 !bg-slate-500" />
+      <Handle type="source" position={Position.Right} className="!h-2 !w-2 !border-0 !bg-sky-400" />
 
       {/* Tech color accent bar */}
-      <div
-        className="absolute inset-y-2 left-0 w-1 rounded-r-full"
-        style={{ backgroundColor: tech.dotColor }}
-      />
+      <div className="absolute inset-y-2 left-0 w-1 rounded-r-full" style={{ backgroundColor: tech.dotColor }} />
 
       <div className="flex items-center justify-between gap-2 pl-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={cn('h-2 w-2 shrink-0 rounded-full', ciDot)} />
-          <span className="truncate text-xs font-semibold text-slate-100">
-            {repo.key}
-          </span>
+          <span className="truncate text-xs font-semibold text-slate-100">{repo.key}</span>
         </div>
         <button
           type="button"
@@ -88,9 +67,7 @@ function RepoGraphNode({ data }: NodeProps<Node<RepoNodeData>>) {
       </div>
 
       <div className="mt-1.5 flex items-center justify-between gap-2 pl-1.5 font-mono text-[10px]">
-        <span className="truncate text-slate-400">
-          {repo.latestRelease?.tagName ?? 'no release'}
-        </span>
+        <span className="truncate text-slate-400">{repo.latestRelease?.tagName ?? 'no release'}</span>
         <div className="flex items-center gap-1.5">
           {(repo.unreleasedCommits ?? 0) > 0 && (
             <span className="rounded bg-amber-500/20 px-1 py-0.2 font-semibold text-amber-300">
@@ -99,9 +76,7 @@ function RepoGraphNode({ data }: NodeProps<Node<RepoNodeData>>) {
             </span>
           )}
           {repo.openPrCount > 0 && (
-            <span className="rounded bg-violet-500/20 px-1 py-0.2 text-violet-300">
-              {repo.openPrCount} PR
-            </span>
+            <span className="rounded bg-violet-500/20 px-1 py-0.2 text-violet-300">{repo.openPrCount} PR</span>
           )}
         </div>
       </div>
@@ -128,13 +103,7 @@ interface DepGraphViewProps {
   onFocusTree: (repoKey: string) => void
 }
 
-export function DepGraphView({
-  repos,
-  selectedRepoKey,
-  focusedRepoKey,
-  onSelectRepo,
-  onFocusTree,
-}: DepGraphViewProps) {
+export function DepGraphView({ repos, selectedRepoKey, focusedRepoKey, onSelectRepo, onFocusTree }: DepGraphViewProps) {
   const [showOptional, setShowOptional] = useState(false)
   const [hideIsolated, setHideIsolated] = useState(true)
 
@@ -142,12 +111,9 @@ export function DepGraphView({
     const keySet = new Set(repos.map((r) => r.key))
     if (!hideIsolated) return repos
     const connected = repos.filter((r) => {
-      const hasReq =
-        r.requiredDeps.some((d) => keySet.has(d)) || r.usedBy.some((u) => keySet.has(u))
+      const hasReq = r.requiredDeps.some((d) => keySet.has(d)) || r.usedBy.some((u) => keySet.has(u))
       const hasOpt =
-        showOptional &&
-        (r.optionalDeps.some((d) => keySet.has(d)) ||
-          r.optionalUsedBy.some((u) => keySet.has(u)))
+        showOptional && (r.optionalDeps.some((d) => keySet.has(d)) || r.optionalUsedBy.some((u) => keySet.has(u)))
       return hasReq || hasOpt
     })
     return connected.length > 0 ? connected : repos
@@ -189,8 +155,7 @@ export function DepGraphView({
       // Edge flows left-to-right: dependency -> consumer (release order!)
       for (const dep of repo.requiredDeps) {
         if (!keySet.has(dep)) continue
-        const inHighlight =
-          !highlightedSet || (highlightedSet.has(dep) && highlightedSet.has(repo.key))
+        const inHighlight = !highlightedSet || (highlightedSet.has(dep) && highlightedSet.has(repo.key))
         flowEdges.push({
           id: `req:${dep}->${repo.key}`,
           source: dep,
@@ -214,8 +179,7 @@ export function DepGraphView({
       if (showOptional) {
         for (const dep of repo.optionalDeps) {
           if (!keySet.has(dep)) continue
-          const inHighlight =
-            !highlightedSet || (highlightedSet.has(dep) && highlightedSet.has(repo.key))
+          const inHighlight = !highlightedSet || (highlightedSet.has(dep) && highlightedSet.has(repo.key))
           flowEdges.push({
             id: `opt:${dep}->${repo.key}`,
             source: dep,

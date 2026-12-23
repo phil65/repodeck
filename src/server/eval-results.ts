@@ -88,7 +88,11 @@ export async function getEvalOverview(): Promise<EvalOverviewEntry[]> {
       refs.slice(i, i + 4).map(async (ref): Promise<EvalOverviewEntry> => {
         if (ref.problem) return { ref, overview: null, problem: ref.problem }
         try {
-          return { ref, overview: experimentOverview(await getEvalExperimentResults(ref.repoKey, ref.file)), problem: null }
+          return {
+            ref,
+            overview: experimentOverview(await getEvalExperimentResults(ref.repoKey, ref.file)),
+            problem: null,
+          }
         } catch (err) {
           return { ref, overview: null, problem: err instanceof Error ? err.message : String(err) }
         }
@@ -132,7 +136,11 @@ export interface ComputedResults {
   judgeProblem: string | null
 }
 
-export async function computeExperimentResults(repoKey: string, file: string, experimentFile: string): Promise<ComputedResults> {
+export async function computeExperimentResults(
+  repoKey: string,
+  file: string,
+  experimentFile: string,
+): Promise<ComputedResults> {
   const plan = await planExperiment(experimentFile)
   const { experiment } = plan
   const items = await readItems(plan)
@@ -173,7 +181,14 @@ export async function computeExperimentResults(repoKey: string, file: string, ex
   })
 
   const results: EvalExperimentResults = {
-    ref: { repoKey, file, experimentId: experiment.experiment_id, description: experiment.description ?? null, problem: null, syncedAt: null },
+    ref: {
+      repoKey,
+      file,
+      experimentId: experiment.experiment_id,
+      description: experiment.description ?? null,
+      problem: null,
+      syncedAt: null,
+    },
     experimentId: experiment.experiment_id,
     description: experiment.description ?? null,
     serverName: experiment.server_name,
@@ -189,7 +204,13 @@ export async function computeExperimentResults(repoKey: string, file: string, ex
     runs,
     judge: judging?.state ?? null,
   }
-  return { results, plan, items: current, judgeTasks: judging?.tasks ?? null, judgeProblem: judging?.state.problem ?? null }
+  return {
+    results,
+    plan,
+    items: current,
+    judgeTasks: judging?.tasks ?? null,
+    judgeProblem: judging?.state.problem ?? null,
+  }
 }
 
 /** Scores from a task's current batches, by run key. */
@@ -209,10 +230,18 @@ async function judgeState(plan: EvalPlan, items: RunItem[]) {
   } catch (err) {
     // A broken judgments file: said so, the rest of the results still show
     const problem = err instanceof Error ? err.message : String(err)
-    const state: EvalJudgeState = { label: setup.label, batchSize: setup.batchSize, rounds: setup.rounds, pendingCalls: 0, tasks: [], problem }
+    const state: EvalJudgeState = {
+      label: setup.label,
+      batchSize: setup.batchSize,
+      rounds: setup.rounds,
+      pendingCalls: 0,
+      tasks: [],
+      problem,
+    }
     return { state, scores: new Map<string, Map<string, EvalRunJudgeScore>>(), tasks: [] as JudgeTaskPlan[] }
   }
-  const count = (t: JudgeTaskPlan, state: string) => t.judgments.batches.filter((b) => t.states.get(b.id) === state).length
+  const count = (t: JudgeTaskPlan, state: string) =>
+    t.judgments.batches.filter((b) => t.states.get(b.id) === state).length
   const state: EvalJudgeState = {
     label: setup.label,
     batchSize: setup.batchSize,
@@ -243,7 +272,12 @@ async function runJudgments(plan: EvalPlan, taskId: string, digest: EvalDigest):
     ;[t] = await judgePlan(plan, setup, { taskId })
   } catch (err) {
     // A broken judgments file: the run panel still shows the run, and says why there's no judge
-    return { judgments: [], judgeScore: null, judgeScale: null, judgeProblem: err instanceof Error ? err.message : String(err) }
+    return {
+      judgments: [],
+      judgeScore: null,
+      judgeScale: null,
+      judgeProblem: err instanceof Error ? err.message : String(err),
+    }
   }
   return runJudgmentsIn(t, digest)
 }
@@ -261,7 +295,9 @@ export function runJudgmentsIn(
   const key = runKeyOf(digest)
   const judgments: EvalRunJudgment[] = []
   for (const b of t.judgments.batches) {
-    const letter = Object.keys(b.runs).find((l) => b.runs[l]!.key === key && b.runs[l]!.started_at === digest.started_at)
+    const letter = Object.keys(b.runs).find(
+      (l) => b.runs[l]!.key === key && b.runs[l]!.started_at === digest.started_at,
+    )
     if (!letter) continue
     const order = b.status === 'ok' ? b.ranking : Object.keys(b.runs).sort()
     judgments.push({
@@ -279,7 +315,12 @@ export function runJudgmentsIn(
       error: b.error ?? null,
     })
   }
-  return { judgments: judgments.reverse(), judgeScore: taskScores(t).get(key) ?? null, judgeScale: t.config?.scale ?? null, judgeProblem: null }
+  return {
+    judgments: judgments.reverse(),
+    judgeScore: taskScores(t).get(key) ?? null,
+    judgeScale: t.config?.scale ?? null,
+    judgeProblem: null,
+  }
 }
 
 function adaptiveState(plan: EvalPlan, items: RunItem[]): EvalAdaptiveState | null {
@@ -301,7 +342,11 @@ async function findPlannedRun(repoKey: string, file: string, key: EvalRunKey): P
   return (await findRun(repoKey, file, key)).planned
 }
 
-async function findRun(repoKey: string, file: string, key: EvalRunKey): Promise<{ plan: EvalPlan; planned: PlannedRun }> {
+async function findRun(
+  repoKey: string,
+  file: string,
+  key: EvalRunKey,
+): Promise<{ plan: EvalPlan; planned: PlannedRun }> {
   const plan = await planExperiment(await resolveExperiment(repoKey, file))
   const planned = plan.runs.find(
     (r) =>
@@ -349,7 +394,12 @@ export interface EvalArtifactFile {
  * experiment in a local repo's `evals/`), the file by a plain name that its digest lists; the
  * client never gives a path. The type comes from the extension allowlist. Null: no such artifact.
  */
-export async function getEvalArtifact(repoKey: string, file: string, key: EvalRunKey, name: string): Promise<EvalArtifactFile | null> {
+export async function getEvalArtifact(
+  repoKey: string,
+  file: string,
+  key: EvalRunKey,
+  name: string,
+): Promise<EvalArtifactFile | null> {
   if (!isArtifactName(name)) return null
   const planned = await findPlannedRun(repoKey, file, key)
   const digest = await readDigest(planned.dir)

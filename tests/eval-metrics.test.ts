@@ -84,8 +84,27 @@ describe('eval metrics', () => {
   })
 
   test('median tool mix', () => {
-    const a = { taskId: 't', state: 'passed', metrics: runMetrics(source([['mcp__s__x', 'completed', 1], ['mcp__s__y', 'completed', 1]])) }
-    const b = { taskId: 't', state: 'passed', metrics: runMetrics(source([['mcp__s__x', 'completed', 1], ['mcp__s__x', 'completed', 1], ['mcp__s__x', 'completed', 1]])) }
+    const a = {
+      taskId: 't',
+      state: 'passed',
+      metrics: runMetrics(
+        source([
+          ['mcp__s__x', 'completed', 1],
+          ['mcp__s__y', 'completed', 1],
+        ]),
+      ),
+    }
+    const b = {
+      taskId: 't',
+      state: 'passed',
+      metrics: runMetrics(
+        source([
+          ['mcp__s__x', 'completed', 1],
+          ['mcp__s__x', 'completed', 1],
+          ['mcp__s__x', 'completed', 1],
+        ]),
+      ),
+    }
     expect(medianToolMix([a, b])).toEqual([
       { tool: 'x', calls: 2 },
       { tool: 'y', calls: 0.5 },

@@ -131,13 +131,7 @@ export interface T3HubDiscovery {
   error?: string | null
 }
 
-export type AgentRunStatus =
-  | 'starting'
-  | 'running'
-  | 'waiting'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
+export type AgentRunStatus = 'starting' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled'
 
 export interface AgentRunRecord {
   id: string
@@ -267,10 +261,7 @@ export function isRemoteDispatchTarget(options: {
   return false
 }
 
-export function buildSyncStrategySection(
-  strategy: DispatchSyncStrategy,
-  kind: DispatchKind = 'sync',
-): string {
+export function buildSyncStrategySection(strategy: DispatchSyncStrategy, kind: DispatchKind = 'sync'): string {
   const isDeps = kind === 'deps'
   if (strategy === 'issue-only') {
     return [
@@ -356,10 +347,7 @@ export function applyDispatchOptionsToPrompt(
     delivery?: DispatchDeliveryMode | null
   },
 ): string {
-  const base = prompt
-    .replace(STRATEGY_SECTION_RE, '')
-    .replace(DELIVERY_SECTION_RE, '')
-    .trimEnd()
+  const base = prompt.replace(STRATEGY_SECTION_RE, '').replace(DELIVERY_SECTION_RE, '').trimEnd()
 
   const parts = [base]
   if (options.strategy) {
@@ -381,8 +369,8 @@ export function buildWatcherDispatchDraft(
 ): DispatchDraft {
   const verifyCmds = Array.from(
     new Set(
-      [...(options?.verifyCmds ?? []), ...(task?.cmd ? [task.cmd] : [])].filter(
-        (c): c is string => Boolean(c && c.trim()),
+      [...(options?.verifyCmds ?? []), ...(task?.cmd ? [task.cmd] : [])].filter((c): c is string =>
+        Boolean(c && c.trim()),
       ),
     ),
   )
@@ -418,23 +406,17 @@ export function buildWatcherDispatchDraft(
     watch.summary ? `- **Status**: ${watch.summary}` : null,
     watch.diffUrl ? `- **Diff**: ${watch.diffUrl}` : null,
     watch.upstreamUrl ? `- **Upstream URL**: ${watch.upstreamUrl}` : null,
-    watch.code.length > 0
-      ? `- **Code paths**: ${watch.code.map((c) => `\`${c}\``).join(', ')}`
-      : null,
+    watch.code.length > 0 ? `- **Code paths**: ${watch.code.map((c) => `\`${c}\``).join(', ')}` : null,
     watch.playbook ? `- **Playbook**: \`${watch.playbook}\`` : null,
     verifyCmds.length > 0
       ? `- **Verification command${verifyCmds.length === 1 ? '' : 's'}**: ${verifyCmds.map((c) => `\`${c}\``).join(', ')}`
       : null,
-    ...(details.length > 0
-      ? ['', '### Upstream details', ...details.map((d) => `- ${d}`)]
-      : []),
+    ...(details.length > 0 ? ['', '### Upstream details', ...details.map((d) => `- ${d}`)] : []),
     '',
     task?.prompt ? `## Task\n${task.prompt}` : `## Task\n${defaultTaskLine}`,
   ]
   const versionSuffix =
-    watch.pinned && watch.latest && watch.pinned !== watch.latest
-      ? ` (${watch.pinned} → ${watch.latest})`
-      : ''
+    watch.pinned && watch.latest && watch.pinned !== watch.latest ? ` (${watch.pinned} → ${watch.latest})` : ''
   return {
     repoKey: watch.repoKey,
     repoFullName: watch.repoFullName,
@@ -471,8 +453,7 @@ export function buildTaskDispatchDraft(
         ? `Run and verify \`${task.cmd}\` in \`${task.repoKey}\`, fix any issues found, and summarize the result.`
         : `Execute task "${task.name}" in \`${task.repoKey}\`.`),
   ]
-  const watcherId =
-    resolvedWatcherId ?? (task.watch ? `${task.repoKey}::${task.watch}` : null)
+  const watcherId = resolvedWatcherId ?? (task.watch ? `${task.repoKey}::${task.watch}` : null)
   return {
     repoKey: task.repoKey,
     repoFullName: fullName ?? null,

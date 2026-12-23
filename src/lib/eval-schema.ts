@@ -56,40 +56,51 @@ export const evalScaleCriterionSchema = z.strictObject({
     ),
 })
 
-export const evalTaskJudgeSchema = z.strictObject({
-  rubric: z
-    .string()
-    .min(1)
-    .describe('What makes a run better, in plain text. The judge ranks runs of the task by it; hard checks stay in success_criteria'),
-  inputs: z
-    .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'A file name in the run\'s artifacts/'))
-    .default([])
-    .describe("Artifacts the judge gets of each run (names in the run's artifacts/, e.g. final.png). A run without one of them is not judged"),
-  optional_inputs: z
-    .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'A file name in the run\'s artifacts/'))
-    .default([])
-    .describe("Artifacts the judge gets of the runs that have them, e.g. inside.png made only when a housing hides the model; say in the rubric what they show"),
-  include_summary: z
-    .boolean()
-    .default(true)
-    .describe("Give the judge each run's summary.md from its digest: the flow of tool calls and the checks passed"),
-  scale: z
-    .array(evalScaleCriterionSchema)
-    .min(1)
-    .optional()
-    .describe(
-      'Besides the ranking, the judge gives each run points per criterion on this fixed scale (a level with a description each), so runs compare across experiments',
-    ),
-}).refine((j) => new Set((j.scale ?? []).map((c) => c.id)).size === (j.scale ?? []).length, {
-  message: 'Two scale criteria have the same id',
-  path: ['scale'],
-}).refine((j) => !j.optional_inputs.some((name) => j.inputs.includes(name)), {
-  message: 'A file is in both inputs and optional_inputs',
-  path: ['optional_inputs'],
-}).refine((j) => !(j.include_summary && [...j.inputs, ...j.optional_inputs].includes('summary.md')), {
-  message: 'An input named summary.md would be replaced by the run summary: rename the artifact, or set include_summary: false',
-  path: ['inputs'],
-})
+export const evalTaskJudgeSchema = z
+  .strictObject({
+    rubric: z
+      .string()
+      .min(1)
+      .describe(
+        'What makes a run better, in plain text. The judge ranks runs of the task by it; hard checks stay in success_criteria',
+      ),
+    inputs: z
+      .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "A file name in the run's artifacts/"))
+      .default([])
+      .describe(
+        "Artifacts the judge gets of each run (names in the run's artifacts/, e.g. final.png). A run without one of them is not judged",
+      ),
+    optional_inputs: z
+      .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "A file name in the run's artifacts/"))
+      .default([])
+      .describe(
+        'Artifacts the judge gets of the runs that have them, e.g. inside.png made only when a housing hides the model; say in the rubric what they show',
+      ),
+    include_summary: z
+      .boolean()
+      .default(true)
+      .describe("Give the judge each run's summary.md from its digest: the flow of tool calls and the checks passed"),
+    scale: z
+      .array(evalScaleCriterionSchema)
+      .min(1)
+      .optional()
+      .describe(
+        'Besides the ranking, the judge gives each run points per criterion on this fixed scale (a level with a description each), so runs compare across experiments',
+      ),
+  })
+  .refine((j) => new Set((j.scale ?? []).map((c) => c.id)).size === (j.scale ?? []).length, {
+    message: 'Two scale criteria have the same id',
+    path: ['scale'],
+  })
+  .refine((j) => !j.optional_inputs.some((name) => j.inputs.includes(name)), {
+    message: 'A file is in both inputs and optional_inputs',
+    path: ['optional_inputs'],
+  })
+  .refine((j) => !(j.include_summary && [...j.inputs, ...j.optional_inputs].includes('summary.md')), {
+    message:
+      'An input named summary.md would be replaced by the run summary: rename the artifact, or set include_summary: false',
+    path: ['inputs'],
+  })
 
 /** RepoDeck's delegation MCP server, as the agent sees it (`mcp__delegation__delegate`). */
 export const DELEGATION_SERVER_NAME = 'delegation'
@@ -141,11 +152,7 @@ export const evalTaskSchema = z.strictObject({
     .array(z.string().min(1))
     .default([])
     .describe('Follow-up requests, sent one by one in the same conversation'),
-  start: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('Folder in the task folder whose contents each run starts with'),
+  start: z.string().min(1).optional().describe('Folder in the task folder whose contents each run starts with'),
   run_limits: z
     .strictObject({
       turn_timeout: z.number().positive().default(900).describe('Seconds per request'),
@@ -162,7 +169,9 @@ export const evalTaskSchema = z.strictObject({
     ),
   judge: evalTaskJudgeSchema
     .optional()
-    .describe("How an LLM judge compares runs of this task (the experiment's judge). Not part of the run or check hash"),
+    .describe(
+      "How an LLM judge compares runs of this task (the experiment's judge). Not part of the run or check hash",
+    ),
 })
 
 export const evalServerSchema = z.strictObject({
@@ -240,7 +249,9 @@ export const evalAgentSchema = z.discriminatedUnion('type', [
 ])
 
 export const evalJudgeSchema = z.strictObject({
-  agent: evalAgentSchema.describe("The ACP agent that judges, as a variant's agent. Claude Code always gets Read and Write"),
+  agent: evalAgentSchema.describe(
+    "The ACP agent that judges, as a variant's agent. Claude Code always gets Read and Write",
+  ),
   batch_size: z
     .number()
     .int()
@@ -368,13 +379,14 @@ export const evalRunSchema = z.object({
   status: z
     .enum(['passed', 'failed', 'error', 'ungraded'])
     .describe('error: the runner, agent or check broke. It says nothing about the server'),
-  stopped: z
-    .string()
-    .describe("done, turn_timeout, max_tool_calls, error, or the agent's own stop reason"),
+  stopped: z.string().describe("done, turn_timeout, max_tool_calls, error, or the agent's own stop reason"),
   error: z.string().optional(),
   started_at: z.string(),
   duration_ms: z.number().describe("The agent's time, without setup and checks"),
-  work_dir: z.string().optional().describe('The folder the agent worked in (removed after the run; `work/` has a copy)'),
+  work_dir: z
+    .string()
+    .optional()
+    .describe('The folder the agent worked in (removed after the run; `work/` has a copy)'),
   server: z.object({
     name: z.string().optional(),
     version: z.string().optional(),
@@ -422,7 +434,9 @@ const digestStepSchema = z.object({
   summary: z.string().optional().describe('One line: what the call did (a shell command as shlens reads it)'),
   shell: z.boolean().optional().describe('A shell command'),
   files: z
-    .array(z.object({ path: z.string().describe('Relative to the run folder where possible'), op: z.enum(DIGEST_FILE_OPS) }))
+    .array(
+      z.object({ path: z.string().describe('Relative to the run folder where possible'), op: z.enum(DIGEST_FILE_OPS) }),
+    )
     .optional(),
   delegate: z
     .string()
@@ -525,9 +539,19 @@ export const judgeBatchSchema = z.object({
     .describe("By letter: the level per scale criterion (when the task's judge has a scale)"),
   error: z.string().optional(),
   attempts: z.number().int().describe('2: the first answer was not valid'),
-  images_attached: z.number().int().optional().describe('Inputs sent as images with the prompt (the judge takes images)'),
+  images_attached: z
+    .number()
+    .int()
+    .optional()
+    .describe('Inputs sent as images with the prompt (the judge takes images)'),
   tool_calls: z.number().int().optional().describe("The judge's tool calls (reading files, writing the ranking)"),
-  judge: z.object({ hash: z.string(), label: z.string(), name: z.string().optional(), version: z.string().optional(), model: z.string().optional() }),
+  judge: z.object({
+    hash: z.string(),
+    label: z.string(),
+    name: z.string().optional(),
+    version: z.string().optional(),
+    model: z.string().optional(),
+  }),
   rubric_hash: z.string().describe('Of the rubric, the inputs, include_summary and the scale'),
   superseded: z.boolean().optional().describe('Replaced by `judge --force`: kept, not counted'),
   started_at: z.string(),
@@ -541,7 +565,9 @@ export const judgePointsSchema = z.object({
   criteria: z
     .record(z.string(), z.object({ mean: z.number(), n: z.number().int().describe('Batches that gave it points') }))
     .describe('By criterion id'),
-  total: z.number().describe("Mean of the criteria, each as (mean - lowest level) / (highest - lowest) * 100: 0 to 100"),
+  total: z
+    .number()
+    .describe('Mean of the criteria, each as (mean - lowest level) / (highest - lowest) * 100: 0 to 100'),
 })
 
 /** A run's place in the judge's rankings of its task, fitted over all current batches. */
@@ -551,7 +577,9 @@ export const judgeScoreSchema = z.object({
   wins: z.number().int().describe('Runs it was ranked above, over its batches'),
   comparisons: z.number().int().describe('Runs it was ranked with, over its batches'),
   batches: z.number().int(),
-  points: judgePointsSchema.optional().describe("On the task's fixed scale, over its current batches (when it has one)"),
+  points: judgePointsSchema
+    .optional()
+    .describe("On the task's fixed scale, over its current batches (when it has one)"),
 })
 
 /** `results/<experiment>/judgments/<task>.json` */

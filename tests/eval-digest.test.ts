@@ -21,7 +21,9 @@ describe('files of a call', () => {
   test("Claude Code's file tools, relative to the run folder", () => {
     const of = (name: string, input: unknown) => describeCall({ name, input }, W).files
     expect(of('Read', { file_path: `${W}/src/a.ts` })).toEqual([{ path: 'src/a.ts', op: 'read' }])
-    expect(of('Edit', { file_path: `${W}/a.ts`, old_string: 'x', new_string: 'y' })).toEqual([{ path: 'a.ts', op: 'edit' }])
+    expect(of('Edit', { file_path: `${W}/a.ts`, old_string: 'x', new_string: 'y' })).toEqual([
+      { path: 'a.ts', op: 'edit' },
+    ])
     expect(of('MultiEdit', { file_path: `${W}/a.ts`, edits: [] })).toEqual([{ path: 'a.ts', op: 'edit' }])
     expect(of('Write', { file_path: '/etc/hosts', content: '' })).toEqual([{ path: '/etc/hosts', op: 'write' }])
     expect(of('NotebookEdit', { notebook_path: `${W}/n.ipynb` })).toEqual([{ path: 'n.ipynb', op: 'edit' }])
@@ -62,7 +64,13 @@ describe('files of a call', () => {
     ])
     expect(shellFiles('ls', W).files).toEqual([{ path: '.', op: 'list' }])
     const bash = describeCall({ name: 'Bash', input: { command: 'jq . a.json > b.json' } }, W)
-    expect(bash).toMatchObject({ shell: true, files: [{ path: 'a.json', op: 'read' }, { path: 'b.json', op: 'write' }] })
+    expect(bash).toMatchObject({
+      shell: true,
+      files: [
+        { path: 'a.json', op: 'read' },
+        { path: 'b.json', op: 'write' },
+      ],
+    })
   })
 
   test('the run folder of an older run comes from its paths', async () => {
@@ -77,10 +85,22 @@ describe('a digest', () => {
     const d = makeDigest(run)
     expect(evalDigestSchema.parse(d)).toEqual(d)
     expect(d).toMatchObject({ status: 'failed', turns: 2, cost_usd: 0.21, checks: { passed: 1, total: 2 } })
-    expect(d.checks.failed).toEqual([{ name: 'no loadConfig left', detail: 'src/legacy.ts:4 still calls loadConfig second line' }])
+    expect(d.checks.failed).toEqual([
+      { name: 'no loadConfig left', detail: 'src/legacy.ts:4 still calls loadConfig second line' },
+    ])
     expect(d.steps).toHaveLength(run.tool_calls.length)
-    expect(d.steps[15]).toMatchObject({ tool: 'lint', ok: false, code: 'LINT_ERROR', error: 'src/cli.ts:3 unused import' })
-    expect(d.steps[10]).toMatchObject({ tool: 'Bash', ok: false, shell: true, error: 'error: Cannot find module "./lib/old"' })
+    expect(d.steps[15]).toMatchObject({
+      tool: 'lint',
+      ok: false,
+      code: 'LINT_ERROR',
+      error: 'src/cli.ts:3 unused import',
+    })
+    expect(d.steps[10]).toMatchObject({
+      tool: 'Bash',
+      ok: false,
+      shell: true,
+      error: 'error: Cannot find module "./lib/old"',
+    })
     expect(JSON.stringify(d).length).toBeLessThan(JSON.stringify(run).length / 3)
   })
 
@@ -98,7 +118,12 @@ describe('a digest', () => {
   test('the file tree folds folders with one folder in them', () => {
     const rows = fileTree([
       { files: [{ path: 'src/lib/deep/a.ts', op: 'read' }] },
-      { files: [{ path: 'src/lib/deep/b.ts', op: 'edit' }, { path: '/tmp/x/y.txt', op: 'write' }] },
+      {
+        files: [
+          { path: 'src/lib/deep/b.ts', op: 'edit' },
+          { path: '/tmp/x/y.txt', op: 'write' },
+        ],
+      },
       { files: [{ path: 'src/**/*.py', op: 'delete' }] },
     ])
     expect(rows.map((r) => [r.label, r.depth, r.folder, r.touches])).toEqual([
@@ -167,7 +192,9 @@ describe('compacted runs in an experiment', () => {
         task_id: 't',
         description: 'd',
         initial_prompt: 'one',
-        success_criteria: [{ type: 'run_command', command: 'test -s "$EVAL_WORKDIR/answer.txt"', description: 'wrote it' }],
+        success_criteria: [
+          { type: 'run_command', command: 'test -s "$EVAL_WORKDIR/answer.txt"', description: 'wrote it' },
+        ],
       }),
     )
     await fs.writeFile(
@@ -177,7 +204,12 @@ describe('compacted runs in an experiment', () => {
         server_name: 'fake',
         tasks: ['t'],
         servers: [{ id: 'v1', command: process.execPath, args: [path.join(FIXTURES, 'fake-mcp-server.mjs'), '9.9'] }],
-        variants: [{ variant_id: 'a', agent: { type: 'acp', command: process.execPath, args: [path.join(FIXTURES, 'fake-acp-agent.mjs')] } }],
+        variants: [
+          {
+            variant_id: 'a',
+            agent: { type: 'acp', command: process.execPath, args: [path.join(FIXTURES, 'fake-acp-agent.mjs')] },
+          },
+        ],
       }),
     )
   })

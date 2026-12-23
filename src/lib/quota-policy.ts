@@ -27,14 +27,7 @@ export function parseIsoDurationHours(raw?: string | null): number | null {
   const hours = Number(m[5] ?? 0)
   const mins = Number(m[6] ?? 0)
   const secs = Number(m[7] ?? 0)
-  const total =
-    years * 365 * 24 +
-    months * 30 * 24 +
-    weeks * 7 * 24 +
-    days * 24 +
-    hours +
-    mins / 60 +
-    secs / 3600
+  const total = years * 365 * 24 + months * 30 * 24 + weeks * 7 * 24 + days * 24 + hours + mins / 60 + secs / 3600
   return total > 0 ? total : null
 }
 
@@ -48,11 +41,7 @@ function inferWindowHours(meter: QuotaMeter): number | null {
   return null
 }
 
-function toWindowAssessment(
-  pool: QuotaPool,
-  meter: QuotaMeter,
-  nowMs: number,
-): WindowAssessment | null {
+function toWindowAssessment(pool: QuotaPool, meter: QuotaMeter, nowMs: number): WindowAssessment | null {
   if (typeof meter.usedPercent !== 'number' || !Number.isFinite(meter.usedPercent)) {
     return null
   }
@@ -95,9 +84,7 @@ export function extractPrimaryWindows(
   shortWindow: WindowAssessment | null
   longWindow: WindowAssessment | null
 } {
-  const candidatePools = pools.filter(
-    (p) => !EXCLUDED_SURPLUS_POOL_IDS.has(p.poolId.toLowerCase()),
-  )
+  const candidatePools = pools.filter((p) => !EXCLUDED_SURPLUS_POOL_IDS.has(p.poolId.toLowerCase()))
   if (candidatePools.length === 0) {
     return { primaryPool: null, shortWindow: null, longWindow: null }
   }
@@ -198,10 +185,7 @@ export function evaluateQuotaPolicy(
 
   const expectedLongPct =
     longWindow?.elapsedPct != null
-      ? Math.round(
-          Math.min(policy.targetWeeklyPct, (longWindow.elapsedPct / 100) * policy.targetWeeklyPct) *
-            10,
-        ) / 10
+      ? Math.round(Math.min(policy.targetWeeklyPct, (longWindow.elapsedPct / 100) * policy.targetWeeklyPct) * 10) / 10
       : null
 
   // 1. Check hard exhaustion first (never burn paid extra_usage)
@@ -237,9 +221,7 @@ export function evaluateQuotaPolicy(
   // 2. Check short-window safety ceiling (keep interactive headroom)
   if (shortWindow && shortWindow.usedPercent >= policy.shortWindowCeilingPct) {
     const resetHint =
-      shortWindow.hoursToReset != null
-        ? ` (resets in ${formatDurationCompact(shortWindow.hoursToReset)})`
-        : ''
+      shortWindow.hoursToReset != null ? ` (resets in ${formatDurationCompact(shortWindow.hoursToReset)})` : ''
     return {
       runnerId: snapshot.runnerId,
       runnerLabel: snapshot.runnerLabel,
@@ -274,8 +256,7 @@ export function evaluateQuotaPolicy(
 
   // 4. Compute surplus according to mode
   let surplusPct = 0
-  const inEndWindow =
-    longWindow?.hoursToReset != null && longWindow.hoursToReset <= policy.endWindowHours
+  const inEndWindow = longWindow?.hoursToReset != null && longWindow.hoursToReset <= policy.endWindowHours
 
   if (longWindow) {
     const totalLeftToTarget = Math.max(0, policy.targetWeeklyPct - longWindow.usedPercent)
@@ -283,8 +264,7 @@ export function evaluateQuotaPolicy(
       surplusPct = inEndWindow ? totalLeftToTarget : 0
     } else {
       // Pacing mode: surplus relative to linear burndown curve, escalating to full remaining budget in end-window
-      const pacingSurplus =
-        expectedLongPct !== null ? Math.max(0, expectedLongPct - longWindow.usedPercent) : 0
+      const pacingSurplus = expectedLongPct !== null ? Math.max(0, expectedLongPct - longWindow.usedPercent) : 0
       surplusPct = inEndWindow ? Math.max(pacingSurplus, totalLeftToTarget) : pacingSurplus
     }
   } else if (shortWindow) {
@@ -306,14 +286,10 @@ export function evaluateQuotaPolicy(
 
     const longDesc = longWindow
       ? `7d at ${longWindow.usedPercent}%${
-          longWindow.hoursToReset != null
-            ? ` (${formatDurationCompact(longWindow.hoursToReset)} left)`
-            : ''
+          longWindow.hoursToReset != null ? ` (${formatDurationCompact(longWindow.hoursToReset)} left)` : ''
         }${expectedLongPct != null ? ` vs ${expectedLongPct}% pace` : ''}`
       : ''
-    const shortDesc = shortWindow
-      ? `5h at ${shortWindow.usedPercent}% (cap ${policy.shortWindowCeilingPct}%)`
-      : ''
+    const shortDesc = shortWindow ? `5h at ${shortWindow.usedPercent}% (cap ${policy.shortWindowCeilingPct}%)` : ''
     const joined = [longDesc, shortDesc].filter(Boolean).join('; ')
 
     return {

@@ -38,7 +38,7 @@ const SCHEMAS = [
   {
     file: 'eval-overrides.schema.json',
     title: 'MCP server eval: overrides',
-    description: "Texts of an MCP server that an eval replaces: its instructions, tool and parameter descriptions.",
+    description: 'Texts of an MCP server that an eval replaces: its instructions, tool and parameter descriptions.',
     schema: evalOverridesSchema,
     io: 'input',
   },
@@ -59,7 +59,8 @@ const SCHEMAS = [
   {
     file: 'eval-judgments.schema.json',
     title: 'MCP server eval: judgments of a task (judgments/<task>.json)',
-    description: "The LLM judge's batches of one task (runs under letters, ranking, reasons) and the scores fitted from them.",
+    description:
+      "The LLM judge's batches of one task (runs under letters, ranking, reasons) and the scores fitted from them.",
     schema: judgmentsSchema,
     io: 'output',
   },

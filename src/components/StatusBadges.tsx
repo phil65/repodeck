@@ -1,16 +1,8 @@
-import {
-  CheckCircle2,
-  CircleDashed,
-  Clock,
-  XCircle,
-} from 'lucide-react'
+import { CheckCircle2, CircleDashed, Clock, XCircle } from 'lucide-react'
 import { cn } from '../lib/utils'
 import type { CiState, ForgeKind, TechTag } from '../lib/types'
 
-export const FORGE_META: Record<
-  ForgeKind,
-  { label: string; short: string; className: string }
-> = {
+export const FORGE_META: Record<ForgeKind, { label: string; short: string; className: string }> = {
   github: {
     label: 'GitHub',
     short: 'GH',
@@ -38,24 +30,10 @@ export const FORGE_META: Record<
   },
 }
 
-export function ForgeBadge({
-  forge,
-  host,
-  compact = true,
-}: {
-  forge: ForgeKind
-  host?: string
-  compact?: boolean
-}) {
+export function ForgeBadge({ forge, host, compact = true }: { forge: ForgeKind; host?: string; compact?: boolean }) {
   const meta = FORGE_META[forge]
   const label =
-    forge === 'gitea' && host?.includes('codeberg')
-      ? compact
-        ? 'CB'
-        : 'Codeberg'
-      : compact
-        ? meta.short
-        : meta.label
+    forge === 'gitea' && host?.includes('codeberg') ? (compact ? 'CB' : 'Codeberg') : compact ? meta.short : meta.label
   return (
     <span
       title={`${meta.label}${host ? ` (${host})` : ''}`}
@@ -69,10 +47,7 @@ export function ForgeBadge({
   )
 }
 
-export const TECH_META: Record<
-  TechTag,
-  { label: string; short: string; className: string; dotColor: string }
-> = {
+export const TECH_META: Record<TechTag, { label: string; short: string; className: string; dotColor: string }> = {
   python: {
     label: 'Python',
     short: 'PY',
@@ -120,10 +95,7 @@ export function TechBadge({ tech, compact = false }: { tech: TechTag; compact?: 
         meta.className,
       )}
     >
-      <span
-        className="h-1.5 w-1.5 rounded-full"
-        style={{ backgroundColor: meta.dotColor }}
-      />
+      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.dotColor }} />
       {compact ? meta.short : meta.label}
     </span>
   )
@@ -147,8 +119,7 @@ export function StackBadge({
     datacook: 'bg-rose-500/12 text-rose-300 border-rose-500/25',
     standalone: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
   }
-  const base =
-    colorMap[stack] ?? 'bg-teal-500/12 text-teal-300 border-teal-500/25'
+  const base = colorMap[stack] ?? 'bg-teal-500/12 text-teal-300 border-teal-500/25'
 
   const Tag = onClick ? 'button' : 'span'
   return (
@@ -168,13 +139,7 @@ export function StackBadge({
   )
 }
 
-export function CiStatusBadge({
-  state,
-  compact = false,
-}: {
-  state: CiState
-  compact?: boolean
-}) {
+export function CiStatusBadge({ state, compact = false }: { state: CiState; compact?: boolean }) {
   if (state === 'SUCCESS') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
@@ -207,13 +172,7 @@ export function CiStatusBadge({
   )
 }
 
-export function WorkflowConclusionBadge({
-  status,
-  conclusion,
-}: {
-  status: string
-  conclusion: string | null
-}) {
+export function WorkflowConclusionBadge({ status, conclusion }: { status: string; conclusion: string | null }) {
   const s = status.toUpperCase()
   const c = conclusion?.toUpperCase() ?? null
 

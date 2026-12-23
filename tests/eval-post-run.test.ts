@@ -57,7 +57,13 @@ async function write(task: Record<string, unknown>) {
   )
   await fs.writeFile(
     file,
-    stringify({ experiment_id: 'e', server_name: 'fake', tasks: ['t'], servers: [{ id: 'v1', ...SERVER }], variants: [{ variant_id: 'a', agent: AGENT }] }),
+    stringify({
+      experiment_id: 'e',
+      server_name: 'fake',
+      tasks: ['t'],
+      servers: [{ id: 'v1', ...SERVER }],
+      variants: [{ variant_id: 'a', agent: AGENT }],
+    }),
   )
 }
 
@@ -76,7 +82,9 @@ describe('post_run', () => {
   test('is optional, with a default timeout', () => {
     const base = { task_id: 't', description: 'd', initial_prompt: 'x', success_criteria: [CHECK] }
     expect(evalTaskSchema.parse(base).post_run).toEqual([])
-    expect(evalTaskSchema.parse({ ...base, post_run: [{ command: 'x', description: 'y' }] }).post_run[0]!.timeout).toBe(300)
+    expect(evalTaskSchema.parse({ ...base, post_run: [{ command: 'x', description: 'y' }] }).post_run[0]!.timeout).toBe(
+      300,
+    )
     expect(() => evalTaskSchema.parse({ ...base, post_run: [{ command: 'x' }] })).toThrow()
   })
 
@@ -215,7 +223,11 @@ describe('serving an artifact', () => {
     const key = { taskId: 't', serverId: 'v1', variantId: 'a', repeat: 1 }
     const get = (name: string, k = key) => getEvalArtifact('acme/app', 'evals/exp.yaml', k, name)
 
-    expect(await get('final.png')).toEqual({ path: path.join(runDir(), 'artifacts', 'final.png'), type: 'image/png', bytes: 70 })
+    expect(await get('final.png')).toEqual({
+      path: path.join(runDir(), 'artifacts', 'final.png'),
+      type: 'image/png',
+      bytes: 70,
+    })
     // A secret beside it, a link to it, paths: none of them
     await fs.writeFile(path.join(runDir(), 'artifacts', 'secret.png'), 'x')
     await fs.symlink('/etc/hostname', path.join(runDir(), 'artifacts', 'link.png'))

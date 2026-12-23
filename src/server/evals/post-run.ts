@@ -47,14 +47,20 @@ export async function makeArtifacts(planned: PlannedRun, signal?: AbortSignal): 
   for (const hook of hooks) {
     if (signal?.aborted) break
     try {
-      const r = await runShell(hook.command, { cwd: planned.task.dir, env, timeoutS: hook.timeout, signal, stdoutTail: 4000 })
+      const r = await runShell(hook.command, {
+        cwd: planned.task.dir,
+        env,
+        timeoutS: hook.timeout,
+        signal,
+        stdoutTail: 4000,
+      })
       if (r.aborted) break
       const tail = (r.stderr.trim() || r.stdout.trim()).slice(-600)
       const why = r.timedOut
-          ? `took longer than ${hook.timeout} s`
-          : r.code !== 0
-            ? `ended with exit code ${r.code}`
-            : null
+        ? `took longer than ${hook.timeout} s`
+        : r.code !== 0
+          ? `ended with exit code ${r.code}`
+          : null
       if (why) errors.push(`post_run "${hook.description}" ${why}${tail ? `\n${tail}` : ''}`)
     } catch (err) {
       errors.push(`post_run "${hook.description}" did not start: ${err instanceof Error ? err.message : String(err)}`)
@@ -80,7 +86,9 @@ export function describeArtifacts(outcome: PostRunOutcome): string[] {
       : '  artifacts: none made',
   ]
   if (total > ARTIFACTS_WARN_BYTES) {
-    lines.push(`  warning: ${formatBytes(total)} of artifacts for one run (over ${formatBytes(ARTIFACTS_WARN_BYTES)}; they are kept for good)`)
+    lines.push(
+      `  warning: ${formatBytes(total)} of artifacts for one run (over ${formatBytes(ARTIFACTS_WARN_BYTES)}; they are kept for good)`,
+    )
   }
   if (outcome.error) lines.push(outcome.error.replace(/^/gm, '    '))
   return lines

@@ -1,14 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  AlertTriangle,
-  Bot,
-  Clock,
-  Globe,
-  GripHorizontal,
-  Loader2,
-  RefreshCw,
-  SkipForward,
-} from 'lucide-react'
+import { AlertTriangle, Bot, Clock, Globe, GripHorizontal, Loader2, RefreshCw, SkipForward } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getActivitySnapshot, getLocalActivity } from '../functions/dashboard'
 import {
@@ -35,13 +26,7 @@ import {
   scrollChildIntoView,
 } from './ActivityTimeline'
 import type { TimeWindow } from '../lib/timeline'
-import type {
-  ActivityEventKind,
-  ActivityItem,
-  ActivitySnapshot,
-  LocalWorktreeInfo,
-  RepoRecord,
-} from '../lib/types'
+import type { ActivityEventKind, ActivityItem, ActivitySnapshot, LocalWorktreeInfo, RepoRecord } from '../lib/types'
 
 interface ActivityTimelineViewProps {
   repos: RepoRecord[]
@@ -163,8 +148,7 @@ export function ActivityTimelineView({
     const room = Math.round(root.bottom - panel.top - 20)
     if (panelRoom === null || Math.abs(room - panelRoom) > 1) setPanelRoom(room)
   })
-  const panelHeight =
-    tlHeight === null ? null : panelRoom === null ? tlHeight : clampPanelHeight(tlHeight, panelRoom)
+  const panelHeight = tlHeight === null ? null : panelRoom === null ? tlHeight : clampPanelHeight(tlHeight, panelRoom)
 
   // Local sources (sessions, worktrees, evals): local instance only
   const localQuery = useQuery({
@@ -198,9 +182,8 @@ export function ActivityTimelineView({
 
   const externalCount = useMemo(
     () =>
-      allEvents.filter(
-        (ev) => !ev.repoKey && ev.source !== 'local' && (showBots || !ev.isBot || ev.kind === 'ci'),
-      ).length,
+      allEvents.filter((ev) => !ev.repoKey && ev.source !== 'local' && (showBots || !ev.isBot || ev.kind === 'ci'))
+        .length,
     [allEvents, showBots],
   )
 
@@ -368,23 +351,19 @@ export function ActivityTimelineView({
     target.addEventListener('pointercancel', up)
   }
 
-  const onHoverFromTimeline = (item: ActivityItem | null) =>
-    setHovered(item ? { id: item.id, from: 'timeline' } : null)
-  const onHoverFromList = (item: ActivityItem | null) =>
-    setHovered(item ? { id: item.id, from: 'list' } : null)
+  const onHoverFromTimeline = (item: ActivityItem | null) => setHovered(item ? { id: item.id, from: 'timeline' } : null)
+  const onHoverFromList = (item: ActivityItem | null) => setHovered(item ? { id: item.id, from: 'list' } : null)
 
   const span = win.end - win.start
 
   return (
-    <div
-      ref={rootRef}
-      className="flex flex-col gap-2"
-      style={{ height: `calc(100vh - ${rootTop}px)`, minHeight: 520 }}
-    >
+    <div ref={rootRef} className="flex flex-col gap-2" style={{ height: `calc(100vh - ${rootTop}px)`, minHeight: 520 }}>
       {/* Running now */}
       <div className="flex min-h-7 shrink-0 items-center gap-1.5 overflow-x-auto">
         <span className="flex shrink-0 items-center gap-1.5 pr-1 text-[11px] font-semibold text-slate-300">
-          <span className={cn('h-2 w-2 rounded-full', running.length ? 'animate-pulse bg-amber-400' : 'bg-slate-600')} />
+          <span
+            className={cn('h-2 w-2 rounded-full', running.length ? 'animate-pulse bg-amber-400' : 'bg-slate-600')}
+          />
           Running now
         </span>
         {running.length === 0 && <span className="text-[11px] text-slate-500">nothing</span>}
@@ -526,7 +505,9 @@ export function ActivityTimelineView({
       {localQuery.error && mirrorKnown && !isServerMirror && (
         <div className="flex shrink-0 items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-200">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-          <span className="truncate">Local activity failed: {String((localQuery.error as Error).message ?? localQuery.error)}</span>
+          <span className="truncate">
+            Local activity failed: {String((localQuery.error as Error).message ?? localQuery.error)}
+          </span>
         </div>
       )}
 
@@ -560,7 +541,9 @@ export function ActivityTimelineView({
           ))}
           <span className="ml-2 hidden truncate font-mono text-[10px] text-slate-500 sm:inline">
             {new Date(win.start).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })} –{' '}
-            {following ? 'now' : new Date(win.end).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
+            {following
+              ? 'now'
+              : new Date(win.end).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
           </span>
           <span className="ml-auto hidden text-[10px] text-slate-600 md:inline">
             Ctrl+wheel zoom · drag or Shift+wheel pan · click a repo for branches
@@ -665,9 +648,7 @@ export function ActivityTimelineView({
               {grouped.map((group) => (
                 <section key={group.label} className="space-y-1.5">
                   <div className="flex items-center gap-2 px-1">
-                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      {group.label}
-                    </h3>
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{group.label}</h3>
                     <span className="rounded-full bg-white/6 px-1.5 py-0.2 font-mono text-[10px] text-slate-500">
                       {group.items.length}
                     </span>

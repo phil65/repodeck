@@ -31,17 +31,9 @@ export function parsePep440(raw: string): Pep440Version | null {
   const release = m[2]!.split('.').map((p) => Number.parseInt(p, 10))
   if (release.some((n) => Number.isNaN(n))) return null
 
-  const pre = m[3]
-    ? { tag: normalizePreTag(m[3]), num: m[4] ? Number.parseInt(m[4], 10) : 0 }
-    : null
+  const pre = m[3] ? { tag: normalizePreTag(m[3]), num: m[4] ? Number.parseInt(m[4], 10) : 0 } : null
   const post =
-    m[5] !== undefined
-      ? Number.parseInt(m[5], 10)
-      : m[6] !== undefined
-        ? m[7]
-          ? Number.parseInt(m[7], 10)
-          : 0
-        : null
+    m[5] !== undefined ? Number.parseInt(m[5], 10) : m[6] !== undefined ? (m[7] ? Number.parseInt(m[7], 10) : 0) : null
   const dev = m[8] !== undefined ? (m[9] ? Number.parseInt(m[9], 10) : 0) : null
 
   return {
@@ -193,7 +185,10 @@ export function satisfiesPep440Spec(versionStr: string, spec: string): boolean {
   if (!s || s === '*') return true
   const ver = parsePep440(versionStr)
   if (!ver) return true
-  const clauses = s.split(',').map((c) => c.trim()).filter(Boolean)
+  const clauses = s
+    .split(',')
+    .map((c) => c.trim())
+    .filter(Boolean)
   return clauses.every((clause) => satisfiesPep440Clause(ver, clause))
 }
 
@@ -220,11 +215,7 @@ export function cargoSpecToSemverRange(spec: string): string {
   return clauses.join(' ')
 }
 
-export function satisfiesVersionSpec(
-  ecosystem: VersionEcosystem,
-  versionStr: string,
-  spec: string,
-): boolean {
+export function satisfiesVersionSpec(ecosystem: VersionEcosystem, versionStr: string, spec: string): boolean {
   const s = spec.trim()
   if (!s || s === '*' || s === 'latest') return true
 

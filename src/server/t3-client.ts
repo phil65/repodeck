@@ -35,8 +35,7 @@ const APPROVAL_CODE_PREFIXES: Record<string, T3AccessLevel> = {
   FULL: 'full-access',
 }
 
-const APPROVAL_CODE_REGEX =
-  /^(READ|SUPERVISED|EDITS|AUTO|FULL)-([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{12})$/i
+const APPROVAL_CODE_REGEX = /^(READ|SUPERVISED|EDITS|AUTO|FULL)-([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{12})$/i
 
 export interface T3EnvironmentDescriptor {
   environmentId: string
@@ -74,20 +73,8 @@ export function isLoopbackT3Url(rawUrl: string): boolean {
  * Mints a short-lived one-time pairing code from the local `t3` CLI without touching
  * `~/.t3/userdata` directly. Only intended for loopback T3 servers owned by the local user.
  */
-export async function createLocalT3PairingCode(opts?: {
-  ttl?: string
-  label?: string
-}): Promise<string> {
-  const args = [
-    'auth',
-    'pairing',
-    'create',
-    '--ttl',
-    opts?.ttl ?? '5m',
-    '--label',
-    opts?.label ?? 'repodeck',
-    '--json',
-  ]
+export async function createLocalT3PairingCode(opts?: { ttl?: string; label?: string }): Promise<string> {
+  const args = ['auth', 'pairing', 'create', '--ttl', opts?.ttl ?? '5m', '--label', opts?.label ?? 'repodeck', '--json']
   let stdout = ''
   try {
     const res = await execFileAsync('t3', args, { timeout: 10_000 })
@@ -114,9 +101,7 @@ export async function createLocalT3PairingCode(opts?: {
   return code
 }
 
-export function parseT3ApprovalCode(
-  code: string,
-): { access: T3AccessLevel; canonicalCode: string } | null {
+export function parseT3ApprovalCode(code: string): { access: T3AccessLevel; canonicalCode: string } | null {
   const match = APPROVAL_CODE_REGEX.exec(code.trim())
   if (!match) return null
   const prefix = match[1].toUpperCase()
@@ -401,9 +386,7 @@ export class T3McpSession {
     })
 
     if (res.status === 401) {
-      throw new Error(
-        'T3 environment rejected the credential (HTTP 401). It may be expired or revoked — pair again.',
-      )
+      throw new Error('T3 environment rejected the credential (HTTP 401). It may be expired or revoked — pair again.')
     }
     if (!res.ok && res.status !== 202) {
       const body = await res.text().catch(() => '')
@@ -491,9 +474,7 @@ export class T3McpSession {
         continue
       }
       if (res.status === 401) {
-        throw new Error(
-          'T3 credential rejected (HTTP 401). Revoked or expired under Settings → Sharing & access.',
-        )
+        throw new Error('T3 credential rejected (HTTP 401). Revoked or expired under Settings → Sharing & access.')
       }
       const text = await res.text()
       if (!res.ok && res.status !== 202) {
@@ -509,11 +490,7 @@ export class T3McpSession {
     args: Record<string, unknown> = {},
     timeoutMs = 35_000,
   ): Promise<T> {
-    const raw = (await this.request(
-      'tools/call',
-      { name, arguments: args },
-      timeoutMs,
-    )) as McpCallToolResult
+    const raw = (await this.request('tools/call', { name, arguments: args }, timeoutMs)) as McpCallToolResult
     const text = (raw.content ?? []).map((b) => b.text ?? '').join('')
     if (raw.isError) {
       let detail = text || `T3 tool ${name} failed`
@@ -573,20 +550,11 @@ function parseEnvironmentRead(
   const envObj = (raw.environment ?? raw) as Record<string, unknown>
   const machine = (raw.machine ?? envObj.machine ?? {}) as Record<string, unknown>
   const environmentId =
-    asString(envObj.environmentId) ??
-    asString(envObj.id) ??
-    asString(raw.environmentId) ??
-    fallbackId
-  const label =
-    asString(envObj.label) ??
-    asString(envObj.name) ??
-    asString(machine.hostname) ??
-    fallbackLabel
+    asString(envObj.environmentId) ?? asString(envObj.id) ?? asString(raw.environmentId) ?? fallbackId
+  const label = asString(envObj.label) ?? asString(envObj.name) ?? asString(machine.hostname) ?? fallbackLabel
 
   const loadRaw = machine.loadAverage ?? machine.loadAvg
-  const loadAvg = Array.isArray(loadRaw)
-    ? loadRaw.filter((n): n is number => typeof n === 'number')
-    : null
+  const loadAvg = Array.isArray(loadRaw) ? loadRaw.filter((n): n is number => typeof n === 'number') : null
 
   const memTotal =
     asNumber(machine.totalMemoryMb) ??
@@ -698,14 +666,8 @@ export async function discoverT3Environments(
         const envArgs = env.isHub ? {} : { environmentId: env.environmentId }
 
         try {
-          const projRaw = await session.callTool<Record<string, unknown>>(
-            't3_project_list',
-            envArgs,
-            15_000,
-          )
-          const projList = (projRaw.projects ?? projRaw.items ?? []) as Array<
-            Record<string, unknown>
-          >
+          const projRaw = await session.callTool<Record<string, unknown>>('t3_project_list', envArgs, 15_000)
+          const projList = (projRaw.projects ?? projRaw.items ?? []) as Array<Record<string, unknown>>
           const mappedProjects: T3ProjectInfo[] = []
           for (const p of projList) {
             const id = asString(p.id) ?? asString(p.projectId) ?? ''
@@ -714,7 +676,7 @@ export async function discoverT3Environments(
             const name =
               asString(p.name) ??
               asString(p.title) ??
-              (workspaceRoot ? workspaceRoot.split('/').filter(Boolean).pop() ?? id : id)
+              (workspaceRoot ? (workspaceRoot.split('/').filter(Boolean).pop() ?? id) : id)
             mappedProjects.push({
               id,
               name,
@@ -728,19 +690,12 @@ export async function discoverT3Environments(
         }
 
         try {
-          const capsRaw = await session.callTool<Record<string, unknown>>(
-            'orchestrator_capabilities',
-            envArgs,
-            15_000,
-          )
+          const capsRaw = await session.callTool<Record<string, unknown>>('orchestrator_capabilities', envArgs, 15_000)
           const provList = (capsRaw.providers ?? []) as Array<Record<string, unknown>>
           providersByEnv[env.environmentId] = provList
             .map((p) => {
               const providerInstanceId =
-                asString(p.providerInstanceId) ??
-                asString(p.instanceId) ??
-                asString(p.id) ??
-                ''
+                asString(p.providerInstanceId) ?? asString(p.instanceId) ?? asString(p.id) ?? ''
               if (!providerInstanceId) return null
               const provider = asString(p.provider) ?? asString(p.kind) ?? providerInstanceId
               const label = asString(p.label) ?? asString(p.name) ?? provider
@@ -803,9 +758,7 @@ export async function launchT3Thread(
   } else {
     args.projectId = opts.projectId
     if (opts.workspaceStrategy === 'worktree') {
-      args.workspaceStrategy = opts.baseRef
-        ? { type: 'worktree', baseRef: opts.baseRef }
-        : { type: 'worktree' }
+      args.workspaceStrategy = opts.baseRef ? { type: 'worktree', baseRef: opts.baseRef } : { type: 'worktree' }
     }
   }
 
@@ -848,22 +801,14 @@ export async function pollT3Thread(
   }
 
   const [readRaw, pendingRaw] = await Promise.all([
-    session.callTool<Record<string, unknown>>(
-      't3_thread_read',
-      { ...baseArgs, view: 'activity', limit: 40 },
-      20_000,
-    ),
+    session.callTool<Record<string, unknown>>('t3_thread_read', { ...baseArgs, view: 'activity', limit: 40 }, 20_000),
     session
       .callTool<Record<string, unknown>>('t3_pending_request', { ...baseArgs, action: 'list' }, 10_000)
       .catch(() => ({})),
   ])
 
   const threadObj = (readRaw.thread ?? readRaw) as Record<string, unknown>
-  const threadStatus =
-    asString(readRaw.status) ??
-    asString(threadObj.status) ??
-    asString(readRaw.runStatus) ??
-    null
+  const threadStatus = asString(readRaw.status) ?? asString(threadObj.status) ?? asString(readRaw.runStatus) ?? null
   const activeRunId = asString(readRaw.activeRunId) ?? asString(threadObj.activeRunId) ?? null
 
   const rawItems = (readRaw.items ?? readRaw.messages ?? []) as Array<Record<string, unknown>>
@@ -871,10 +816,7 @@ export async function pollT3Thread(
   const items: T3ThreadItemSummary[] = rawItems.map((it, idx) => {
     const kind = asString(it.kind) ?? asString(it.type) ?? 'item'
     const status = asString(it.status)
-    if (
-      (kind === 'approval_request' || kind === 'approval') &&
-      (status === 'waiting' || status === 'pending')
-    ) {
+    if ((kind === 'approval_request' || kind === 'approval') && (status === 'waiting' || status === 'pending')) {
       waitingApproval = true
     }
     const text =
@@ -910,17 +852,13 @@ export async function pollT3Thread(
             { ...baseArgs, action: 'read', requestId },
             10_000,
           )
-          const rawQs = Array.isArray(detail.questions)
-            ? (detail.questions as Array<Record<string, unknown>>)
-            : []
+          const rawQs = Array.isArray(detail.questions) ? (detail.questions as Array<Record<string, unknown>>) : []
           const questions = rawQs
             .map((q) => {
               const qId = asString(q.id)
               const qText = asString(q.question) ?? asString(q.prompt) ?? ''
               if (!qId) return null
-              const rawOpts = Array.isArray(q.options)
-                ? (q.options as Array<Record<string, unknown>>)
-                : []
+              const rawOpts = Array.isArray(q.options) ? (q.options as Array<Record<string, unknown>>) : []
               const options = rawOpts
                 .map((o) => {
                   const label = asString(o.label) ?? asString(o.title) ?? asString(o.value)
@@ -962,10 +900,9 @@ export async function pollT3Thread(
     )
     pendingQuestions.push(...readResults)
   } else {
-    const rawPending = (pendingObj.requests ??
-      pendingObj.items ??
-      pendingObj.questions ??
-      []) as Array<Record<string, unknown>>
+    const rawPending = (pendingObj.requests ?? pendingObj.items ?? pendingObj.questions ?? []) as Array<
+      Record<string, unknown>
+    >
     for (let idx = 0; idx < rawPending.length; idx++) {
       const q = rawPending[idx]
       pendingQuestions.push({
@@ -1046,11 +983,7 @@ export async function interruptT3Thread(
   if (opts.runId) {
     args.runId = opts.runId
   }
-  await session.callTool(
-    opts.force ? 't3_thread_force_stop' : 't3_thread_interrupt',
-    args,
-    20_000,
-  )
+  await session.callTool(opts.force ? 't3_thread_force_stop' : 't3_thread_interrupt', args, 20_000)
 }
 
 export async function cloneAndRegisterT3Project(
@@ -1091,9 +1024,7 @@ export async function cloneAndRegisterT3Project(
   const projObj = (created.project ?? created) as Record<string, unknown>
   const id = asString(projObj.id) ?? asString(projObj.projectId) ?? asString(created.projectId)
   if (!id) {
-    throw new Error(
-      `t3_project_create returned no project id: ${JSON.stringify(created).slice(0, 200)}`,
-    )
+    throw new Error(`t3_project_create returned no project id: ${JSON.stringify(created).slice(0, 200)}`)
   }
 
   return {

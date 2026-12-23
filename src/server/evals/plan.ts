@@ -140,7 +140,13 @@ export async function repodeckScript(name: string): Promise<string> {
   let dir = path.dirname(fileURLToPath(import.meta.url))
   for (;;) {
     const script = path.join(dir, 'scripts', name)
-    if (await fs.stat(script).then(() => true, () => false)) return script
+    if (
+      await fs.stat(script).then(
+        () => true,
+        () => false,
+      )
+    )
+      return script
     const parent = path.dirname(dir)
     if (parent === dir) throw new Error(`can't find RepoDeck's scripts/${name}`)
     dir = parent

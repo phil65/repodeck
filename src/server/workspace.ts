@@ -41,7 +41,10 @@ export interface WorkspaceScanResult {
 }
 
 function normPkg(name: string): string {
-  return name.trim().replace(/[-_.]+/g, '-').toLowerCase()
+  return name
+    .trim()
+    .replace(/[-_.]+/g, '-')
+    .toLowerCase()
 }
 
 function parsePyReqName(req: string): string {
@@ -117,9 +120,7 @@ async function expandSimpleGlob(root: string, pattern: string): Promise<string[]
   return []
 }
 
-async function readPyManifest(
-  manifestPath: string,
-): Promise<{
+async function readPyManifest(manifestPath: string): Promise<{
   name: string
   required: string[]
   optional: string[]
@@ -153,9 +154,7 @@ async function readPyManifest(
   }
 }
 
-async function readCargoManifest(
-  manifestPath: string,
-): Promise<{
+async function readCargoManifest(manifestPath: string): Promise<{
   name: string
   required: string[]
   optional: string[]
@@ -193,9 +192,7 @@ async function readCargoManifest(
   }
 }
 
-async function readJsManifest(
-  manifestPath: string,
-): Promise<{
+async function readJsManifest(manifestPath: string): Promise<{
   name: string
   required: string[]
   optional: string[]
@@ -307,11 +304,7 @@ async function inspectLocalGit(repoPath: string, folderName: string): Promise<Lo
 }
 
 /** Runs `worker` over `items`, at most `concurrency` at a time; results in input order. */
-export async function runPool<T, R>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
+export async function runPool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length)
   let index = 0
   async function next() {
@@ -359,11 +352,8 @@ export async function scanWorkspace(
     }
   }
 
-  const scanned = await runPool(
-    candidates,
-    10,
-    async ({ folderName, repoPath }): Promise<LocalRepoScan | null> => {
-      if (!(await fileExists(path.join(repoPath, '.git')))) return null
+  const scanned = await runPool(candidates, 10, async ({ folderName, repoPath }): Promise<LocalRepoScan | null> => {
+    if (!(await fileExists(path.join(repoPath, '.git')))) return null
 
     let remoteUrl = await execGit(repoPath, ['remote', 'get-url', 'origin'])
     if (!remoteUrl) {
@@ -491,9 +481,7 @@ export async function scanWorkspace(
     if (!r) continue
     if (seenCanonical.has(r.canonicalKey)) continue
     seenCanonical.add(r.canonicalKey)
-    const repoKey = usedRepoKeys.has(r.remoteFullNameLower)
-      ? r.canonicalKey
-      : r.remoteFullNameLower
+    const repoKey = usedRepoKeys.has(r.remoteFullNameLower) ? r.canonicalKey : r.remoteFullNameLower
     usedRepoKeys.add(repoKey)
     repos.push({ ...r, repoKey })
   }

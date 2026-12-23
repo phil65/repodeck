@@ -315,9 +315,7 @@ export async function getProviderBudgets(opts: BudgetOverviewOptions = {}): Prom
   }
 }
 
-function buildRow(
-  base: Omit<ProviderBudgetRow, 'effective' | 'lowThreshold' | 'low'>,
-): ProviderBudgetRow {
+function buildRow(base: Omit<ProviderBudgetRow, 'effective' | 'lowThreshold' | 'low'>): ProviderBudgetRow {
   const effective = effectiveBalance(base.reading, base.status, base.manual)
   const lowThreshold = resolveLowThreshold(base.manual, effective)
   const low = effective != null && lowThreshold != null && effective.amount < lowThreshold

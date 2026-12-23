@@ -1,9 +1,6 @@
 import type { FocusDirection, RepoRecord } from './types'
 
-export function getReachable(
-  startKey: string,
-  adjacency: Map<string, string[]>,
-): Set<string> {
+export function getReachable(startKey: string, adjacency: Map<string, string[]>): Set<string> {
   const visited = new Set<string>()
   const stack = [...(adjacency.get(startKey) ?? [])]
   while (stack.length > 0) {
@@ -29,14 +26,8 @@ export function getFocusedRepoKeys(
   const usersMap = new Map<string, string[]>()
 
   for (const r of repos) {
-    depsMap.set(
-      r.key,
-      includeOptional ? [...r.requiredDeps, ...r.optionalDeps] : r.requiredDeps,
-    )
-    usersMap.set(
-      r.key,
-      includeOptional ? [...r.usedBy, ...r.optionalUsedBy] : r.usedBy,
-    )
+    depsMap.set(r.key, includeOptional ? [...r.requiredDeps, ...r.optionalDeps] : r.requiredDeps)
+    usersMap.set(r.key, includeOptional ? [...r.usedBy, ...r.optionalUsedBy] : r.usedBy)
   }
 
   const result = new Set<string>([focusKey])
@@ -127,8 +118,7 @@ export function computeLayeredLayout(
     visiting.add(key)
     const repo = byKey.get(key)
     const deps = (repo?.requiredDeps ?? []).filter((d) => byKey.has(d))
-    const layer =
-      deps.length === 0 ? 0 : 1 + Math.max(...deps.map((d) => getLayer(d)))
+    const layer = deps.length === 0 ? 0 : 1 + Math.max(...deps.map((d) => getLayer(d)))
     visiting.delete(key)
     memo.set(key, layer)
     return layer
@@ -149,8 +139,7 @@ export function computeLayeredLayout(
   for (const layer of sortedLayers) {
     const col = columns.get(layer)!
     col.sort((a, b) => {
-      const degDiff =
-        b.usedBy.length + b.requiredDeps.length - (a.usedBy.length + a.requiredDeps.length)
+      const degDiff = b.usedBy.length + b.requiredDeps.length - (a.usedBy.length + a.requiredDeps.length)
       if (degDiff !== 0) return degDiff
       return a.key.localeCompare(b.key)
     })

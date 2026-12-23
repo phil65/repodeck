@@ -15,15 +15,7 @@ import {
 import { type AgentOutcome, runAgent } from './agent'
 import { runCriterion } from './check'
 import { startDelegation, totalsWithDelegates } from './delegation'
-import {
-  compactableBytes,
-  compactRun,
-  makeDigest,
-  readDigest,
-  readFullRun,
-  RUN_FILE,
-  writeDigest,
-} from './digest'
+import { compactableBytes, compactRun, makeDigest, readDigest, readFullRun, RUN_FILE, writeDigest } from './digest'
 import { type ProbedServer, probeMcpServer } from './mcp-probe'
 import { type EvalPlan, maxRepeats, type PlannedRun } from './plan'
 import { hasArtifacts, makeArtifacts, type PostRunOutcome } from './post-run'
@@ -208,7 +200,9 @@ const itemCell = ({ planned }: RunItem) => cellKey(planned.task.task.task_id, pl
  */
 export function experimentItems(plan: EvalPlan, items: readonly RunItem[]): RunItem[] {
   const started = new Set(items.filter((i) => i.run !== null).map((i) => `${itemCell(i)}\u0000${i.planned.repeat}`))
-  return items.filter((i) => i.planned.repeat <= plan.experiment.repeats || started.has(`${itemCell(i)}\u0000${i.planned.repeat}`))
+  return items.filter(
+    (i) => i.planned.repeat <= plan.experiment.repeats || started.has(`${itemCell(i)}\u0000${i.planned.repeat}`),
+  )
 }
 
 /** The finished, graded runs, as verdicts read them. */
@@ -385,7 +379,11 @@ export interface CompactCandidate {
  * compacted yet, with a known start more than `olderThanDays` ago (0: any). Runs no longer in the
  * experiment are left alone: a server put back in could want them graded again.
  */
-export async function compactCandidates(plan: EvalPlan, olderThanDays: number, now = Date.now()): Promise<CompactCandidate[]> {
+export async function compactCandidates(
+  plan: EvalPlan,
+  olderThanDays: number,
+  now = Date.now(),
+): Promise<CompactCandidate[]> {
   const cutoff = now - olderThanDays * 86_400_000
   const out: CompactCandidate[] = []
   for (const { planned, run, state } of await readItems(plan)) {
@@ -400,7 +398,9 @@ export async function compactCandidates(plan: EvalPlan, olderThanDays: number, n
 }
 
 /** Compacts the candidates one by one; a run that can't be compacted is named, the rest go on. */
-export async function compactRuns(candidates: readonly CompactCandidate[]): Promise<{ freed: number; failed: string[] }> {
+export async function compactRuns(
+  candidates: readonly CompactCandidate[],
+): Promise<{ freed: number; failed: string[] }> {
   let freed = 0
   const failed: string[] = []
   for (const c of candidates) {
@@ -444,7 +444,8 @@ export async function artifactSelection(
   }
   for (const { planned, run, state } of await readItems(plan)) {
     if (!selected.includes(planned.task.task.task_id) || planned.task.task.post_run.length === 0) continue
-    if (!run || (run.status !== 'passed' && run.status !== 'failed') || (state !== 'done' && state !== 'grade')) continue
+    if (!run || (run.status !== 'passed' && run.status !== 'failed') || (state !== 'done' && state !== 'grade'))
+      continue
     if (run.compacted_at) out.compacted++
     else if (!options.force && (await hasArtifacts(planned.dir))) out.done++
     else out.todo.push(planned)

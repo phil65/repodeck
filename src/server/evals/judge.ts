@@ -41,7 +41,12 @@ export const RANKING_FILE = 'ranking.json'
 /** Per judge call: generous, the judge only reads a few files and writes one. */
 const JUDGE_LIMITS = { turn_timeout: 900, max_tool_calls: 80 }
 /** Images attached to the prompt: formats every image-taking model reads, up to this size */
-const ATTACH_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif' }
+const ATTACH_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+}
 const ATTACH_MAX_BYTES = 3_500_000
 /** All images of one prompt together: past this the judge opens the rest itself (requests have a size limit) */
 const ATTACH_TOTAL_BYTES = 15_000_000
@@ -68,7 +73,10 @@ function judgeAgent(agent: EvalAgent, baseDir: string): EvalAgent {
   return { ...agent, tools: [...new Set([...agent.tools, 'Read', 'Write'])] }
 }
 
-export async function judgeSetup(plan: EvalPlan, overrides: { batch?: number; rounds?: number } = {}): Promise<JudgeSetup | null> {
+export async function judgeSetup(
+  plan: EvalPlan,
+  overrides: { batch?: number; rounds?: number } = {},
+): Promise<JudgeSetup | null> {
   const judge = plan.experiment.judge
   if (!judge) return null
   return {
@@ -86,7 +94,11 @@ export async function judgeSetup(plan: EvalPlan, overrides: { batch?: number; ro
  */
 export function rubricHash(judge: EvalTaskJudge): string {
   // Fields added later join the hash only when set, so judgments made before them stay current
-  const extra = judge.optional_inputs.length ? [judge.scale ?? null, { optional_inputs: judge.optional_inputs }] : judge.scale ? [judge.scale] : []
+  const extra = judge.optional_inputs.length
+    ? [judge.scale ?? null, { optional_inputs: judge.optional_inputs }]
+    : judge.scale
+      ? [judge.scale]
+      : []
   return hashOf(judge.rubric, judge.inputs, judge.include_summary, ...extra)
 }
 
@@ -102,8 +114,11 @@ export async function readJudgments(plan: EvalPlan, taskId: string): Promise<Jud
   } catch (err) {
     // Only a missing file is "not judged yet": any other error must never let a save replace
     // judgments that cost model quota
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { format: 1, task_id: taskId, batches: [], scores: {}, fitted_at: null }
-    throw new Error(`${file} can't be read (${(err as Error).message}): fix it or move it away, the judge won't overwrite it`)
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT')
+      return { format: 1, task_id: taskId, batches: [], scores: {}, fitted_at: null }
+    throw new Error(
+      `${file} can't be read (${(err as Error).message}): fix it or move it away, the judge won't overwrite it`,
+    )
   }
   try {
     return judgmentsSchema.parse(JSON.parse(text))
@@ -132,7 +147,12 @@ export interface JudgeRun {
   digest: EvalDigest
 }
 
-export function batchState(batch: JudgeBatch, runs: ReadonlyMap<string, JudgeRun>, judgeHash: string | null, rubric: string | null): BatchState {
+export function batchState(
+  batch: JudgeBatch,
+  runs: ReadonlyMap<string, JudgeRun>,
+  judgeHash: string | null,
+  rubric: string | null,
+): BatchState {
   if (batch.superseded) return 'superseded'
   if (batch.status === 'failed') return 'failed'
   if (batch.judge.hash !== judgeHash || batch.rubric_hash !== rubric) return 'stale'
@@ -152,7 +172,10 @@ export function batchKeys(batch: JudgeBatch): string[] {
  * Scores from the current batches: a fit over their rankings; with the task's scale also each
  * run's points (`aggregatePoints` over the batches it got points in).
  */
-export function fitScores(batches: readonly JudgeBatch[], scale?: readonly EvalScaleCriterion[] | null): Judgments['scores'] {
+export function fitScores(
+  batches: readonly JudgeBatch[],
+  scale?: readonly EvalScaleCriterion[] | null,
+): Judgments['scores'] {
   const rankings = batches.map((b) => b.ranking.map((l) => b.runs[l]!.key))
   const scores: Judgments['scores'] = Object.fromEntries(fitPlackettLuce(rankings))
   if (!scale?.length) return scores
@@ -198,7 +221,8 @@ function judgeRuns(task: LoadedTask, items: readonly RunItem[], config: EvalTask
   const runs = new Map<string, JudgeRun>()
   const skipped: { key: string; why: string }[] = []
   for (const { planned, run, state } of items) {
-    if (planned.task !== task || !run || state !== 'done' || (run.status !== 'passed' && run.status !== 'failed')) continue
+    if (planned.task !== task || !run || state !== 'done' || (run.status !== 'passed' && run.status !== 'failed'))
+      continue
     const key = runKeyOf(run)
     const have = new Set((run.artifacts ?? []).map((a) => a.name))
     const missing = config.inputs.filter((name) => !have.has(name))
@@ -218,7 +242,9 @@ export async function judgePlan(
 ): Promise<JudgeTaskPlan[]> {
   const tasks = [...new Map(plan.runs.map((r) => [r.task.task.task_id, r.task])).values()]
   if (tasks.some((t) => t.task.task_id === JUDGMENTS_DIR)) {
-    throw new Error(`a task named "${JUDGMENTS_DIR}" can't be judged: its results folder is where judgments go. Rename the task`)
+    throw new Error(
+      `a task named "${JUDGMENTS_DIR}" can't be judged: its results folder is where judgments go. Rename the task`,
+    )
   }
   if (options.taskId !== undefined && !tasks.some((t) => t.task.task_id === options.taskId)) {
     throw new Error(`no task "${options.taskId}" in this experiment (${tasks.map((t) => t.task.task_id).join(', ')})`)
@@ -230,13 +256,21 @@ export async function judgePlan(
     if (options.taskId !== undefined && taskId !== options.taskId) continue
     const config = task.task.judge ?? null
     const judgments = await readJudgments(plan, taskId)
-    const { runs, skipped } = config ? judgeRuns(task, items, config) : { runs: new Map<string, JudgeRun>(), skipped: [] }
+    const { runs, skipped } = config
+      ? judgeRuns(task, items, config)
+      : { runs: new Map<string, JudgeRun>(), skipped: [] }
     const rubric = config ? rubricHash(config) : null
     const states = new Map(judgments.batches.map((b) => [b.id, batchState(b, runs, setup?.hash ?? null, rubric)]))
     let todo: string[][] = []
     if (config && setup) {
-      const current = options.force ? [] : judgments.batches.filter((b) => states.get(b.id) === 'current').map(batchKeys)
-      todo = planBatches([...runs.keys()].sort(), current, { size: setup.batchSize, rounds: setup.rounds, seed: seedOf(taskId) })
+      const current = options.force
+        ? []
+        : judgments.batches.filter((b) => states.get(b.id) === 'current').map(batchKeys)
+      todo = planBatches([...runs.keys()].sort(), current, {
+        size: setup.batchSize,
+        rounds: setup.rounds,
+        seed: seedOf(taskId),
+      })
     }
     out.push({ taskId, task, config, rubricHash: rubric, runs, skipped, judgments, states, todo })
   }
@@ -307,10 +341,17 @@ function middleLevel(c: EvalScaleCriterion): number {
 }
 
 /** The judge's request: the task as the agents got it, the rubric, the runs, the answer format. */
-export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: readonly string[], workDir: string): string {
+export function judgePrompt(
+  task: LoadedTask,
+  config: EvalTaskJudge,
+  letters: readonly string[],
+  workDir: string,
+): string {
   const { initial_prompt, turns } = task.task
   const files = [...config.inputs, ...(config.include_summary ? ['summary.md'] : [])]
-  const optional = config.optional_inputs.length ? ` Some also have ${config.optional_inputs.join(', ')} (not every run makes ${config.optional_inputs.length > 1 ? 'them' : 'it'}; its absence alone says nothing).` : ''
+  const optional = config.optional_inputs.length
+    ? ` Some also have ${config.optional_inputs.join(', ')} (not every run makes ${config.optional_inputs.length > 1 ? 'them' : 'it'}; its absence alone says nothing).`
+    : ''
   const asked = turns.length
     ? [initial_prompt.trim(), ...turns.map((t, i) => `Follow-up request ${i + 2}:\n${t.trim()}`)].join('\n\n')
     : initial_prompt.trim()
@@ -319,7 +360,11 @@ export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: re
     ranking: [...letters].reverse(),
     reasons: Object.fromEntries(letters.map((l) => [l, 'what decided its place'])),
     ...(scale.length
-      ? { points: Object.fromEntries(letters.map((l) => [l, Object.fromEntries(scale.map((c) => [c.id, middleLevel(c)]))])) }
+      ? {
+          points: Object.fromEntries(
+            letters.map((l) => [l, Object.fromEntries(scale.map((c) => [c.id, middleLevel(c)]))]),
+          ),
+        }
       : {}),
   }
   const scaleText = scale.length
@@ -328,7 +373,12 @@ export function judgePrompt(task: LoadedTask, config: EvalTaskJudge, letters: re
         '## Points on a fixed scale',
         '',
         'Besides the ranking, give every run points on each criterion below: the level whose description fits the run best, one of the levels listed. The scale is absolute, the same for runs of other batches and experiments: compare each run with the descriptions, not with the other runs here. Use the whole scale: the lowest level when a run shows nothing of it, the highest only when it fully fits.',
-        ...scale.flatMap((c) => ['', `### ${c.id}: ${c.label.trim()}`, '', ...Object.entries(c.levels).map(([level, text]) => `- ${level}: ${text.trim()}`)]),
+        ...scale.flatMap((c) => [
+          '',
+          `### ${c.id}: ${c.label.trim()}`,
+          '',
+          ...Object.entries(c.levels).map(([level, text]) => `- ${level}: ${text.trim()}`),
+        ]),
       ]
     : []
   return [
@@ -371,7 +421,10 @@ async function readAnswer(
   try {
     raw = JSON.parse(await fs.readFile(path.join(workDir, RANKING_FILE), 'utf8'))
   } catch (err) {
-    fileError = (err as NodeJS.ErrnoException).code === 'ENOENT' ? `${RANKING_FILE} was not written` : `${RANKING_FILE} is no valid JSON`
+    fileError =
+      (err as NodeJS.ErrnoException).code === 'ENOENT'
+        ? `${RANKING_FILE} was not written`
+        : `${RANKING_FILE} is no valid JSON`
   }
   if (raw === null) raw = answerFromText(text)
   if (raw === null) return { error: fileError ?? 'no answer' }
@@ -402,7 +455,9 @@ export async function judgeBatch(job: BatchJob): Promise<JudgeBatch> {
   const workDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-judge-')))
   const startedAt = new Date().toISOString()
   const requests = 1 + taskPlan.task.task.turns.length
-  const runs = Object.fromEntries(keys.map((key, i) => [letters[i]!, { key, started_at: taskPlan.runs.get(key)!.digest.started_at }]))
+  const runs = Object.fromEntries(
+    keys.map((key, i) => [letters[i]!, { key, started_at: taskPlan.runs.get(key)!.digest.started_at }]),
+  )
   const judge = { hash: setup.hash, label: setup.label }
   try {
     const images: PromptImage[] = []
@@ -414,10 +469,12 @@ export async function judgeBatch(job: BatchJob): Promise<JudgeBatch> {
         await fs.mkdir(folder)
         for (const name of [...config.inputs, ...config.optional_inputs]) {
           const required = config.inputs.includes(name)
-          const data = await fs.readFile(path.join(run.dir, ARTIFACTS_DIR, name)).catch((err: NodeJS.ErrnoException) => {
-            if (!required && err.code === 'ENOENT') return null
-            throw err
-          })
+          const data = await fs
+            .readFile(path.join(run.dir, ARTIFACTS_DIR, name))
+            .catch((err: NodeJS.ErrnoException) => {
+              if (!required && err.code === 'ENOENT') return null
+              throw err
+            })
           if (!data) continue
           await fs.writeFile(path.join(folder, name), data)
           const type = ATTACH_TYPES[path.extname(name).toLowerCase()]
@@ -426,7 +483,8 @@ export async function judgeBatch(job: BatchJob): Promise<JudgeBatch> {
             images.push({ name: `run-${letters[i]}/${name}`, mimeType: type, data: data.toString('base64') })
           }
         }
-        if (config.include_summary) await fs.writeFile(path.join(folder, 'summary.md'), runSummary(letters[i]!, run.digest, requests))
+        if (config.include_summary)
+          await fs.writeFile(path.join(folder, 'summary.md'), runSummary(letters[i]!, run.digest, requests))
       }
     } catch (err) {
       // An input gone since planning (artifacts made again): this batch fails, the others go on
@@ -476,9 +534,11 @@ export async function judgeBatch(job: BatchJob): Promise<JudgeBatch> {
     if (job.signal?.aborted) throw new Error('interrupted')
     if (!outcome.error) answer = await readAnswer(workDir, outcome.turns.at(-1)?.answer ?? '', letters, config.scale)
     // A judge stopped by a limit may have left a draft: not a judgment
-    const stopped = !outcome.error && outcome.stopped !== 'done' ? `the judge stopped early (${outcome.stopped})` : undefined
+    const stopped =
+      !outcome.error && outcome.stopped !== 'done' ? `the judge stopped early (${outcome.stopped})` : undefined
     const ok = !outcome.error && !stopped && !('error' in answer)
-    const error = outcome.error ?? stopped ?? ('error' in answer ? `the judge's answer is not valid: ${answer.error}` : undefined)
+    const error =
+      outcome.error ?? stopped ?? ('error' in answer ? `the judge's answer is not valid: ${answer.error}` : undefined)
     return {
       id: job.id,
       runs,
@@ -536,7 +596,10 @@ export async function runJudging(plan: EvalPlan, options: JudgeRunOptions = {}):
     const judgments = t.judgments
     if (t.todo.length === 0 && !options.force) {
       // Nothing to judge, but batches may have gone stale since the scores were saved
-      const scores = fitScores(judgments.batches.filter((b) => t.states.get(b.id) === 'current'), t.config.scale)
+      const scores = fitScores(
+        judgments.batches.filter((b) => t.states.get(b.id) === 'current'),
+        t.config.scale,
+      )
       if (judgments.batches.length > 0 && JSON.stringify(scores) !== JSON.stringify(judgments.scores)) {
         judgments.scores = scores
         judgments.fitted_at = new Date().toISOString()

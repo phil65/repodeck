@@ -19,8 +19,22 @@
  * afterwards with `--sync` or `REPODECK_EVAL_SYNC=1` (docs/evals.md, "Remote").
  */
 import { parseArgs } from 'node:util'
-import { digestMetrics, EVAL_METRICS, type EvalMetricKey, formatChange, formatMetric, median, metricCell } from '../src/lib/eval-metrics'
-import { formatJudgeScore, formatLevel, formatPointsTotal, JUDGE_BATCH_MAX, JUDGE_BATCH_MIN } from '../src/lib/eval-judge'
+import {
+  digestMetrics,
+  EVAL_METRICS,
+  type EvalMetricKey,
+  formatChange,
+  formatMetric,
+  median,
+  metricCell,
+} from '../src/lib/eval-metrics'
+import {
+  formatJudgeScore,
+  formatLevel,
+  formatPointsTotal,
+  JUDGE_BATCH_MAX,
+  JUDGE_BATCH_MIN,
+} from '../src/lib/eval-judge'
 import type { JudgePoints, JudgeScore } from '../src/lib/eval-schema'
 import type { EvalRun } from '../src/lib/eval-schema'
 import {
@@ -76,16 +90,32 @@ function verdictLine(name: string, from: string, to: string, verdict: string): s
 /** Pass rate and every metric of a server against the baseline, one line each. */
 function printComparison(mine: VerdictRun[], base: VerdictRun[], tasks: number) {
   const [b, m] = [passCounts(base), passCounts(mine)]
-  console.log(verdictLine('passes', `${b.passed}/${b.graded}`, `${m.passed}/${m.graded}`, formatVerdict(cellVerdict(mine, base, 'passes'))))
+  console.log(
+    verdictLine(
+      'passes',
+      `${b.passed}/${b.graded}`,
+      `${m.passed}/${m.graded}`,
+      formatVerdict(cellVerdict(mine, base, 'passes')),
+    ),
+  )
   for (const { key, short } of EVAL_METRICS) {
     const cell = metricCell(mine, base, key)
     if (tasks === 1) {
       const verdict = cellVerdict(mine, base, key)
-      console.log(verdictLine(short, formatMetric(key, cell.baseline), formatMetric(key, cell.value), formatVerdict(verdict)))
+      console.log(
+        verdictLine(short, formatMetric(key, cell.baseline), formatMetric(key, cell.value), formatVerdict(verdict)),
+      )
     } else {
       const counts = formatCounts(countVerdicts(taskVerdicts(mine, base, key).values()))
       const change = cell.change === null ? '' : ` (${formatChange(cell.change)})`
-      console.log(verdictLine(short, formatMetric(key, cell.baseline), `${formatMetric(key, cell.value)}${change}`, `tasks: ${counts}`))
+      console.log(
+        verdictLine(
+          short,
+          formatMetric(key, cell.baseline),
+          `${formatMetric(key, cell.value)}${change}`,
+          `tasks: ${counts}`,
+        ),
+      )
     }
   }
 }
@@ -121,7 +151,9 @@ async function report(file: string) {
           changed ? `${changed} of an older prompt, server or agent` : '',
           toGrade ? `${toGrade} to grade again` : '',
           missing ? `${missing} missing` : '',
-          known.length ? `$${known.reduce((a, b) => a + b, 0).toFixed(2)}${known.length < done.length ? ' or more' : ''}` : '',
+          known.length
+            ? `$${known.reduce((a, b) => a + b, 0).toFixed(2)}${known.length < done.length ? ' or more' : ''}`
+            : '',
         ]
         console.log(`  ${variant_id.padEnd(16)} ${server.padEnd(12)} ${notes.filter(Boolean).join(', ')}`)
         const measured = done.filter((r) => r.status === 'passed').map((r) => digestMetrics(r).values)
@@ -140,7 +172,9 @@ async function report(file: string) {
     }
   }
   if (tasks.length > 1 && servers.length > 1) {
-    console.log('\nAll tasks (pass rate pooled; metrics: sum of task medians over tasks passed on both sides, verdicts per task)')
+    console.log(
+      '\nAll tasks (pass rate pooled; metrics: sum of task medians over tasks passed on both sides, verdicts per task)',
+    )
     for (const { variant_id } of plan.experiment.variants) {
       for (const server of servers.slice(1)) {
         console.log(`  ${variant_id} ${server} against ${baseline}:`)
@@ -170,10 +204,14 @@ async function printJudgeScores(plan: EvalPlan) {
     console.log(`  ${t.taskId}: ${current.length} batches${stale ? `, ${stale} stale` : ''}${todo}`)
     for (const { variant_id } of plan.experiment.variants) {
       for (const { id } of plan.experiment.servers) {
-        const mine = Object.entries(scores).filter(([key]) => key.startsWith(`${id}/${variant_id}/`)).map(([, s]) => s)
+        const mine = Object.entries(scores)
+          .filter(([key]) => key.startsWith(`${id}/${variant_id}/`))
+          .map(([, s]) => s)
         if (mine.length === 0) continue
         const mean = mine.reduce((a, s) => a + s.score, 0) / mine.length
-        console.log(`    ${variant_id.padEnd(16)} ${id.padEnd(12)} ${formatJudgeScore(mean).padStart(3)}${meanPoints(mine)}  (${mine.length} runs)`)
+        console.log(
+          `    ${variant_id.padEnd(16)} ${id.padEnd(12)} ${formatJudgeScore(mean).padStart(3)}${meanPoints(mine)}  (${mine.length} runs)`,
+        )
       }
     }
   }
@@ -195,7 +233,9 @@ function meanPoints(scores: readonly JudgeScore[]): string {
 /** `  points 72 (mechanism 3.5, looks 4)` of one run */
 function runPoints(points: JudgePoints | undefined): string {
   if (!points) return ''
-  return `  points ${formatPointsTotal(points.total).padStart(3)} (${Object.entries(points.criteria).map(([id, c]) => `${id} ${formatLevel(c.mean)}`).join(', ')})`
+  return `  points ${formatPointsTotal(points.total).padStart(3)} (${Object.entries(points.criteria)
+    .map(([id, c]) => `${id} ${formatLevel(c.mean)}`)
+    .join(', ')})`
 }
 
 /** `judge --dry-run`: per task the runs, what is judged already, and the batches to come. */
@@ -206,10 +246,15 @@ function printJudgePlan(tasks: JudgeTaskPlan[]) {
       continue
     }
     const count = (state: string) => t.judgments.batches.filter((b) => t.states.get(b.id) === state).length
-    const notes = [`${count('current')} judged batches`, count('stale') ? `${count('stale')} stale` : '', count('failed') ? `${count('failed')} failed` : '']
+    const notes = [
+      `${count('current')} judged batches`,
+      count('stale') ? `${count('stale')} stale` : '',
+      count('failed') ? `${count('failed')} failed` : '',
+    ]
     console.log(`${t.taskId}: ${t.runs.size} runs to judge, ${notes.filter(Boolean).join(', ')}`)
     for (const s of t.skipped) console.log(`  skipped ${s.key}: ${s.why}`)
-    for (const keys of t.todo) console.log(`  batch  ${keys.map((k, i) => `${String.fromCharCode(65 + i)} ${k}`).join('   ')}`)
+    for (const keys of t.todo)
+      console.log(`  batch  ${keys.map((k, i) => `${String.fromCharCode(65 + i)} ${k}`).join('   ')}`)
   }
 }
 
@@ -221,11 +266,16 @@ function printTaskScores(t: JudgeTaskPlan) {
   console.log(`\n${t.taskId}: ${current.length} batches`)
   for (const [key, s] of scores) {
     const status = t.runs.get(key)?.digest.status ?? ''
-    console.log(`  #${String(s.rank).padEnd(3)} ${key.padEnd(28)} ${formatJudgeScore(s.score).padStart(3)}  ${s.wins}/${s.comparisons} wins  ${status}${runPoints(s.points)}`)
+    console.log(
+      `  #${String(s.rank).padEnd(3)} ${key.padEnd(28)} ${formatJudgeScore(s.score).padStart(3)}  ${s.wins}/${s.comparisons} wins  ${status}${runPoints(s.points)}`,
+    )
   }
 }
 
-async function judge(file: string, options: { taskId?: string; batch?: number; rounds?: number; force: boolean; dryRun: boolean }) {
+async function judge(
+  file: string,
+  options: { taskId?: string; batch?: number; rounds?: number; force: boolean; dryRun: boolean },
+) {
   const plan = await planExperiment(file)
   const setup = await judgeSetup(plan, options)
   if (!setup) throw new Error(`${file} has no judge: (docs/evals.md, "Judge")`)
@@ -234,7 +284,9 @@ async function judge(file: string, options: { taskId?: string; batch?: number; r
     const tasks = await judgePlan(plan, setup, options)
     printJudgePlan(tasks)
     const calls = tasks.reduce((n, t) => n + t.todo.length, 0)
-    console.log(`\n${calls} judge calls${calls ? ' on your model quota' : ''}${options.force ? ' (--force: earlier batches are kept, not counted)' : ''}`)
+    console.log(
+      `\n${calls} judge calls${calls ? ' on your model quota' : ''}${options.force ? ' (--force: earlier batches are kept, not counted)' : ''}`,
+    )
     return
   }
   const interrupt = new AbortController()
@@ -255,7 +307,9 @@ async function judge(file: string, options: { taskId?: string; batch?: number; r
     ...options,
     signal: interrupt.signal,
     onBatchStart: (t, id, keys, index, total) => {
-      console.log(`${t.taskId} ${id} (${index}/${total}): ${keys.map((k, i) => `${String.fromCharCode(65 + i)} ${k}`).join(', ')}`)
+      console.log(
+        `${t.taskId} ${id} (${index}/${total}): ${keys.map((k, i) => `${String.fromCharCode(65 + i)} ${k}`).join(', ')}`,
+      )
     },
     onBatchDone: (_t, b) => {
       if (b.cost_usd === null) costKnown = false
@@ -264,7 +318,11 @@ async function judge(file: string, options: { taskId?: string; batch?: number; r
       if (b.status === 'ok') {
         console.log(`  ${b.ranking.join(' > ')}  (${took})`)
         for (const l of b.ranking) {
-          const points = b.points?.[l] ? ` [${Object.entries(b.points[l]).map(([id, level]) => `${id} ${level}`).join(', ')}]` : ''
+          const points = b.points?.[l]
+            ? ` [${Object.entries(b.points[l])
+                .map(([id, level]) => `${id} ${level}`)
+                .join(', ')}]`
+            : ''
           console.log(`    ${l}${points}: ${(b.reasons[l] ?? '').replace(/\s+/g, ' ')}`)
         }
       } else {
@@ -282,7 +340,9 @@ async function judge(file: string, options: { taskId?: string; batch?: number; r
 function printOutlook(plan: EvalPlan, items: RunItem[]) {
   const { repeats, watch } = plan.experiment
   const servers = plan.experiment.servers
-  console.log(`\nAdaptive repeats: ${repeats} to ${maxRepeats(plan.experiment)}, watching ${watch.join(', ')} against ${servers[0].id}`)
+  console.log(
+    `\nAdaptive repeats: ${repeats} to ${maxRepeats(plan.experiment)}, watching ${watch.join(', ')} against ${servers[0].id}`,
+  )
   if (servers.length < 2) {
     console.log('  one server: nothing to compare, so no adaptive repeats')
     return
@@ -314,7 +374,9 @@ async function compact(plan: EvalPlan, olderThan: number, dryRun: boolean) {
     return
   }
   for (const { digest: d, bytes: b } of candidates) {
-    console.log(`${dryRun ? 'would compact' : 'compact'}  ${d.task_id}  ${d.server_id}  ${d.variant_id}  #${d.repeat}  ${d.started_at.slice(0, 10)}  ${formatBytes(b)}`)
+    console.log(
+      `${dryRun ? 'would compact' : 'compact'}  ${d.task_id}  ${d.server_id}  ${d.variant_id}  #${d.repeat}  ${d.started_at.slice(0, 10)}  ${formatBytes(b)}`,
+    )
   }
   if (dryRun) {
     console.log(`\n${candidates.length} runs${age} would keep only their digest, ${formatBytes(bytes)} freed`)
@@ -348,7 +410,8 @@ async function artifacts(plan: EvalPlan, options: { taskId?: string; force: bool
   const sel = await artifactSelection(plan, options)
   for (const id of sel.withoutHooks) console.log(`task ${id} has no post_run`)
   if (sel.compacted) console.log(`${sel.compacted} compacted runs skipped: their run file is gone, post_run needs it`)
-  if (sel.done) console.log(`${sel.done} runs have artifacts already${options.force ? '' : ' (--force makes them again)'}`)
+  if (sel.done)
+    console.log(`${sel.done} runs have artifacts already${options.force ? '' : ' (--force makes them again)'}`)
   if (sel.todo.length === 0) {
     console.log('no run to make artifacts for')
     return
@@ -409,14 +472,19 @@ async function main() {
   })
   const [command, file] = positionals
   if (command === 'sync') {
-    return sync(positionals.slice(1), { dryRun: Boolean(values['dry-run']), target: values.to, digestsOnly: values['digests-only'] })
+    return sync(positionals.slice(1), {
+      dryRun: Boolean(values['dry-run']),
+      target: values.to,
+      digestsOnly: values['digests-only'],
+    })
   }
   if (!file || !['run', 'report', 'compact', 'artifacts', 'judge'].includes(command)) throw new Error(USAGE)
   if (command === 'judge') {
     const int = (name: string, raw: string | undefined, min: number, max: number) => {
       if (raw === undefined) return undefined
       const n = Number(raw)
-      if (!Number.isInteger(n) || n < min || n > max) throw new Error(`--${name} takes a whole number from ${min} to ${max}`)
+      if (!Number.isInteger(n) || n < min || n > max)
+        throw new Error(`--${name} takes a whole number from ${min} to ${max}`)
       return n
     }
     const dryRun = Boolean(values['dry-run'])
@@ -453,7 +521,9 @@ async function main() {
     for (const item of experimentItems(plan, items)) {
       // As runExperiment does: --regrade grades finished runs again, compacted ones can't be
       const regrade = item.state === 'done' && values.regrade && !item.run?.compacted_at
-      console.log(`${(regrade ? 'grade' : item.state).padEnd(8)} ${label(item.planned)}${item.run?.compacted_at ? '  (compacted)' : ''}`)
+      console.log(
+        `${(regrade ? 'grade' : item.state).padEnd(8)} ${label(item.planned)}${item.run?.compacted_at ? '  (compacted)' : ''}`,
+      )
     }
     const compacted = items.filter((i) => i.run?.compacted_at)
     const staleChecks = compacted.filter((i) => i.run?.check_hash !== i.planned.task.checkHash).length
@@ -464,7 +534,10 @@ async function main() {
     }
     const days = keepDays()
     const due = days > 0 ? await compactCandidates(plan, days) : []
-    if (due.length) console.log(`${due.length} runs are older than ${days} days: run compacts them when it is done (keeps their digest)`)
+    if (due.length)
+      console.log(
+        `${due.length} runs are older than ${days} days: run compacts them when it is done (keeps their digest)`,
+      )
     if (maxRepeats(plan.experiment) > plan.experiment.repeats) printOutlook(plan, items)
     return
   }

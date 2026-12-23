@@ -186,7 +186,13 @@ export interface EvalEditorData {
   repoKey: string
   tasks: { id: string; dir: string; description: string | null; problem: string | null }[]
   /** From `server.json`: the published packages, to start a version with `npx` or `uvx` */
-  packages: { registryType: string; identifier: string; version: string | null; runtimeHint: string | null; args: string[] }[]
+  packages: {
+    registryType: string
+    identifier: string
+    version: string | null
+    runtimeHint: string | null
+    args: string[]
+  }[]
   /** The name agents would see, from `server.json` or the repo */
   defaultServerName: string
   /** Stdio ACP runners configured in RepoDeck */

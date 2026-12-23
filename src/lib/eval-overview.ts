@@ -74,7 +74,10 @@ export function overviewCell(runs: readonly EvalRunSummary[]): EvalOverviewCell 
 }
 
 function lastRun(runs: readonly EvalRunSummary[]): string | null {
-  return runs.reduce<string | null>((last, r) => (r.startedAt && (!last || r.startedAt > last) ? r.startedAt : last), null)
+  return runs.reduce<string | null>(
+    (last, r) => (r.startedAt && (!last || r.startedAt > last) ? r.startedAt : last),
+    null,
+  )
 }
 
 export function experimentOverview(results: EvalExperimentResults): EvalExperimentOverview {
@@ -99,7 +102,11 @@ export function experimentOverview(results: EvalExperimentResults): EvalExperime
     variants: results.variants,
     tasks: results.tasks.map((t) => ({ id: t.id, description: t.description })),
     rows,
-    total: { ...overviewCell(results.runs), runs: results.runs.filter((r) => r.state !== 'missing').length, planned: results.runs.length },
+    total: {
+      ...overviewCell(results.runs),
+      runs: results.runs.filter((r) => r.state !== 'missing').length,
+      planned: results.runs.length,
+    },
     lastRunAt: lastRun(results.runs),
     judged: results.judge !== null,
   }

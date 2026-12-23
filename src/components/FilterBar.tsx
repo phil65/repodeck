@@ -1,14 +1,4 @@
-import {
-  Archive,
-  Bot,
-  EyeOff,
-  GitBranch,
-  Network,
-  Plug,
-  RotateCcw,
-  Search,
-  X,
-} from 'lucide-react'
+import { Archive, Bot, EyeOff, GitBranch, Network, Plug, RotateCcw, Search, X } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { TECH_META } from './StatusBadges'
 import type {
@@ -156,9 +146,7 @@ export function FilterBar({
                   onClick={() => onChangeFocus(focusRepo, d)}
                   className={cn(
                     'rounded px-1.5 py-0.5 text-[10px] font-medium capitalize transition',
-                    focusDir === d
-                      ? 'bg-sky-500/25 text-sky-200'
-                      : 'text-slate-400 hover:text-slate-200',
+                    focusDir === d ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-slate-200',
                   )}
                 >
                   {d === 'upstream' ? 'Deps ↓' : d === 'downstream' ? 'Users ↑' : 'Full tree'}
@@ -183,9 +171,7 @@ export function FilterBar({
             onClick={() => onChangeScope('workspace')}
             className={cn(
               'rounded-md px-2 py-1 font-medium transition',
-              scope === 'workspace'
-                ? 'bg-white/12 text-white'
-                : 'text-slate-400 hover:text-slate-200',
+              scope === 'workspace' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-slate-200',
             )}
           >
             {isServerMirror ? 'Mirrored' : 'Workspace'}
@@ -195,9 +181,7 @@ export function FilterBar({
             onClick={() => onChangeScope('all')}
             className={cn(
               'rounded-md px-2 py-1 font-medium transition',
-              scope === 'all'
-                ? 'bg-white/12 text-white'
-                : 'text-slate-400 hover:text-slate-200',
+              scope === 'all' ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-slate-200',
             )}
           >
             All GitHub
@@ -245,9 +229,7 @@ export function FilterBar({
         {accounts.filter((a) => a.enabled).length > 1 && (
           <>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                Account
-              </span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Account</span>
               <button
                 type="button"
                 onClick={() => onChangeAccount(undefined)}
@@ -289,9 +271,7 @@ export function FilterBar({
 
         {/* Stacks */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Stack
-          </span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Stack</span>
           <button
             type="button"
             onClick={() => onChangeStack(undefined)}
@@ -331,9 +311,7 @@ export function FilterBar({
 
         {/* Tech / Language bindings */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Tech
-          </span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Tech</span>
           {ALL_TECHS.map((t) => {
             const count = techCounts.get(t) ?? 0
             if (count === 0) return null
@@ -351,10 +329,7 @@ export function FilterBar({
                     : 'border-white/8 bg-[#0b0e14] text-slate-300 hover:border-white/15 hover:text-white',
                 )}
               >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: meta.dotColor }}
-                />
+                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.dotColor }} />
                 {meta.label}
                 <span className="font-mono text-[10px] text-slate-500">{count}</span>
               </button>

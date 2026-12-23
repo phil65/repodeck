@@ -14,8 +14,7 @@ export function useSetReposHidden() {
       const hidden = new Set(hiddenKeys)
       queryClient.setQueryData<DashboardSnapshot>(
         ['dashboard-snapshot'],
-        (snap) =>
-          snap && { ...snap, repos: snap.repos.map((r) => ({ ...r, isHidden: hidden.has(r.key) })) },
+        (snap) => snap && { ...snap, repos: snap.repos.map((r) => ({ ...r, isHidden: hidden.has(r.key) })) },
       )
       queryClient.invalidateQueries({ queryKey: ['work-queue'] })
     },
@@ -121,23 +120,16 @@ export function HiddenReposModal({
           )}
         </div>
 
-        {setHidden.error && (
-          <p className="px-5 pt-3 text-xs text-rose-300">{setHidden.error.message}</p>
-        )}
+        {setHidden.error && <p className="px-5 pt-3 text-xs text-rose-300">{setHidden.error.message}</p>}
 
         <div className="flex-1 divide-y divide-white/6 overflow-y-auto px-5 py-1">
           {listed.map((r) => (
-            <label
-              key={r.key}
-              className="flex cursor-pointer items-center gap-3 py-1.5 text-xs hover:bg-white/[0.03]"
-            >
+            <label key={r.key} className="flex cursor-pointer items-center gap-3 py-1.5 text-xs hover:bg-white/[0.03]">
               <input
                 type="checkbox"
                 checked={r.isHidden}
                 disabled={setHidden.isPending}
-                onChange={(e) =>
-                  setHidden.mutate({ repoKeys: [r.key], hidden: e.target.checked })
-                }
+                onChange={(e) => setHidden.mutate({ repoKeys: [r.key], hidden: e.target.checked })}
                 className="accent-sky-500"
               />
               <span className={cn('min-w-0 flex-1 truncate', r.isHidden && 'opacity-50')}>
@@ -149,9 +141,7 @@ export function HiddenReposModal({
               </span>
             </label>
           ))}
-          {listed.length === 0 && (
-            <p className="py-8 text-center text-xs text-slate-500">No repos match.</p>
-          )}
+          {listed.length === 0 && <p className="py-8 text-center text-xs text-slate-500">No repos match.</p>}
         </div>
       </div>
     </div>

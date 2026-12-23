@@ -11,8 +11,7 @@ import { isServerMirrorMode } from './workspaces'
 
 const execFileAsync = promisify(execFile)
 
-export const ACP_REGISTRY_URL =
-  'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
+export const ACP_REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json'
 const REGISTRY_CACHE_KEY = 'acp_agent_registry_v1'
 const REGISTRY_CACHE_TTL_MS = 10 * 60 * 1000
 const MAX_ARCHIVE_BYTES = 500 * 1024 * 1024
@@ -66,10 +65,7 @@ export function assertStdioRunnersAllowed(): void {
   }
 }
 
-export function platformKey(
-  platform: string = process.platform,
-  arch: string = process.arch,
-): string | null {
+export function platformKey(platform: string = process.platform, arch: string = process.arch): string | null {
   const os = { linux: 'linux', darwin: 'darwin', win32: 'windows' }[platform]
   const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch]
   return os && cpu ? `${os}-${cpu}` : null
@@ -152,9 +148,7 @@ export function parseAcpRegistry(json: unknown): ParsedRegistryAgent[] {
     }
     const dist = (raw.distribution ?? {}) as Record<string, unknown>
     const binary: Record<string, BinaryTarget> = {}
-    for (const [plat, target] of Object.entries(
-      (dist.binary ?? {}) as Record<string, unknown>,
-    )) {
+    for (const [plat, target] of Object.entries((dist.binary ?? {}) as Record<string, unknown>)) {
       const parsed = parseBinaryTarget(target)
       if (parsed) binary[plat] = parsed
     }
@@ -275,10 +269,7 @@ export async function listAcpRegistryAgents(force = false): Promise<AcpRegistryR
     const summaries: AcpRegistryAgentSummary[] = agents.map((a) => {
       const availableVias = resolveAvailableVias(a, plat, (c) => launchers.includes(c as 'npx' | 'uvx'))
       // Prefer npx/uvx for instant zero-download setup when available, else binary download
-      const via =
-        availableVias.find((v) => v === 'npx' || v === 'uvx') ??
-        availableVias[0] ??
-        null
+      const via = availableVias.find((v) => v === 'npx' || v === 'uvx') ?? availableVias[0] ?? null
       const installed = byRegistryId.get(a.id)
       return {
         id: a.id,
@@ -420,7 +411,7 @@ export async function installAcpRegistryAgent(input: {
   const chosenVia =
     input.via && available.includes(input.via)
       ? input.via
-      : available.find((v) => v === 'npx' || v === 'uvx') ?? available[0]
+      : (available.find((v) => v === 'npx' || v === 'uvx') ?? available[0])
 
   if (!chosenVia) {
     throw new Error(
@@ -429,20 +420,14 @@ export async function installAcpRegistryAgent(input: {
   }
 
   const spec =
-    chosenVia === 'binary'
-      ? await downloadAndInstallBinary(agent, plat!)
-      : buildPackageLaunchSpec(agent, chosenVia)
+    chosenVia === 'binary' ? await downloadAndInstallBinary(agent, plat!) : buildPackageLaunchSpec(agent, chosenVia)
 
   // Check if already installed to update in place
   const stored = await loadStoredRunners()
   const existing = stored.find((r) => r.kind === 'acp' && r.registryId === agent.id)
 
   const defaultUnset =
-    input.unsetEnv !== undefined
-      ? input.unsetEnv
-      : agent.id.includes('claude')
-        ? ['ANTHROPIC_API_KEY']
-        : undefined
+    input.unsetEnv !== undefined ? input.unsetEnv : agent.id.includes('claude') ? ['ANTHROPIC_API_KEY'] : undefined
 
   return upsertAcpRunner({
     id: existing?.id,

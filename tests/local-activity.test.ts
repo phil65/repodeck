@@ -51,7 +51,10 @@ beforeEach(async () => {
       }),
       JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: SECRET }] } }),
     ].join('\n')
-  await fs.writeFile(path.join(proj, 'sess-a.jsonl'), lines(path.join(tmp, '.ws-worktrees', 'app-feat', 'src'), 'sess-a'))
+  await fs.writeFile(
+    path.join(proj, 'sess-a.jsonl'),
+    lines(path.join(tmp, '.ws-worktrees', 'app-feat', 'src'), 'sess-a'),
+  )
   await fs.writeFile(path.join(proj, 'sess-b.jsonl'), lines(path.join(tmp, 'elsewhere'), 'sess-b'))
   // Old session: out of range
   const old = path.join(proj, 'sess-old.jsonl')
@@ -93,7 +96,6 @@ test('collects sessions and worktrees with metadata only', async () => {
   expect(a.ref).toBe('feat/y')
   expect(a.status).toBe('running') // just written
   expect(a.endTimestamp).toBeNull()
-
 
   expect(snap.worktrees.map((w) => [w.repoKey, w.name, w.branch])).toEqual([['acme/app', 'app-feat', 'feat/y']])
   expect(snap.items.some((i) => i.kind === 'worktree' && i.worktree === 'app-feat')).toBe(true)

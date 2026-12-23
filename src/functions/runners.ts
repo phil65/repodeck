@@ -8,11 +8,7 @@ import {
   type T3HubDiscovery,
   type T3RunPollResult,
 } from '../lib/runner-types'
-import {
-  assertStdioRunnersAllowed,
-  installAcpRegistryAgent,
-  listAcpRegistryAgents,
-} from '../server/acp-registry'
+import { assertStdioRunnersAllowed, installAcpRegistryAgent, listAcpRegistryAgents } from '../server/acp-registry'
 import { probeStdioAcpRunner } from '../server/acp-stdio'
 import {
   createAgentRun,
@@ -260,10 +256,8 @@ export const discoverT3HubFn = createServerFn({ method: 'GET' })
       throw new Error(`T3 runner "${data.runnerId}" not found`)
     }
     try {
-      const { environments, projectsByEnv, providersByEnv } = await withFreshT3Session(
-        runner,
-        (session, active) =>
-          discoverT3Environments(session, active.environmentId, active.label),
+      const { environments, projectsByEnv, providersByEnv } = await withFreshT3Session(runner, (session, active) =>
+        discoverT3Environments(session, active.environmentId, active.label),
       )
       return {
         runnerId: runner.id,
@@ -334,9 +328,7 @@ export const updateAgentRunFn = createServerFn({ method: 'POST' })
   .validator(
     z.object({
       id: z.string().min(1),
-      status: z
-        .enum(['starting', 'running', 'waiting', 'completed', 'failed', 'cancelled'])
-        .optional(),
+      status: z.enum(['starting', 'running', 'waiting', 'completed', 'failed', 'cancelled']).optional(),
       acpSessionId: z.string().nullable().optional(),
       lastMessagePreview: z.string().nullable().optional(),
       error: z.string().nullable().optional(),
@@ -658,10 +650,7 @@ export const detectLocalRunnersFn = createServerFn({ method: 'GET' }).handler(
         try {
           const desc = await fetchT3Descriptor(url)
           const alreadyConfigured = existing.some(
-            (r) =>
-              r.kind === 't3' &&
-              (r.environmentId === desc.environmentId ||
-                r.baseUrl.replace(/\/+$/, '') === url),
+            (r) => r.kind === 't3' && (r.environmentId === desc.environmentId || r.baseUrl.replace(/\/+$/, '') === url),
           )
           detected.push({
             kind: 't3',
@@ -695,9 +684,7 @@ export const detectLocalRunnersFn = createServerFn({ method: 'GET' }).handler(
           } catch {
             // plain text ok
           }
-          const alreadyConfigured = existing.some(
-            (r) => r.kind === 'acp' && r.url.replace(/\/+$/, '') === wsUrl,
-          )
+          const alreadyConfigured = existing.some((r) => r.kind === 'acp' && r.url.replace(/\/+$/, '') === wsUrl)
           detected.push({
             kind: 'acp',
             transport: 'websocket',

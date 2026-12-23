@@ -44,10 +44,7 @@ async function listDir(dir: string): Promise<string[]> {
   return (await fs.readdir(dir).catch(() => [])).sort()
 }
 
-function toSetupFile(
-  relPath: string,
-  file: { text: string; realRelPath: string },
-): AgentSetupFile {
+function toSetupFile(relPath: string, file: { text: string; realRelPath: string }): AgentSetupFile {
   return {
     path: relPath,
     lines: file.text.trimEnd().split('\n').length,
@@ -127,9 +124,7 @@ export async function scanAgentSetup(repoPath: string): Promise<AgentSetup> {
   }
   if (!agentsMd) {
     warnings.push(
-      claudeFiles.length > 0
-        ? `No AGENTS.md: most agents don't read ${claudeFiles.join(', ')}`
-        : 'No AGENTS.md',
+      claudeFiles.length > 0 ? `No AGENTS.md: most agents don't read ${claudeFiles.join(', ')}` : 'No AGENTS.md',
     )
   } else if (claudeFiles.length > 0 && !claudeSeesAgentsMd) {
     warnings.push(`Claude Code reads ${claudeFiles.join(', ')} instead of AGENTS.md`)
@@ -185,9 +180,7 @@ export async function readAgentSetupFile(repoKey: string, relPath: string): Prom
   if (!repoPath) throw new Error(`Repo "${repoKey}" is not in the workspace`)
   const setup = await scanAgentSetup(repoPath)
   const listed = [...setup.instructions, ...setup.skills, ...setup.plans]
-  const file = listed.some((f) => f.path === relPath)
-    ? await readRepoFile(repoPath, relPath)
-    : null
+  const file = listed.some((f) => f.path === relPath) ? await readRepoFile(repoPath, relPath) : null
   if (!file) throw new Error(`"${relPath}" is not an agent file of ${repoKey}`)
   return file.text
 }

@@ -168,17 +168,14 @@ function isJsonRpcNotification(msg: JsonRpcMessage): msg is JsonRpcNotification 
  *   events (forwarding live `session/update`, `quota/status_update`, `session/request_permission`,
  *   `elicitation/create`, `elicitation/complete`) until the matching JSON-RPC response arrives.
  */
-export async function handleStdioAcpProxyPost(
-  runner: StoredAcpRunner,
-  request: Request,
-): Promise<Response> {
+export async function handleStdioAcpProxyPost(runner: StoredAcpRunner, request: Request): Promise<Response> {
   try {
     assertStdioRunnersAllowed()
   } catch (err) {
-    return new Response(
-      JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
-      { status: 403, headers: { 'content-type': 'application/json' } },
-    )
+    return new Response(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }), {
+      status: 403,
+      headers: { 'content-type': 'application/json' },
+    })
   }
 
   let msg: JsonRpcMessage
@@ -217,10 +214,10 @@ export async function handleStdioAcpProxyPost(
     try {
       session = createBridgeForRunner(runner)
     } catch (err) {
-      return new Response(
-        JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
-        { status: 500, headers: { 'content-type': 'application/json' } },
-      )
+      return new Response(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      })
     }
   }
 
@@ -242,10 +239,10 @@ export async function handleStdioAcpProxyPost(
         headers: { 'acp-session-id': bridgeId },
       })
     } catch (err) {
-      return new Response(
-        JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
-        { status: 502, headers: { 'content-type': 'application/json' } },
-      )
+      return new Response(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }), {
+        status: 502,
+        headers: { 'content-type': 'application/json' },
+      })
     }
   }
 
@@ -299,9 +296,7 @@ export async function handleStdioAcpProxyPost(
       const onClose = (reason?: string) => {
         if (finished) return
         const stderrHint =
-          activeSession.stderrTail.length > 0
-            ? ` (${activeSession.stderrTail.slice(-3).join(' | ')})`
-            : ''
+          activeSession.stderrTail.length > 0 ? ` (${activeSession.stderrTail.slice(-3).join(' | ')})` : ''
         pushSse({
           jsonrpc: '2.0',
           id: reqId,
@@ -386,24 +381,22 @@ export async function probeStdioAcpRunner(runner: StoredAcpRunner): Promise<Stdi
   })
 
   try {
-    const init = await new Promise<Awaited<ReturnType<AcpClient['initialize']>>>(
-      (resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error(`Timed out after ${PROBE_TIMEOUT_MS / 1000}s waiting for initialize`)),
-          PROBE_TIMEOUT_MS,
-        )
-        client.initialize().then(
-          (v) => {
-            clearTimeout(timer)
-            resolve(v)
-          },
-          (err) => {
-            clearTimeout(timer)
-            reject(err)
-          },
-        )
-      },
-    )
+    const init = await new Promise<Awaited<ReturnType<AcpClient['initialize']>>>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`Timed out after ${PROBE_TIMEOUT_MS / 1000}s waiting for initialize`)),
+        PROBE_TIMEOUT_MS,
+      )
+      client.initialize().then(
+        (v) => {
+          clearTimeout(timer)
+          resolve(v)
+        },
+        (err) => {
+          clearTimeout(timer)
+          reject(err)
+        },
+      )
+    })
 
     const agentName = init.info?.name ?? runner.command
     const agentVersion = init.info?.version ?? null

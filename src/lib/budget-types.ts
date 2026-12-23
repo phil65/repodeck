@@ -169,7 +169,10 @@ export function budgetSlug(name: string): string {
  * or an ambiguous mix, is an error rather than a silent guess.
  */
 export function parseAmountInput(text: string): { ok: true; value: number | null } | { ok: false } {
-  let t = text.trim().replace(/^[$€£¥]|[$€£¥]$/g, '').replace(/^[A-Za-z]{3}\s+|\s+[A-Za-z]{3}$/g, '')
+  let t = text
+    .trim()
+    .replace(/^[$€£¥]|[$€£¥]$/g, '')
+    .replace(/^[A-Za-z]{3}\s+|\s+[A-Za-z]{3}$/g, '')
   t = t.replace(/[\s\u00a0']/g, '')
   if (t === '') return { ok: true, value: null }
   let normalized: string

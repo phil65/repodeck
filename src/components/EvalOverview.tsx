@@ -28,9 +28,15 @@ function CellView({ cell }: { cell: EvalOverviewCell }) {
     `${cell.passed} of ${cell.graded} graded runs passed`,
     cell.broken ? `${cell.broken} broken` : null,
     cell.open ? `${cell.open} open (not run, to grade or of an older definition)` : null,
-    cell.judge !== null ? `judge: mean score ${formatJudgeScore(cell.judge)} of ${cell.judged} runs (50: a typical run of the task)` : null,
-    cell.points !== null ? `points: mean total ${formatPointsTotal(cell.points)} (0-100, the task's fixed scale)` : null,
-    cell.graded ? `cost of the graded runs: ${formatCost(cell.costUsd, cell.costPartial)}${cell.costPartial ? ' (some unknown)' : ''}` : null,
+    cell.judge !== null
+      ? `judge: mean score ${formatJudgeScore(cell.judge)} of ${cell.judged} runs (50: a typical run of the task)`
+      : null,
+    cell.points !== null
+      ? `points: mean total ${formatPointsTotal(cell.points)} (0-100, the task's fixed scale)`
+      : null,
+    cell.graded
+      ? `cost of the graded runs: ${formatCost(cell.costUsd, cell.costPartial)}${cell.costPartial ? ' (some unknown)' : ''}`
+      : null,
   ]
     .filter(Boolean)
     .join('\n')
@@ -45,7 +51,9 @@ function CellView({ cell }: { cell: EvalOverviewCell }) {
           {cell.points !== null && <span className="text-fuchsia-300"> · {formatPointsTotal(cell.points)}p</span>}
         </span>
       )}
-      {cell.graded > 0 && <span className="text-[10px] text-slate-500">{formatCost(cell.costUsd, cell.costPartial)}</span>}
+      {cell.graded > 0 && (
+        <span className="text-[10px] text-slate-500">{formatCost(cell.costUsd, cell.costPartial)}</span>
+      )}
       {cell.broken > 0 && <span className="text-[10px] text-amber-300">{cell.broken}!</span>}
       {cell.open > 0 && <span className="text-[10px] text-slate-600">+{cell.open}</span>}
     </div>
@@ -67,7 +75,10 @@ function ExperimentCard({ o, onOpen }: { o: EvalExperimentOverview; onOpen: () =
           <span>
             {o.tasks.length} tasks × {o.servers.length} servers × {o.variants.length} agents
           </span>
-          <span className={rateTone(t.passed, t.graded)} title={`${t.passed} of ${t.graded} graded runs passed; ${t.runs} of ${t.planned} planned runs done`}>
+          <span
+            className={rateTone(t.passed, t.graded)}
+            title={`${t.passed} of ${t.graded} graded runs passed; ${t.runs} of ${t.planned} planned runs done`}
+          >
             {t.passed}/{t.graded} passed
           </span>
           {/* Scores are centred per task (their mean is 50): only the points add up across tasks */}
@@ -76,13 +87,17 @@ function ExperimentCard({ o, onOpen }: { o: EvalExperimentOverview; onOpen: () =
               className="inline-flex items-center gap-1 text-violet-300"
               title={`${t.judged} runs judged${t.points !== null ? `; mean points total ${formatPointsTotal(t.points)} (0-100, the tasks' fixed scales)` : ''}`}
             >
-              <Scale className="h-3 w-3" /> {t.judged} judged{t.points !== null && <span className="text-fuchsia-300"> · {formatPointsTotal(t.points)}p</span>}
+              <Scale className="h-3 w-3" /> {t.judged} judged
+              {t.points !== null && <span className="text-fuchsia-300"> · {formatPointsTotal(t.points)}p</span>}
             </span>
           )}
           <span title="Cost of the graded runs (as the agents report it)">{formatCost(t.costUsd, t.costPartial)}</span>
           <span title={`Last run started ${day(o.lastRunAt)}`}>last run {formatRelativeTime(o.lastRunAt)}</span>
           {o.ref.syncedAt && (
-            <span className="inline-flex items-center gap-1 text-sky-300" title={`Synced from a laptop ${day(o.ref.syncedAt)} (bun run eval sync)`}>
+            <span
+              className="inline-flex items-center gap-1 text-sky-300"
+              title={`Synced from a laptop ${day(o.ref.syncedAt)} (bun run eval sync)`}
+            >
               <RefreshCw className="h-3 w-3" /> synced {formatRelativeTime(o.ref.syncedAt)}
             </span>
           )}
@@ -95,9 +110,14 @@ function ExperimentCard({ o, onOpen }: { o: EvalExperimentOverview; onOpen: () =
               <th className="px-3 py-1.5 font-semibold">Task</th>
               {multiAgent && <th className="px-3 py-1.5 font-semibold">Agent</th>}
               {o.servers.map((s) => (
-                <th key={s.id} className="px-3 py-1.5 font-mono font-semibold normal-case tracking-normal text-slate-300">
+                <th
+                  key={s.id}
+                  className="px-3 py-1.5 font-mono font-semibold normal-case tracking-normal text-slate-300"
+                >
                   {s.id}
-                  {s.version && s.version !== s.id && <span className="ml-1 font-normal text-slate-500">v{s.version}</span>}
+                  {s.version && s.version !== s.id && (
+                    <span className="ml-1 font-normal text-slate-500">v{s.version}</span>
+                  )}
                 </th>
               ))}
               <th className="px-3 py-1.5 text-right font-semibold">Last run</th>
@@ -109,7 +129,10 @@ function ExperimentCard({ o, onOpen }: { o: EvalExperimentOverview; onOpen: () =
               const variant = o.variants.find((v) => v.id === r.variantId)
               return (
                 <tr key={`${r.taskId}/${r.variantId}`} className="hover:bg-white/[0.02]">
-                  <td className={cn('px-3 py-1 font-mono text-slate-300', first && 'border-t border-white/5')} title={o.tasks.find((t) => t.id === r.taskId)?.description}>
+                  <td
+                    className={cn('px-3 py-1 font-mono text-slate-300', first && 'border-t border-white/5')}
+                    title={o.tasks.find((t) => t.id === r.taskId)?.description}
+                  >
                     {first ? r.taskId : ''}
                   </td>
                   {multiAgent && (
@@ -122,7 +145,10 @@ function ExperimentCard({ o, onOpen }: { o: EvalExperimentOverview; onOpen: () =
                       <CellView cell={c} />
                     </td>
                   ))}
-                  <td className="border-t border-white/5 px-3 py-1 text-right font-mono text-[10px] text-slate-500" title={day(r.lastRunAt)}>
+                  <td
+                    className="border-t border-white/5 px-3 py-1 text-right font-mono text-[10px] text-slate-500"
+                    title={day(r.lastRunAt)}
+                  >
                     {r.lastRunAt ? formatRelativeTime(r.lastRunAt) : '–'}
                   </td>
                 </tr>
@@ -150,15 +176,18 @@ export function EvalOverview({
     for (const e of entries) map.set(e.ref.repoKey, [...(map.get(e.ref.repoKey) ?? []), e])
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
   }, [entries])
-  const lastSync = entries.reduce<string | null>((m, e) => (e.ref.syncedAt && (!m || e.ref.syncedAt > m) ? e.ref.syncedAt : m), null)
+  const lastSync = entries.reduce<string | null>(
+    (m, e) => (e.ref.syncedAt && (!m || e.ref.syncedAt > m) ? e.ref.syncedAt : m),
+    null,
+  )
   return (
     <div className="space-y-4">
       <header className="rounded-xl border border-white/8 bg-[#111622] px-4 py-3">
         <h2 className="text-base font-semibold text-white">Overview</h2>
         <p className="text-xs text-slate-400">
-          Per experiment and task: passed of the graded runs per agent and server, the judge's mean score (j, 50 is a typical run of
-          the task; p: points on the task's fixed scale), the cost of the graded runs and the last run. Open an experiment for its
-          runs.
+          Per experiment and task: passed of the graded runs per agent and server, the judge's mean score (j, 50 is a
+          typical run of the task; p: points on the task's fixed scale), the cost of the graded runs and the last run.
+          Open an experiment for its runs.
           {isServerMirror &&
             ` Read-only copy sent from a laptop with bun run eval sync${lastSync ? `, last ${formatRelativeTime(lastSync)}` : ''}.`}
         </p>
@@ -170,7 +199,10 @@ export function EvalOverview({
             const key = `${e.ref.repoKey}::${e.ref.file}`
             if (!e.overview) {
               return (
-                <div key={key} className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-2 text-xs text-amber-100">
+                <div
+                  key={key}
+                  className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-2 text-xs text-amber-100"
+                >
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                   <span className="font-mono">{e.ref.experimentId ?? e.ref.file}</span>
                   <span className="truncate text-amber-200/70" title={e.problem ?? undefined}>

@@ -1,12 +1,4 @@
-import {
-  AlignJustify,
-  Columns2,
-  FileDiff,
-  Minus,
-  Plus,
-  RotateCcw,
-  WrapText,
-} from 'lucide-react'
+import { AlignJustify, Columns2, FileDiff, Minus, Plus, RotateCcw, WrapText } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
   buildSplitRows,
@@ -46,10 +38,7 @@ export function GitDiffPane({
   const [wordWrap, setWordWrap] = useState(false)
   const [confirmDiscardHunkIdx, setConfirmDiscardHunkIdx] = useState<number | null>(null)
 
-  const lang = useMemo(
-    () => (file ? detectHighlightLanguage(file.path) : 'plaintext'),
-    [file],
-  )
+  const lang = useMemo(() => (file ? detectHighlightLanguage(file.path) : 'plaintext'), [file])
 
   const canStageHunks =
     mode === 'working' &&
@@ -67,9 +56,7 @@ export function GitDiffPane({
           <FileDiff className="h-3.5 w-3.5 shrink-0 text-sky-400" />
           {file ? (
             <>
-              <span className="truncate font-mono text-[11.5px] font-semibold text-slate-100">
-                {file.path}
-              </span>
+              <span className="truncate font-mono text-[11.5px] font-semibold text-slate-100">{file.path}</span>
               {diff && !diff.isBinary && (
                 <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]">
                   <span className="text-emerald-400">+{diff.additions}</span>
@@ -83,9 +70,7 @@ export function GitDiffPane({
                     onClick={() => onToggleStagedView(false)}
                     className={cn(
                       'rounded px-1.5 py-0.5 font-medium transition',
-                      !showingStaged
-                        ? 'bg-amber-500/20 text-amber-200'
-                        : 'text-slate-400 hover:text-slate-200',
+                      !showingStaged ? 'bg-amber-500/20 text-amber-200' : 'text-slate-400 hover:text-slate-200',
                     )}
                   >
                     Unstaged
@@ -95,9 +80,7 @@ export function GitDiffPane({
                     onClick={() => onToggleStagedView(true)}
                     className={cn(
                       'rounded px-1.5 py-0.5 font-medium transition',
-                      showingStaged
-                        ? 'bg-emerald-500/20 text-emerald-200'
-                        : 'text-slate-400 hover:text-slate-200',
+                      showingStaged ? 'bg-emerald-500/20 text-emerald-200' : 'text-slate-400 hover:text-slate-200',
                     )}
                   >
                     Staged
@@ -111,9 +94,7 @@ export function GitDiffPane({
               )}
             </>
           ) : (
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Changes
-            </span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Changes</span>
           )}
         </div>
 
@@ -124,9 +105,7 @@ export function GitDiffPane({
               onClick={() => setViewMode('split')}
               className={cn(
                 'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium transition',
-                viewMode === 'split'
-                  ? 'bg-sky-500/20 text-sky-200'
-                  : 'text-slate-400 hover:text-slate-200',
+                viewMode === 'split' ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-slate-200',
               )}
             >
               <Columns2 className="h-3 w-3" />
@@ -137,9 +116,7 @@ export function GitDiffPane({
               onClick={() => setViewMode('unified')}
               className={cn(
                 'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium transition',
-                viewMode === 'unified'
-                  ? 'bg-sky-500/20 text-sky-200'
-                  : 'text-slate-400 hover:text-slate-200',
+                viewMode === 'unified' ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-slate-200',
               )}
             >
               <AlignJustify className="h-3 w-3" />
@@ -333,7 +310,9 @@ export function GitDiffPane({
                               <td
                                 className={cn(
                                   'border-r border-white/10 px-2.5 align-top text-slate-200',
-                                  wordWrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre overflow-x-hidden text-ellipsis',
+                                  wordWrap
+                                    ? 'whitespace-pre-wrap break-all'
+                                    : 'whitespace-pre overflow-x-hidden text-ellipsis',
                                   leftBg,
                                 )}
                                 dangerouslySetInnerHTML={{ __html: leftHtml || '&nbsp;' }}
@@ -349,7 +328,9 @@ export function GitDiffPane({
                               <td
                                 className={cn(
                                   'px-2.5 align-top text-slate-200',
-                                  wordWrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre overflow-x-hidden text-ellipsis',
+                                  wordWrap
+                                    ? 'whitespace-pre-wrap break-all'
+                                    : 'whitespace-pre overflow-x-hidden text-ellipsis',
                                   rightBg,
                                 )}
                                 dangerouslySetInnerHTML={{ __html: rightHtml || '&nbsp;' }}
@@ -378,8 +359,7 @@ export function GitDiffPane({
                                 : line.kind === 'meta'
                                   ? 'bg-white/[0.03] text-slate-500'
                                   : ''
-                          const sign =
-                            line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '
+                          const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '
                           const html = highlightCodeLine(line.content, lang)
                           return (
                             <tr key={lIdx} className={cn('hover:bg-white/[0.02]', rowBg)}>

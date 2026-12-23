@@ -14,11 +14,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import {
-  getOutdatedDepsSnapshot,
-  triggerDepUpdate,
-  triggerSolverDryRun,
-} from '../functions/deps'
+import { getOutdatedDepsSnapshot, triggerDepUpdate, triggerSolverDryRun } from '../functions/deps'
 import { buildRepoDispatchDraft, type DispatchDraft } from '../lib/runner-types'
 import { cn } from '../lib/utils'
 import { TechBadge } from './StatusBadges'
@@ -197,8 +193,7 @@ export function DepsView({
   }, [filteredEntries])
 
   const dryRunMutation = useMutation({
-    mutationFn: (vars: { repoKey: string; ecosystem: DepEcosystem }) =>
-      triggerSolverDryRun({ data: vars }),
+    mutationFn: (vars: { repoKey: string; ecosystem: DepEcosystem }) => triggerSolverDryRun({ data: vars }),
     onSuccess: (res) => {
       setDryRuns((prev) => ({
         ...prev,
@@ -354,8 +349,7 @@ export function DepsView({
         >
           Registry lookup failed for {unchecked.size} package(s):{' '}
           <span className="font-mono">{[...unchecked.keys()].slice(0, 6).join(', ')}</span>
-          {unchecked.size > 6 && ' and more'}. They may be outdated; use “Check registries” to try
-          again.
+          {unchecked.size > 6 && ' and more'}. They may be outdated; use “Check registries” to try again.
         </div>
       )}
 
@@ -375,10 +369,7 @@ export function DepsView({
             const repo = repoByKey.get(repoKey)
             const ecosystems = [...new Set(entries.map((e) => e.ecosystem))]
             return (
-              <div
-                key={repoKey}
-                className="overflow-hidden rounded-xl border border-white/8 bg-[#111622]"
-              >
+              <div key={repoKey} className="overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 bg-[#0e131e] px-4 py-2.5">
                   <div className="flex items-center gap-2">
                     <button
@@ -389,9 +380,7 @@ export function DepsView({
                       {repoKey}
                     </button>
                     {repo && <TechBadge tech={repo.tech} compact />}
-                    <span className="font-mono text-[11px] text-slate-400">
-                      {entries.length} outdated
-                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">{entries.length} outdated</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -428,55 +417,33 @@ export function DepsView({
                     )}
                     {!isServerMirror &&
                       ecosystems.map((eco) => {
-                      const runKey = `${repoKey}:${eco}`
-                      const isDryRunning =
-                        dryRunMutation.isPending &&
-                        dryRunMutation.variables?.repoKey === repoKey &&
-                        dryRunMutation.variables?.ecosystem === eco
-                      const isUpdatingAll =
-                        updateMutation.isPending &&
-                        updateMutation.variables?.repoKey === repoKey &&
-                        updateMutation.variables?.ecosystem === eco &&
-                        !updateMutation.variables?.packageName
-                      const toolLabel = eco === 'pypi' ? 'uv' : eco === 'crates' ? 'cargo' : 'bun'
-                      return (
-                        <div key={eco} className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={isDryRunning || isUpdatingAll}
-                            onClick={() => dryRunMutation.mutate({ repoKey, ecosystem: eco })}
-                            className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 font-mono text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200 disabled:opacity-50"
-                            title={`Run ${eco === 'pypi' ? 'uv lock --upgrade --dry-run' : eco === 'crates' ? 'cargo update --dry-run' : 'bun outdated'}`}
-                          >
-                            {isDryRunning ? (
-                              <RefreshCw className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Play className="h-2.5 w-2.5" />
-                            )}
-                            dry-run ({toolLabel})
-                            {dryRuns[runKey] ? ' ✓' : ''}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isDryRunning || isUpdatingAll}
-                            onClick={() =>
-                              updateMutation.mutate({
-                                repoKey,
-                                ecosystem: eco,
-                                mode: 'in-range',
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-1 font-mono text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-                            title={`Run ${eco === 'pypi' ? 'uv lock --upgrade' : eco === 'crates' ? 'cargo update' : 'bun update'}`}
-                          >
-                            {isUpdatingAll && updateMutation.variables?.mode === 'in-range' ? (
-                              <RefreshCw className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <ArrowUpCircle className="h-3 w-3" />
-                            )}
-                            Update ({toolLabel})
-                          </button>
-                          {eco === 'npm' && (
+                        const runKey = `${repoKey}:${eco}`
+                        const isDryRunning =
+                          dryRunMutation.isPending &&
+                          dryRunMutation.variables?.repoKey === repoKey &&
+                          dryRunMutation.variables?.ecosystem === eco
+                        const isUpdatingAll =
+                          updateMutation.isPending &&
+                          updateMutation.variables?.repoKey === repoKey &&
+                          updateMutation.variables?.ecosystem === eco &&
+                          !updateMutation.variables?.packageName
+                        const toolLabel = eco === 'pypi' ? 'uv' : eco === 'crates' ? 'cargo' : 'bun'
+                        return (
+                          <div key={eco} className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={isDryRunning || isUpdatingAll}
+                              onClick={() => dryRunMutation.mutate({ repoKey, ecosystem: eco })}
+                              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 font-mono text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200 disabled:opacity-50"
+                              title={`Run ${eco === 'pypi' ? 'uv lock --upgrade --dry-run' : eco === 'crates' ? 'cargo update --dry-run' : 'bun outdated'}`}
+                            >
+                              {isDryRunning ? (
+                                <RefreshCw className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Play className="h-2.5 w-2.5" />
+                              )}
+                              dry-run ({toolLabel}){dryRuns[runKey] ? ' ✓' : ''}
+                            </button>
                             <button
                               type="button"
                               disabled={isDryRunning || isUpdatingAll}
@@ -484,23 +451,44 @@ export function DepsView({
                                 updateMutation.mutate({
                                   repoKey,
                                   ecosystem: eco,
-                                  mode: 'latest',
+                                  mode: 'in-range',
                                 })
                               }
-                              className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-1 font-mono text-[10px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
-                              title="Run bun update --latest (updates package.json ranges + lockfile)"
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-1 font-mono text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                              title={`Run ${eco === 'pypi' ? 'uv lock --upgrade' : eco === 'crates' ? 'cargo update' : 'bun update'}`}
                             >
-                              {isUpdatingAll && updateMutation.variables?.mode === 'latest' ? (
+                              {isUpdatingAll && updateMutation.variables?.mode === 'in-range' ? (
                                 <RefreshCw className="h-3 w-3 animate-spin" />
                               ) : (
                                 <ArrowUpCircle className="h-3 w-3" />
                               )}
-                              --latest
+                              Update ({toolLabel})
                             </button>
-                          )}
-                        </div>
-                      )
-                    })}
+                            {eco === 'npm' && (
+                              <button
+                                type="button"
+                                disabled={isDryRunning || isUpdatingAll}
+                                onClick={() =>
+                                  updateMutation.mutate({
+                                    repoKey,
+                                    ecosystem: eco,
+                                    mode: 'latest',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-1 font-mono text-[10px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                                title="Run bun update --latest (updates package.json ranges + lockfile)"
+                              >
+                                {isUpdatingAll && updateMutation.variables?.mode === 'latest' ? (
+                                  <RefreshCw className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <ArrowUpCircle className="h-3 w-3" />
+                                )}
+                                --latest
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
                   </div>
                 </div>
 
@@ -525,12 +513,8 @@ export function DepsView({
                                 upd.ok ? 'text-emerald-300' : 'text-rose-300',
                               )}
                             >
-                              {upd.ok ? (
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                              ) : (
-                                <XCircle className="h-3.5 w-3.5" />
-                              )}
-                              $ {upd.cmd} ({upd.durationMs}ms · exit {upd.exitCode})
+                              {upd.ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}${' '}
+                              {upd.cmd} ({upd.durationMs}ms · exit {upd.exitCode})
                             </span>
                             <button
                               type="button"
@@ -592,8 +576,7 @@ export function DepsView({
 
                 <div className="divide-y divide-white/5">
                   {entries.map((e) => {
-                    const canBumpConstraint =
-                      e.constrained && !(e.ecosystem === 'pypi' && e.group === 'optional')
+                    const canBumpConstraint = e.constrained && !(e.ecosystem === 'pypi' && e.group === 'optional')
                     const updateMode: DepUpdateMode = canBumpConstraint ? 'latest' : 'in-range'
                     const isUpdatingThis =
                       updateMutation.isPending &&
@@ -626,11 +609,7 @@ export function DepsView({
                             <ArrowRight className="h-3 w-3 text-slate-600" />
                             <span className="font-semibold text-amber-300">{e.latest}</span>
                           </span>
-                          <SeverityBadge
-                            severity={e.severity}
-                            constrained={e.constrained}
-                            isOwnStack={e.isOwnStack}
-                          />
+                          <SeverityBadge severity={e.severity} constrained={e.constrained} isOwnStack={e.isOwnStack} />
                           {!isServerMirror && (!e.constrained || canBumpConstraint) && (
                             <button
                               type="button"
@@ -706,8 +685,7 @@ export function DepsView({
 
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {pkg.entries.map((e) => {
-                  const canBump =
-                    e.constrained && !(e.ecosystem === 'pypi' && e.group === 'optional')
+                  const canBump = e.constrained && !(e.ecosystem === 'pypi' && e.group === 'optional')
                   const isUpdatingThis =
                     updateMutation.isPending &&
                     updateMutation.variables?.repoKey === e.repoKey &&

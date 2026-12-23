@@ -114,9 +114,7 @@ if (process.env.REPODECK_QUOTA_POLL !== '0') {
       const res = await pollAllRunnerQuotas()
       if (res.length > 0) {
         const okCount = res.filter((r) => r.status === 'ok').length
-        console.log(
-          `[repodeck:quota] polled ${res.length} ACP runner(s) (${okCount} reported quota)`,
-        )
+        console.log(`[repodeck:quota] polled ${res.length} ACP runner(s) (${okCount} reported quota)`)
       }
     } catch (err) {
       console.error('[repodeck:quota] poll error:', err)

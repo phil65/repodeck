@@ -200,12 +200,21 @@ describe('timeline entries and window filtering', () => {
     expect(dot.start).toBe(dot.end)
 
     const bar = entryOf(
-      item({ id: 'b', kind: 'ci', startTimestamp: iso(NOW - 3 * HOUR_MS), endTimestamp: iso(NOW - 2 * HOUR_MS), status: 'done' }),
+      item({
+        id: 'b',
+        kind: 'ci',
+        startTimestamp: iso(NOW - 3 * HOUR_MS),
+        endTimestamp: iso(NOW - 2 * HOUR_MS),
+        status: 'done',
+      }),
       NOW,
     )!
     expect([bar.isSpan, bar.end - bar.start]).toEqual([true, HOUR_MS])
 
-    const run = entryOf(item({ id: 'r', kind: 'session', startTimestamp: iso(NOW - HOUR_MS), endTimestamp: null, status: 'running' }), NOW)!
+    const run = entryOf(
+      item({ id: 'r', kind: 'session', startTimestamp: iso(NOW - HOUR_MS), endTimestamp: null, status: 'running' }),
+      NOW,
+    )!
     expect([run.running, run.end]).toEqual([true, NOW])
 
     expect(entryOf(item({ id: 'x', timestamp: 'nope' }), NOW)).toBeNull()
@@ -218,7 +227,14 @@ describe('timeline entries and window filtering', () => {
       // started before the window, still running into it
       item({ id: 'long', kind: 'ci', timestamp: iso(NOW), startTimestamp: iso(NOW - 6 * HOUR_MS), status: 'running' }),
       // ended before the window
-      item({ id: 'ended', kind: 'ci', timestamp: iso(NOW - 4 * HOUR_MS), startTimestamp: iso(NOW - 6 * HOUR_MS), endTimestamp: iso(NOW - 4 * HOUR_MS), status: 'done' }),
+      item({
+        id: 'ended',
+        kind: 'ci',
+        timestamp: iso(NOW - 4 * HOUR_MS),
+        startTimestamp: iso(NOW - 6 * HOUR_MS),
+        endTimestamp: iso(NOW - 4 * HOUR_MS),
+        status: 'done',
+      }),
     ]
     const win = { start: NOW - 3 * HOUR_MS, end: NOW }
     expect(filterItemsInWindow(items, win, NOW).map((i) => i.id)).toEqual(['in', 'long'])
@@ -238,13 +254,35 @@ describe('lanes', () => {
   const win = { start: NOW - DAY_MS, end: NOW }
   const items = [
     item({ id: 'a1', repoKey: 'acme/app', timestamp: iso(NOW - 3 * HOUR_MS), ref: 'main' }),
-    item({ id: 'a2', repoKey: 'acme/app', kind: 'pr', action: 'opened PR #7', timestamp: iso(NOW - 2 * HOUR_MS), ref: 'feat/x' }),
+    item({
+      id: 'a2',
+      repoKey: 'acme/app',
+      kind: 'pr',
+      action: 'opened PR #7',
+      timestamp: iso(NOW - 2 * HOUR_MS),
+      ref: 'feat/x',
+    }),
     item({ id: 'a3', repoKey: 'acme/app', kind: 'release', timestamp: iso(NOW - 90 * 60_000), ref: 'v1.2.0' }),
     item({ id: 'a4', repoKey: 'acme/app', kind: 'pr', action: 'open PR #9', timestamp: iso(NOW - 80 * 60_000) }),
-    item({ id: 'a5', repoKey: 'acme/app', kind: 'session', source: 'local', worktree: 'app-fix', timestamp: iso(NOW - 10 * 60_000) }),
+    item({
+      id: 'a5',
+      repoKey: 'acme/app',
+      kind: 'session',
+      source: 'local',
+      worktree: 'app-fix',
+      timestamp: iso(NOW - 10 * 60_000),
+    }),
     item({ id: 'l1', repoKey: 'acme/lib', timestamp: iso(NOW - HOUR_MS) }),
     item({ id: 'old', repoKey: 'acme/old', timestamp: iso(NOW - 3 * DAY_MS) }),
-    item({ id: 's1', repoKey: null, repoFullName: '~/dev/oss', kind: 'session', source: 'local', worktree: '~/dev/oss', timestamp: iso(NOW - 5 * 60_000) }),
+    item({
+      id: 's1',
+      repoKey: null,
+      repoFullName: '~/dev/oss',
+      kind: 'session',
+      source: 'local',
+      worktree: '~/dev/oss',
+      timestamp: iso(NOW - 5 * 60_000),
+    }),
     item({ id: 'e1', repoKey: null, repoFullName: 'other/upstream', timestamp: iso(NOW - 4 * HOUR_MS) }),
   ]
   const entries = toEntries(items, NOW)
@@ -263,7 +301,14 @@ describe('lanes', () => {
       expanded: new Set(['acme/app', OTHER_LANE]),
       defaultBranchOf: () => 'main',
       worktreesOf: () => [
-        { repoKey: 'acme/app', name: 'app-fix', path: '~/w/app-fix', branch: 'fix', head: 'abc1234', lastChangedAt: null },
+        {
+          repoKey: 'acme/app',
+          name: 'app-fix',
+          path: '~/w/app-fix',
+          branch: 'fix',
+          head: 'abc1234',
+          lastChangedAt: null,
+        },
         { repoKey: 'acme/app', name: 'app-idle', path: '~/w/app-idle', branch: null, head: null, lastChangedAt: null },
       ],
     })
@@ -323,7 +368,12 @@ describe('window math', () => {
     const es = toEntries(
       [
         item({ id: 'd1', timestamp: iso(NOW - 3.5 * HOUR_MS) }),
-        item({ id: 'b1', kind: 'ci', startTimestamp: iso(NOW - 2.5 * HOUR_MS), endTimestamp: iso(NOW - 0.5 * HOUR_MS) }),
+        item({
+          id: 'b1',
+          kind: 'ci',
+          startTimestamp: iso(NOW - 2.5 * HOUR_MS),
+          endTimestamp: iso(NOW - 0.5 * HOUR_MS),
+        }),
       ],
       NOW,
     )
@@ -384,7 +434,12 @@ test('clampPanelHeight keeps room for the list', () => {
 })
 
 test('ciRunTiming: active statuses of GitHub, GitLab and Gitea runs', () => {
-  const base = { conclusion: null, startedAt: '2026-12-15T10:00:00Z', updatedAt: '2026-12-15T10:05:00Z', completedAt: null }
+  const base = {
+    conclusion: null,
+    startedAt: '2026-12-15T10:00:00Z',
+    updatedAt: '2026-12-15T10:05:00Z',
+    completedAt: null,
+  }
   expect(ciRunTiming({ ...base, status: 'IN_PROGRESS' }).status).toBe('running')
   expect(ciRunTiming({ ...base, status: 'running' }).status).toBe('running')
   expect(ciRunTiming({ ...base, status: 'created' }).status).toBe('queued')

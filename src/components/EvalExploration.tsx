@@ -28,7 +28,10 @@ export function FlowStatsLine({ steps }: { steps: readonly EvalDigestStep[] }) {
     stats.shell ? `${stats.shell} shell commands${stats.failedShell ? `, ${stats.failedShell} failed` : ''}` : null,
   ].filter(Boolean)
   return (
-    <div className="font-mono text-[10px] text-slate-500" title="Re-reads: reads of a file read before. Read before the first change: distinct files read until the first edit, write or delete">
+    <div
+      className="font-mono text-[10px] text-slate-500"
+      title="Re-reads: reads of a file read before. Read before the first change: distinct files read until the first edit, write or delete"
+    >
       {parts.join(' · ')}
     </div>
   )
@@ -118,11 +121,21 @@ export function Exploration({ steps }: { steps: readonly EvalDigestStep[] }) {
         })}
       </div>
       <div className="flex min-h-[2.25rem] items-start gap-2 text-xs">
-        <span className="shrink-0 font-mono text-slate-200">#{at + 1} {step.tool}</span>
-        <span className={cn('shrink-0 font-mono text-[10px]', step.ok ? 'text-emerald-400' : 'text-rose-300')}>{step.ok ? 'ok' : 'failed'}</span>
+        <span className="shrink-0 font-mono text-slate-200">
+          #{at + 1} {step.tool}
+        </span>
+        <span className={cn('shrink-0 font-mono text-[10px]', step.ok ? 'text-emerald-400' : 'text-rose-300')}>
+          {step.ok ? 'ok' : 'failed'}
+        </span>
         <span className="min-w-0 break-words text-slate-400">
           {step.summary}
-          {step.error && <span className="text-rose-300"> {step.code ? `[${step.code}] ` : ''}{step.error}</span>}
+          {step.error && (
+            <span className="text-rose-300">
+              {' '}
+              {step.code ? `[${step.code}] ` : ''}
+              {step.error}
+            </span>
+          )}
         </span>
       </div>
       <ul className="max-h-80 overflow-y-auto font-mono text-[11px] leading-5">
@@ -145,7 +158,8 @@ export function Exploration({ steps }: { steps: readonly EvalDigestStep[] }) {
               <span
                 className={cn(
                   'min-w-0 flex-1 truncate',
-                  !nowOp && (before.length ? 'text-slate-300' : row.touches.length ? 'text-slate-600' : 'text-slate-500'),
+                  !nowOp &&
+                    (before.length ? 'text-slate-300' : row.touches.length ? 'text-slate-600' : 'text-slate-500'),
                 )}
               >
                 {row.label}

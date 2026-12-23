@@ -1,16 +1,8 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import {
-  addAccount,
-  loadAccounts,
-  removeAccount,
-  toggleAccountEnabled,
-} from '../server/accounts'
+import { addAccount, loadAccounts, removeAccount, toggleAccountEnabled } from '../server/accounts'
 import { collectActivitySnapshot } from '../server/activity'
-import {
-  collectDashboardSnapshot,
-  readCachedDashboardSnapshot,
-} from '../server/collector'
+import { collectDashboardSnapshot, readCachedDashboardSnapshot } from '../server/collector'
 import { fetchForgeRepoDetail, rerunForgeWorkflow } from '../server/forges'
 import { setReposHidden } from '../server/hidden-repos'
 import { collectLocalActivity } from '../server/local-activity'
@@ -21,11 +13,9 @@ import {
   toggleWorkspaceFolder,
 } from '../server/workspaces'
 
-export const getCachedDashboardSnapshot = createServerFn({ method: 'GET' }).handler(
-  async () => {
-    return readCachedDashboardSnapshot()
-  },
-)
+export const getCachedDashboardSnapshot = createServerFn({ method: 'GET' }).handler(async () => {
+  return readCachedDashboardSnapshot()
+})
 
 export const getDashboardSnapshot = createServerFn({ method: 'GET' })
   .validator(
@@ -69,9 +59,7 @@ export const getRepoDetail = createServerFn({ method: 'GET' })
   )
   .handler(async ({ data }) => {
     const accounts = await loadAccounts()
-    const account = data.accountId
-      ? accounts.find((a) => a.id === data.accountId)
-      : undefined
+    const account = data.accountId ? accounts.find((a) => a.id === data.accountId) : undefined
     return fetchForgeRepoDetail({
       repoUrl: data.repoUrl,
       fullName: data.fullName,
@@ -92,9 +80,7 @@ export const triggerWorkflowRerun = createServerFn({ method: 'POST' })
   )
   .handler(async ({ data }) => {
     const accounts = await loadAccounts()
-    const account = data.accountId
-      ? accounts.find((a) => a.id === data.accountId)
-      : undefined
+    const account = data.accountId ? accounts.find((a) => a.id === data.accountId) : undefined
     return rerunForgeWorkflow({
       repoUrl: data.repoUrl,
       runId: data.runId,

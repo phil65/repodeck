@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { stringify } from 'yaml'
 import type { EvalRun } from '../src/lib/eval-schema'
 import { planExperiment } from '../src/server/evals/plan'
-import { adaptiveDecisions, experimentItems, readItems, readRun, runExperiment, runState } from '../src/server/evals/run'
+import {
+  adaptiveDecisions,
+  experimentItems,
+  readItems,
+  readRun,
+  runExperiment,
+  runState,
+} from '../src/server/evals/run'
 
 const FIXTURES = path.join(import.meta.dir, 'fixtures')
 const SERVER = { command: process.execPath, args: [path.join(FIXTURES, 'fake-mcp-server.mjs'), '9.9'] }
@@ -130,13 +137,21 @@ describe('what broke is an error, not a failed task', () => {
   test('the agent is not installed, or lacks the model', async () => {
     await write({}, { variants: [{ variant_id: 'a', agent: { type: 'acp', command: 'no-such-agent' } }] })
     expect((await run())[0]!.status).toBe('error')
-    const agent = { type: 'acp', command: process.execPath, args: [path.join(FIXTURES, 'fake-acp-agent.mjs')], model: 'x' }
+    const agent = {
+      type: 'acp',
+      command: process.execPath,
+      args: [path.join(FIXTURES, 'fake-acp-agent.mjs')],
+      model: 'x',
+    }
     await write({}, { variants: [{ variant_id: 'a', agent }] })
     expect((await run())[0]!.error).toContain('has no model "x"')
   })
 
   test('the MCP server does not start: no agent is started', async () => {
-    await write({}, { servers: [{ id: 'v1', command: process.execPath, args: ['-e', 'console.error("boom"); process.exit(1)'] }] })
+    await write(
+      {},
+      { servers: [{ id: 'v1', command: process.execPath, args: ['-e', 'console.error("boom"); process.exit(1)'] }] },
+    )
     const [r] = await run()
     expect(r!.status).toBe('error')
     expect(r!.error).toContain('boom')
@@ -176,7 +191,10 @@ describe('starting an experiment again', () => {
     expect(second).toMatchObject({
       status: 'failed',
       started_at: first!.started_at,
-      checks: [{ name: 'a', pass: true }, { name: 'b', pass: false, detail: 'why' }],
+      checks: [
+        { name: 'a', pass: true },
+        { name: 'b', pass: false, detail: 'why' },
+      ],
     })
     expect(await run()).toHaveLength(0)
     expect(await run({ regrade: true })).toHaveLength(1)
@@ -219,7 +237,10 @@ describe('starting an experiment again', () => {
 })
 
 describe('adaptive repeats', () => {
-  const servers = [{ id: 'v1', ...SERVER }, { id: 'v2', ...SERVER }]
+  const servers = [
+    { id: 'v1', ...SERVER },
+    { id: 'v2', ...SERVER },
+  ]
 
   async function rounds(): Promise<{ done: EvalRun[]; rounds: number[] }> {
     const done: EvalRun[] = []
@@ -267,7 +288,9 @@ describe('adaptive repeats', () => {
     const broken = path.join(dir, 'results/e/t/v2/a/3')
     await fs.writeFile(path.join(broken, 'run.json'), JSON.stringify({ ...(await readRun(broken)), stopped: 'error' }))
     const { plan, items } = await results()
-    expect(items.filter((i) => i.state !== 'done').map((i) => [i.planned.server.id, i.planned.repeat])).toEqual([['v2', 3]])
+    expect(items.filter((i) => i.state !== 'done').map((i) => [i.planned.server.id, i.planned.repeat])).toEqual([
+      ['v2', 3],
+    ])
     expect(adaptiveDecisions(plan, items)).toMatchObject([{ open: 1, add: false }])
     expect((await rounds()).done.map((r) => [r.server_id, r.repeat])).toEqual([['v2', 3]])
   })
@@ -364,6 +387,14 @@ test('the run hash of an experiment without overrides stays as it was', async ()
 test('a typo in a file is named', async () => {
   await write({ run_limits: { max_tool_call: 3 } })
   await expect(planExperiment(file)).rejects.toThrow(/run_limits.*max_tool_call/s)
-  await write({}, { servers: [{ id: 'v1', ...SERVER }, { id: 'v1', ...SERVER }] })
+  await write(
+    {},
+    {
+      servers: [
+        { id: 'v1', ...SERVER },
+        { id: 'v1', ...SERVER },
+      ],
+    },
+  )
   await expect(planExperiment(file)).rejects.toThrow('"v1" is there twice')
 })

@@ -10,10 +10,7 @@ import { z } from 'zod'
 
 export const pinRegexSchema = z.object({
   file: z.string().min(1).describe('Repo-relative file path to search'),
-  pattern: z
-    .string()
-    .min(1)
-    .describe('Regex with capture group 1 (or full match) for the pinned value'),
+  pattern: z.string().min(1).describe('Regex with capture group 1 (or full match) for the pinned value'),
 })
 
 export const pinFieldsSchema = z.object({
@@ -23,31 +20,16 @@ export const pinFieldsSchema = z.object({
     .min(1)
     .optional()
     .describe('Repo-relative file whose trimmed contents (or SHA-256 for http-schema) hold the pin'),
-  pin_toml: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('TOML pointer in format "path/to/file.toml#section.key"'),
-  pin_json: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('JSON pointer in format "path/to/file.json#a.b.c"'),
+  pin_toml: z.string().min(1).optional().describe('TOML pointer in format "path/to/file.toml#section.key"'),
+  pin_json: z.string().min(1).optional().describe('JSON pointer in format "path/to/file.json#a.b.c"'),
   pin_regex: pinRegexSchema.optional().describe('Regex extraction from a repo-relative file'),
 })
 
 const watchCommonSchema = pinFieldsSchema.extend({
   name: z.string().min(1).describe('Human-readable name for this upstream spec or dependency'),
   url: z.string().url().optional().describe('Optional documentation or reference URL'),
-  code: z
-    .array(z.string().min(1))
-    .optional()
-    .describe('Repo-relative paths that implement or consume this spec'),
-  playbook: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('Repo-relative doc or URL explaining how to sync with upstream'),
+  code: z.array(z.string().min(1)).optional().describe('Repo-relative paths that implement or consume this spec'),
+  playbook: z.string().min(1).optional().describe('Repo-relative doc or URL explaining how to sync with upstream'),
   notes: z.string().optional().describe('Short context or caveats'),
 })
 
@@ -70,10 +52,7 @@ export const githubCommitsWatchSchema = watchCommonSchema.extend({
   type: z.literal('github-commits'),
   repo: z.string().regex(githubRepoPattern, 'Must be owner/repo'),
   branch: z.string().optional().describe('Branch to inspect (defaults to repo default branch)'),
-  paths: z
-    .array(z.string().min(1))
-    .optional()
-    .describe('Only count commits touching one of these repo-relative paths'),
+  paths: z.array(z.string().min(1)).optional().describe('Only count commits touching one of these repo-relative paths'),
 })
 
 export const githubPrWatchSchema = watchCommonSchema.extend({
@@ -140,17 +119,11 @@ export const watchItemSchema = z.discriminatedUnion('type', [
 ])
 
 export const taskItemSchema = z.object({
-  id: z
-    .string()
-    .regex(/^[a-z0-9][a-z0-9_-]*$/, 'Lowercase slug (a-z, 0-9, -, _)'),
+  id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, 'Lowercase slug (a-z, 0-9, -, _)'),
   name: z.string().min(1),
   kind: z.enum(['check', 'verify', 'sync', 'release']).default('verify'),
   cmd: z.string().min(1).optional().describe('Local shell command to run inside the repo'),
-  watch: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('Name of a [[watch]] item this task verifies or syncs'),
+  watch: z.string().min(1).optional().describe('Name of a [[watch]] item this task verifies or syncs'),
   cadence: z
     .string()
     .regex(/^\d+[hdw]$/, 'Duration like 12h, 14d, 4w')
@@ -163,11 +136,7 @@ export const taskItemSchema = z.object({
     .optional()
     .describe('Optional command timeout in seconds (default 300)'),
   playbook: z.string().min(1).optional(),
-  prompt: z
-    .string()
-    .min(1)
-    .optional()
-    .describe('Agent prompt template used when generating a sync brief'),
+  prompt: z.string().min(1).optional().describe('Agent prompt template used when generating a sync brief'),
 })
 
 export const repodeckManifestSchema = z.object({

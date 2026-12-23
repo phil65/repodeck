@@ -93,12 +93,7 @@ function mapCiState(raw: string | null | undefined): CiState {
 
 function isBotAuthor(login: string): boolean {
   const lower = login.toLowerCase()
-  return (
-    lower.endsWith('[bot]') ||
-    lower === 'dependabot' ||
-    lower === 'renovate' ||
-    lower === 'github-actions'
-  )
+  return lower.endsWith('[bot]') || lower === 'dependabot' || lower === 'renovate' || lower === 'github-actions'
 }
 
 function buildClientOpts(account?: ForgeAccountConfig): JsClientOptions {
@@ -114,11 +109,7 @@ function buildClientOpts(account?: ForgeAccountConfig): JsClientOptions {
   return opts
 }
 
-function mapSummary(
-  s: JsRepoSummary,
-  account: ForgeAccountConfig,
-  host: string,
-): NormalizedForgeRepo {
+function mapSummary(s: JsRepoSummary, account: ForgeAccountConfig, host: string): NormalizedForgeRepo {
   const forge = normalizeForgeKind(s.forge)
   const fullName = s.info.fullName
   const canonicalKey = `${host}/${fullName}`.toLowerCase()
@@ -388,9 +379,9 @@ export async function rerunForgeWorkflow(params: {
 }): Promise<{ ok: boolean; message: string }> {
   try {
     const repo = githarborOpen(params.repoUrl, buildClientOpts(params.account))
-    await repo.rerunWorkflowRun(String(params.runId), true).catch(() =>
-      repo.rerunWorkflowRun(String(params.runId), false),
-    )
+    await repo
+      .rerunWorkflowRun(String(params.runId), true)
+      .catch(() => repo.rerunWorkflowRun(String(params.runId), false))
     return { ok: true, message: 'Workflow re-run requested' }
   } catch (err) {
     return {

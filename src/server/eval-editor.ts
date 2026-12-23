@@ -38,7 +38,8 @@ async function repoPath(repoKey: string): Promise<string> {
 
 /** Where a new experiment goes. */
 function fileFor(experimentId: string): string {
-  if (!ID.test(experimentId)) throw new Error('The experiment id may have letters, digits, dots, dashes and underscores')
+  if (!ID.test(experimentId))
+    throw new Error('The experiment id may have letters, digits, dots, dashes and underscores')
   return `${EVALS_DIR}/${experimentId}.yaml`
 }
 
@@ -80,7 +81,13 @@ async function readPackages(root: string): Promise<{ packages: EvalEditorData['p
     const data = JSON.parse(text) as {
       name?: unknown
       version?: unknown
-      packages?: { registryType?: unknown; identifier?: unknown; version?: unknown; runtimeHint?: unknown; packageArguments?: { value?: unknown }[] }[]
+      packages?: {
+        registryType?: unknown
+        identifier?: unknown
+        version?: unknown
+        runtimeHint?: unknown
+        packageArguments?: { value?: unknown }[]
+      }[]
     }
     const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
     const packages = (Array.isArray(data.packages) ? data.packages : []).flatMap((p) => {
@@ -108,7 +115,11 @@ async function readPackages(root: string): Promise<{ packages: EvalEditorData['p
 export async function listEvalRepos(): Promise<string[]> {
   assertLocal()
   const repos = await listLocalRepoPaths()
-  const has = async (p: string) => fs.stat(p).then(() => true, () => false)
+  const has = async (p: string) =>
+    fs.stat(p).then(
+      () => true,
+      () => false,
+    )
   const found = await Promise.all(
     repos.map(async (r) =>
       (await has(path.join(r.path, EVALS_DIR))) || (await has(path.join(r.path, 'server.json'))) ? r.repoKey : null,
@@ -120,7 +131,11 @@ export async function listEvalRepos(): Promise<string[]> {
 export async function getEvalEditorData(repoKey: string, file: string | null): Promise<EvalEditorData> {
   assertLocal()
   const root = await repoPath(repoKey)
-  const [tasks, { packages, name }, runners] = await Promise.all([listTasks(root), readPackages(root), listRunnerSummaries()])
+  const [tasks, { packages, name }, runners] = await Promise.all([
+    listTasks(root),
+    readPackages(root),
+    listRunnerSummaries(),
+  ])
   let experimentJson: string | null = null
   if (file) experimentJson = JSON.stringify(parseYaml(await fs.readFile(await experimentPath(root, file), 'utf8')))
   return {
@@ -128,7 +143,9 @@ export async function getEvalEditorData(repoKey: string, file: string | null): P
     tasks,
     packages,
     defaultServerName: (name ?? path.basename(root)).replace(/[^A-Za-z0-9_-]/g, '-'),
-    runners: runners.flatMap((r) => (r.kind === 'acp' && r.transport === 'stdio' && r.enabled ? [{ id: r.id, label: r.label }] : [])),
+    runners: runners.flatMap((r) =>
+      r.kind === 'acp' && r.transport === 'stdio' && r.enabled ? [{ id: r.id, label: r.label }] : [],
+    ),
     experimentJson,
   }
 }
@@ -138,7 +155,11 @@ export async function getEvalEditorData(repoKey: string, file: string | null): P
  * runner's command and arguments (not its environment, which can hold secrets). `previousFile` is
  * the file being edited (renamed when the id changed); another existing file is never overwritten.
  */
-export async function saveEvalExperiment(repoKey: string, input: unknown, previousFile: string | null): Promise<{ file: string }> {
+export async function saveEvalExperiment(
+  repoKey: string,
+  input: unknown,
+  previousFile: string | null,
+): Promise<{ file: string }> {
   assertLocal()
   const root = await repoPath(repoKey)
   const draft = structuredClone(input) as {
@@ -150,7 +171,8 @@ export async function saveEvalExperiment(repoKey: string, input: unknown, previo
     const agent = variant.agent
     if (agent?.type !== 'runner') continue
     const runner = await getStoredRunner(String(agent.runner))
-    if (!runner || runner.kind !== 'acp' || !runner.command) throw new Error(`No stdio ACP runner "${String(agent.runner)}"`)
+    if (!runner || runner.kind !== 'acp' || !runner.command)
+      throw new Error(`No stdio ACP runner "${String(agent.runner)}"`)
     const { type: _type, runner: _runner, ...rest } = agent
     variant.agent = { type: 'acp', command: runner.command, args: runner.args ?? [], ...rest }
   }
@@ -159,26 +181,43 @@ export async function saveEvalExperiment(repoKey: string, input: unknown, previo
     throw new Error(parsed.error.issues.map((i) => `${i.path.join('.') || '(top)'}: ${i.message}`).join('\n'))
   }
   const previous = previousFile ? await experimentPath(root, previousFile) : null
-  const file = previousFile && previous && (await readYaml(previous, evalExperimentSchema).catch(() => null))?.experiment_id === parsed.data.experiment_id
-    ? previousFile
-    : fileFor(parsed.data.experiment_id)
+  const file =
+    previousFile &&
+    previous &&
+    (await readYaml(previous, evalExperimentSchema).catch(() => null))?.experiment_id === parsed.data.experiment_id
+      ? previousFile
+      : fileFor(parsed.data.experiment_id)
   const target = path.join(root, file)
-  if (target !== previous && (await fs.stat(target).then(() => true, () => false))) {
+  if (
+    target !== previous &&
+    (await fs.stat(target).then(
+      () => true,
+      () => false,
+    ))
+  ) {
     throw new Error(`${file} exists already: choose another id`)
   }
   // All checks before the first write: a refused save leaves nothing behind
-  const overrideFiles = parsed.data.servers.flatMap((s) => (s.overrides ? [overridesPath(root, s.overrides, false)] : []))
+  const overrideFiles = parsed.data.servers.flatMap((s) =>
+    s.overrides ? [overridesPath(root, s.overrides, false)] : [],
+  )
   for (const task of parsed.data.tasks) {
     const dir = path.resolve(root, EVALS_DIR, task)
-    if (path.dirname(dir) !== path.resolve(root, EVALS_DIR)) throw new Error(`Task "${task}" must be a folder in evals/`)
+    if (path.dirname(dir) !== path.resolve(root, EVALS_DIR))
+      throw new Error(`Task "${task}" must be a folder in evals/`)
   }
   await fs.mkdir(path.dirname(target), { recursive: true })
   // A new text variant starts with an empty overrides file: the texts editor fills it
   for (const file of overrideFiles) {
-    if (!(await fs.stat(file).then(() => true, () => false))) {
+    if (
+      !(await fs.stat(file).then(
+        () => true,
+        () => false,
+      ))
+    ) {
       await assertInside(root, path.dirname(file))
       await fs.mkdir(path.dirname(file), { recursive: true })
-      await fs.writeFile(file, '# Texts that replace the server\'s own: see RepoDeck docs/evals.md\ntools: {}\n')
+      await fs.writeFile(file, "# Texts that replace the server's own: see RepoDeck docs/evals.md\ntools: {}\n")
     }
   }
   // The input as given, without the defaults the schema fills in
@@ -210,7 +249,8 @@ function overridesPath(root: string, relative: string, forWriting = true): strin
 async function assertInside(root: string, dir: string): Promise<void> {
   await fs.mkdir(dir, { recursive: true })
   const [realRoot, realDir] = await Promise.all([fs.realpath(root), fs.realpath(dir)])
-  if (realDir !== realRoot && !realDir.startsWith(`${realRoot}${path.sep}`)) throw new Error(`${dir} leads out of the repo`)
+  if (realDir !== realRoot && !realDir.startsWith(`${realRoot}${path.sep}`))
+    throw new Error(`${dir} leads out of the repo`)
 }
 
 async function savedServer(repoKey: string, file: string, serverId: string) {
@@ -256,7 +296,12 @@ export async function getEvalServerTexts(repoKey: string, file: string, serverId
 }
 
 /** Writes a server's overrides file (only texts that differ from the server's own belong in it). */
-export async function saveEvalOverrides(repoKey: string, file: string, serverId: string, overrides: unknown): Promise<void> {
+export async function saveEvalOverrides(
+  repoKey: string,
+  file: string,
+  serverId: string,
+  overrides: unknown,
+): Promise<void> {
   assertLocal()
   const { root, server } = await savedServer(repoKey, file, serverId)
   if (!server.overrides) throw new Error(`Server "${serverId}" has no overrides file`)
@@ -283,7 +328,8 @@ interface Job {
 }
 
 /** On globalThis: a reloaded module (vite dev) still knows the jobs it started. */
-const jobs: Map<string, Job> = ((globalThis as { __repodeckEvalJobs?: Map<string, Job> }).__repodeckEvalJobs ??= new Map())
+const jobs: Map<string, Job> = ((globalThis as { __repodeckEvalJobs?: Map<string, Job> }).__repodeckEvalJobs ??=
+  new Map())
 const MAX_LINES = 200
 const starting = new Set<string>()
 
@@ -296,7 +342,11 @@ export type EvalJobCommand = 'run' | 'judge'
  * Runs `bun scripts/eval.ts <run|judge> <file>` for the experiment. In RepoDeck's process group:
  * Ctrl-C on RepoDeck stops it too, and the runner ends its agents itself.
  */
-export async function startEvalJob(repoKey: string, file: string, command: EvalJobCommand = 'run'): Promise<EvalJobStatus> {
+export async function startEvalJob(
+  repoKey: string,
+  file: string,
+  command: EvalJobCommand = 'run',
+): Promise<EvalJobStatus> {
   assertLocal()
   const key = jobKey(repoKey, file)
   const running = jobs.get(key)
@@ -318,7 +368,10 @@ export async function startEvalJob(repoKey: string, file: string, command: EvalJ
   })
   const job: Job = { command, child, startedAt: new Date().toISOString(), exitCode: null, output: [], lines: 0 }
   const take = (chunk: Buffer) => {
-    const lines = chunk.toString().split('\n').filter((l) => l.trim())
+    const lines = chunk
+      .toString()
+      .split('\n')
+      .filter((l) => l.trim())
     job.lines += lines.length
     job.output.push(...lines)
     if (job.output.length > MAX_LINES) job.output.splice(0, job.output.length - MAX_LINES)
@@ -408,10 +461,9 @@ interface CachedAgentOptions {
   result: EvalAgentOptionsResult
 }
 
-const agentOptionsCache: Map<string, CachedAgentOptions> = (
-  (globalThis as { __repodeckEvalAgentOptionsCache?: Map<string, CachedAgentOptions> }).__repodeckEvalAgentOptionsCache ??=
-    new Map()
-)
+const agentOptionsCache: Map<string, CachedAgentOptions> = ((
+  globalThis as { __repodeckEvalAgentOptionsCache?: Map<string, CachedAgentOptions> }
+).__repodeckEvalAgentOptionsCache ??= new Map())
 
 function splitCommandLine(line: string): string[] {
   return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!)

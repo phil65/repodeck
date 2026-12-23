@@ -137,7 +137,12 @@ describe('parsers', () => {
     const res = await getPages(get, 'https://x/first', {}, (p) => `https://x/${p}`, 3)
     expect(res).toMatchObject({ truncated: true })
     expect(res.pages).toHaveLength(3)
-    const done = await getPages(async () => ({ data: [], has_more: false }), 'https://x', {}, (p) => p)
+    const done = await getPages(
+      async () => ({ data: [], has_more: false }),
+      'https://x',
+      {},
+      (p) => p,
+    )
     expect(done).toMatchObject({ truncated: false })
   })
 
@@ -211,7 +216,13 @@ describe('secret scrubbing', () => {
     const get: JsonGet = async () => {
       throw new BudgetHttpError(401, `HTTP 401: ${errorMessageFromBody(body)}`)
     }
-    const r = await checkProvider(findBudgetProvider('deepgram')!, 'DEEPGRAM_API_KEY', { DEEPGRAM_API_KEY: key }, get, NOW)
+    const r = await checkProvider(
+      findBudgetProvider('deepgram')!,
+      'DEEPGRAM_API_KEY',
+      { DEEPGRAM_API_KEY: key },
+      get,
+      NOW,
+    )
     for (let i = 0; i + 8 <= key.length; i++) expect(r.error).not.toContain(key.slice(i, i + 8))
   })
 
@@ -365,7 +376,8 @@ describe('overview', () => {
     return async (url) => {
       calls.push(url)
       if (url.includes('openrouter.ai')) return { data: { total_credits: 10, total_usage: 8.5 } }
-      if (url.includes('deepseek')) throw new BudgetHttpError(401, `HTTP 401: Authentication Fails (${env.DEEPSEEK_API_KEY})`)
+      if (url.includes('deepseek'))
+        throw new BudgetHttpError(401, `HTTP 401: Authentication Fails (${env.DEEPSEEK_API_KEY})`)
       throw new Error(`unexpected ${url}`)
     }
   }

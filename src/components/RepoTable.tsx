@@ -7,15 +7,7 @@ import {
   useLegacyTable,
 } from '@tanstack/react-table/legacy'
 import type { LegacyColumnDef } from '@tanstack/react-table/legacy'
-import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  ExternalLink,
-  GitPullRequest,
-  Lock,
-  Network,
-} from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, GitPullRequest, Lock, Network } from 'lucide-react'
 import { cn, formatRelativeTime } from '../lib/utils'
 import { McpBadge } from './PublishedMcp'
 import { CiStatusBadge, ForgeBadge, StackBadge, TechBadge } from './StatusBadges'
@@ -55,9 +47,7 @@ export function RepoTable({
   onFocusTree,
   onSelectStack,
 }: RepoTableProps) {
-  const [sorting, setSorting] = useState<SortingState>([
-    { id: 'pushedAt', desc: true },
-  ])
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'pushedAt', desc: true }])
 
   const columns = useMemo<LegacyColumnDef<RepoRecord, any>[]>(
     () => [
@@ -69,10 +59,7 @@ export function RepoTable({
             <div className="min-w-[220px] max-w-[320px]">
               <div className="flex items-center gap-1.5">
                 <ForgeBadge forge={r.forge} host={r.host} />
-                <span
-                  className="min-w-0 truncate font-semibold text-slate-100 group-hover:text-sky-300"
-                  title={r.key}
-                >
+                <span className="min-w-0 truncate font-semibold text-slate-100 group-hover:text-sky-300" title={r.key}>
                   <span className="font-normal text-slate-500">{r.owner}/</span>
                   {r.name}
                 </span>
@@ -121,11 +108,7 @@ export function RepoTable({
                   </div>
                 )}
               </div>
-              {r.description && (
-                <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                  {r.description}
-                </p>
-              )}
+              {r.description && <p className="mt-0.5 truncate text-[11px] text-slate-500">{r.description}</p>}
             </div>
           )
         },
@@ -136,9 +119,7 @@ export function RepoTable({
       }),
       columnHelper.accessor('ciState', {
         header: 'CI (main)',
-        sortFn: (a, b) =>
-          (CI_SORT_WEIGHT[a.original.ciState] ?? 9) -
-          (CI_SORT_WEIGHT[b.original.ciState] ?? 9),
+        sortFn: (a, b) => (CI_SORT_WEIGHT[a.original.ciState] ?? 9) - (CI_SORT_WEIGHT[b.original.ciState] ?? 9),
         cell: (info) => {
           const r = info.row.original
           return (
@@ -147,10 +128,8 @@ export function RepoTable({
               {r.workflows.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {r.workflows.slice(0, 3).map((wf) => {
-                    const fail =
-                      wf.conclusion === 'FAILURE' || wf.conclusion === 'TIMED_OUT'
-                    const running =
-                      wf.status === 'IN_PROGRESS' || wf.status === 'QUEUED'
+                    const fail = wf.conclusion === 'FAILURE' || wf.conclusion === 'TIMED_OUT'
+                    const running = wf.status === 'IN_PROGRESS' || wf.status === 'QUEUED'
                     return (
                       <a
                         key={wf.id}
@@ -195,9 +174,7 @@ export function RepoTable({
               >
                 {rel.tagName}
               </a>
-              <span className="text-[10px] text-slate-500">
-                {formatRelativeTime(rel.publishedAt)}
-              </span>
+              <span className="text-[10px] text-slate-500">{formatRelativeTime(rel.publishedAt)}</span>
             </div>
           )
         },
@@ -211,11 +188,7 @@ export function RepoTable({
             return <span className="text-xs text-slate-600">—</span>
           }
           if (r.unreleasedCommits === 0) {
-            return (
-              <span className="font-mono text-[11px] text-emerald-400/70">
-                clean
-              </span>
-            )
+            return <span className="font-mono text-[11px] text-emerald-400/70">clean</span>
           }
           const compareUrl =
             r.latestRelease && r.defaultBranch
@@ -253,9 +226,7 @@ export function RepoTable({
             </span>
           )
           if (summary.outdatedCount === 0) {
-            return (
-              <span className="font-mono text-[11px] text-emerald-400/70">{unchecked || 'ok'}</span>
-            )
+            return <span className="font-mono text-[11px] text-emerald-400/70">{unchecked || 'ok'}</span>
           }
           return (
             <div className="flex items-center gap-1 font-mono text-[11px]">
@@ -270,9 +241,7 @@ export function RepoTable({
               <span
                 className={cn(
                   'rounded px-1.5 py-0.5 font-medium',
-                  summary.majorOutdatedCount > 0
-                    ? 'bg-amber-500/18 text-amber-300'
-                    : 'bg-white/8 text-slate-300',
+                  summary.majorOutdatedCount > 0 ? 'bg-amber-500/18 text-amber-300' : 'bg-white/8 text-slate-300',
                 )}
               >
                 {summary.outdatedCount}
@@ -289,16 +258,12 @@ export function RepoTable({
           if (r.openPrCount === 0) {
             return <span className="font-mono text-xs text-slate-600">0</span>
           }
-          const hasFailingPr = r.openPrs.some(
-            (p) => p.ciState === 'FAILURE' || p.ciState === 'ERROR',
-          )
+          const hasFailingPr = r.openPrs.some((p) => p.ciState === 'FAILURE' || p.ciState === 'ERROR')
           return (
             <span
               className={cn(
                 'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs font-medium',
-                hasFailingPr
-                  ? 'bg-rose-500/15 text-rose-300'
-                  : 'bg-violet-500/15 text-violet-300',
+                hasFailingPr ? 'bg-rose-500/15 text-rose-300' : 'bg-violet-500/15 text-violet-300',
               )}
             >
               <GitPullRequest className="h-3 w-3" />
@@ -312,14 +277,7 @@ export function RepoTable({
         cell: (info) => {
           const n = info.getValue()
           return (
-            <span
-              className={cn(
-                'font-mono text-xs',
-                n > 0 ? 'font-medium text-cyan-300' : 'text-slate-600',
-              )}
-            >
-              {n}
-            </span>
+            <span className={cn('font-mono text-xs', n > 0 ? 'font-medium text-cyan-300' : 'text-slate-600')}>{n}</span>
           )
         },
       }),
@@ -380,16 +338,10 @@ export function RepoTable({
                       {loc.branch}
                     </span>
                     {loc.dirtyCount > 0 && (
-                      <span className="rounded bg-amber-500/20 px-1 text-amber-300">
-                        *{loc.dirtyCount}
-                      </span>
+                      <span className="rounded bg-amber-500/20 px-1 text-amber-300">*{loc.dirtyCount}</span>
                     )}
-                    {loc.ahead > 0 && (
-                      <span className="text-emerald-400">↑{loc.ahead}</span>
-                    )}
-                    {loc.behind > 0 && (
-                      <span className="text-rose-400">↓{loc.behind}</span>
-                    )}
+                    {loc.ahead > 0 && <span className="text-emerald-400">↑{loc.ahead}</span>}
+                    {loc.behind > 0 && <span className="text-rose-400">↓{loc.behind}</span>}
                   </div>
                 )
               },
@@ -468,9 +420,7 @@ export function RepoTable({
                   onClick={() => onSelectRepo(r.key)}
                   className={cn(
                     'group cursor-pointer transition',
-                    isSelected
-                      ? 'bg-sky-500/12'
-                      : 'hover:bg-white/[0.03]',
+                    isSelected ? 'bg-sky-500/12' : 'hover:bg-white/[0.03]',
                   )}
                 >
                   {row.getVisibleCells().map((cell) => (

@@ -21,7 +21,17 @@ const input =
   'w-full rounded-md border border-white/10 bg-[#0b0e14] px-2 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/60'
 const label = 'mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500'
 
-function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode }) {
+function Modal({
+  title,
+  onClose,
+  children,
+  footer,
+}: {
+  title: string
+  onClose: () => void
+  children: React.ReactNode
+  footer: React.ReactNode
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
@@ -32,7 +42,11 @@ function Modal({ title, onClose, children, footer }: { title: string; onClose: (
       <div className="w-full max-w-4xl rounded-xl border border-white/10 bg-[#0d1119] shadow-2xl">
         <header className="flex items-center justify-between border-b border-white/8 px-5 py-3">
           <h2 className="text-sm font-semibold text-white">{title}</h2>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white"
+          >
             <X className="h-4 w-4" />
           </button>
         </header>
@@ -43,7 +57,19 @@ function Modal({ title, onClose, children, footer }: { title: string; onClose: (
   )
 }
 
-function Button({ children, onClick, primary, disabled, title }: { children: React.ReactNode; onClick: () => void; primary?: boolean; disabled?: boolean; title?: string }) {
+function Button({
+  children,
+  onClick,
+  primary,
+  disabled,
+  title,
+}: {
+  children: React.ReactNode
+  onClick: () => void
+  primary?: boolean
+  disabled?: boolean
+  title?: string
+}) {
   return (
     <button
       type="button"
@@ -155,10 +181,20 @@ function emptyVariant(n: number): VariantRow {
 /** A published package as a server entry: `npx` or `uvx` with a fixed version. */
 function packageServer(p: EvalEditorData['packages'][number], version: string): ServerRow | null {
   if (p.registryType === 'npm') {
-    return { id: version, commandLine: joinCommandLine(['npx', '-y', `${p.identifier}@${version}`, ...p.args]), overrides: '', extra: {} }
+    return {
+      id: version,
+      commandLine: joinCommandLine(['npx', '-y', `${p.identifier}@${version}`, ...p.args]),
+      overrides: '',
+      extra: {},
+    }
   }
   if (p.registryType === 'pypi') {
-    return { id: version, commandLine: joinCommandLine(['uvx', `${p.identifier}==${version}`, ...p.args]), overrides: '', extra: {} }
+    return {
+      id: version,
+      commandLine: joinCommandLine(['uvx', `${p.identifier}==${version}`, ...p.args]),
+      overrides: '',
+      extra: {},
+    }
   }
   return null
 }
@@ -204,7 +240,12 @@ function agentOf(v: VariantRow): Record<string, unknown> {
   }
   if (v.kind === 'runner') return { type: 'runner', runner: v.runner, ...common }
   if (v.kind === 'agentpool') {
-    return { type: 'acp', command: 'agentpool', args: ['serve-acp', v.manifest.trim(), '--agent', v.agentName.trim()], ...common }
+    return {
+      type: 'acp',
+      command: 'agentpool',
+      args: ['serve-acp', v.manifest.trim(), '--agent', v.agentName.trim()],
+      ...common,
+    }
   }
   const [command = '', ...args] = splitCommandLine(v.commandLine)
   return { type: 'acp', command, args, ...common }
@@ -268,22 +309,39 @@ function experimentOf(d: Draft): Record<string, unknown> {
     ...(d.maxRepeats > 0 ? { max_repeats: d.maxRepeats, ...(d.watch ? { watch: d.watch } : {}) } : {}),
     servers: d.servers.map((s) => {
       const [command = '', ...args] = splitCommandLine(s.commandLine)
-      const overrides = s.overrides === NEW_TEXTS ? `texts/${trimSlug(d.experimentId)}-${trimSlug(s.id)}.yaml` : s.overrides.trim()
+      const overrides =
+        s.overrides === NEW_TEXTS ? `texts/${trimSlug(d.experimentId)}-${trimSlug(s.id)}.yaml` : s.overrides.trim()
       return { ...s.extra, id: trimSlug(s.id), command, args, ...(overrides ? { overrides } : {}) }
     }),
     variants: d.variants.map((v) => ({ variant_id: trimSlug(v.id), agent: agentOf(v) })),
     ...(d.judge
-      ? { judge: { ...d.judge.extra, agent: agentOf(d.judge.agent), batch_size: d.judge.batchSize, rounds: d.judge.rounds } }
+      ? {
+          judge: {
+            ...d.judge.extra,
+            agent: agentOf(d.judge.agent),
+            batch_size: d.judge.batchSize,
+            rounds: d.judge.rounds,
+          },
+        }
       : {}),
   }
 }
 
 /** The fields of an agent: by kind its model, live ACP config options, tools, manifest, runner or command, and a system prompt. */
-function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorData; onChange: (patch: Partial<VariantRow>) => void }) {
+function AgentFields({
+  v,
+  data,
+  onChange,
+}: {
+  v: VariantRow
+  data: EvalEditorData
+  onChange: (patch: Partial<VariantRow>) => void
+}) {
   const probeKey = useMemo(() => {
     if (v.kind === 'claude-code') return 'claude-code'
     if (v.kind === 'runner') return v.runner ? `runner:${v.runner}` : ''
-    if (v.kind === 'agentpool') return v.manifest.trim() && v.agentName.trim() ? `agentpool:${v.manifest.trim()}:${v.agentName.trim()}` : ''
+    if (v.kind === 'agentpool')
+      return v.manifest.trim() && v.agentName.trim() ? `agentpool:${v.manifest.trim()}:${v.agentName.trim()}` : ''
     return v.commandLine.trim() ? `acp:${v.commandLine.trim()}` : ''
   }, [v.kind, v.runner, v.manifest, v.agentName, v.commandLine])
 
@@ -302,7 +360,13 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
           : v.kind === 'runner'
             ? { kind: 'runner' as const, runnerId: v.runner, refresh }
             : v.kind === 'agentpool'
-              ? { kind: 'agentpool' as const, repoKey: data.repoKey, manifest: v.manifest.trim(), agentName: v.agentName.trim(), refresh }
+              ? {
+                  kind: 'agentpool' as const,
+                  repoKey: data.repoKey,
+                  manifest: v.manifest.trim(),
+                  agentName: v.agentName.trim(),
+                  refresh,
+                }
               : { kind: 'acp' as const, repoKey: data.repoKey, commandLine: v.commandLine.trim(), refresh }
       const result = await probeEvalAgentOptionsFn({ data: payload })
       return { key, result }
@@ -355,16 +419,25 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
       >
         <option value="claude-code">Claude Code</option>
         <option value="agentpool">agentpool agent</option>
-        <option value="runner" disabled={data.runners.length === 0}>RepoDeck ACP runner</option>
+        <option value="runner" disabled={data.runners.length === 0}>
+          RepoDeck ACP runner
+        </option>
         <option value="acp">ACP command</option>
       </select>
       <div className="grid gap-2 sm:grid-cols-2">
         {v.kind === 'claude-code' && (
           <>
             {modelOpt ? (
-              <select className={input} value={v.model} onChange={(e) => onChange({ model: e.target.value })} title="Model">
+              <select
+                className={input}
+                value={v.model}
+                onChange={(e) => onChange({ model: e.target.value })}
+                title="Model"
+              >
                 <option value="">(default: {modelOpt.currentValue})</option>
-                {v.model && !modelOpt.choices.some((c) => c.value === v.model) && <option value={v.model}>{v.model}</option>}
+                {v.model && !modelOpt.choices.some((c) => c.value === v.model) && (
+                  <option value={v.model}>{v.model}</option>
+                )}
                 {modelOpt.choices.map((c) => (
                   <option key={c.value} value={c.value} title={c.description ?? undefined}>
                     {c.name === c.value ? c.value : `${c.name} (${c.value})`}
@@ -372,10 +445,22 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
                 ))}
               </select>
             ) : (
-              <input className={input} list="eval-claude-models" value={v.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="model" />
+              <input
+                className={input}
+                list="eval-claude-models"
+                value={v.model}
+                onChange={(e) => onChange({ model: e.target.value })}
+                placeholder="model"
+              />
             )}
             <div className="flex gap-1">
-              <input className={input} value={v.tools} onChange={(e) => onChange({ tools: e.target.value })} placeholder="built-in tools (default: none)" title="e.g. Read Write Bash" />
+              <input
+                className={input}
+                value={v.tools}
+                onChange={(e) => onChange({ tools: e.target.value })}
+                placeholder="built-in tools (default: none)"
+                title="e.g. Read Write Bash"
+              />
               <Button
                 onClick={() => probe.mutate({ refresh: Boolean(probed) })}
                 disabled={probe.isPending || !probeKey}
@@ -388,12 +473,27 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
         )}
         {v.kind === 'agentpool' && (
           <>
-            <input className={input} value={v.manifest} onChange={(e) => onChange({ manifest: e.target.value })} placeholder="manifest, e.g. ./agents.yaml" title="Relative to evals/" />
-            <input className={input} value={v.agentName} onChange={(e) => onChange({ agentName: e.target.value })} placeholder="agent name" />
+            <input
+              className={input}
+              value={v.manifest}
+              onChange={(e) => onChange({ manifest: e.target.value })}
+              placeholder="manifest, e.g. ./agents.yaml"
+              title="Relative to evals/"
+            />
+            <input
+              className={input}
+              value={v.agentName}
+              onChange={(e) => onChange({ agentName: e.target.value })}
+              placeholder="agent name"
+            />
           </>
         )}
         {v.kind === 'runner' && (
-          <select className={input} value={v.runner} onChange={(e) => onChange({ runner: e.target.value, model: '', configOptions: {} })}>
+          <select
+            className={input}
+            value={v.runner}
+            onChange={(e) => onChange({ runner: e.target.value, model: '', configOptions: {} })}
+          >
             <option value="">choose a runner</option>
             {data.runners.map((r) => (
               <option key={r.id} value={r.id}>
@@ -403,14 +503,26 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
           </select>
         )}
         {v.kind === 'acp' && (
-          <input className={cn(input, 'sm:col-span-2')} value={v.commandLine} onChange={(e) => onChange({ commandLine: e.target.value })} placeholder="e.g. codex-acp or agy acp" />
+          <input
+            className={cn(input, 'sm:col-span-2')}
+            value={v.commandLine}
+            onChange={(e) => onChange({ commandLine: e.target.value })}
+            placeholder="e.g. codex-acp or agy acp"
+          />
         )}
         {v.kind !== 'claude-code' && (
           <div className={cn('flex gap-1', v.kind === 'acp' || v.kind === 'agentpool' ? 'sm:col-span-2' : '')}>
             {modelOpt ? (
-              <select className={input} value={v.model} onChange={(e) => onChange({ model: e.target.value })} title="ACP model option">
+              <select
+                className={input}
+                value={v.model}
+                onChange={(e) => onChange({ model: e.target.value })}
+                title="ACP model option"
+              >
                 <option value="">(default: {modelOpt.currentValue})</option>
-                {v.model && !modelOpt.choices.some((c) => c.value === v.model) && <option value={v.model}>{v.model}</option>}
+                {v.model && !modelOpt.choices.some((c) => c.value === v.model) && (
+                  <option value={v.model}>{v.model}</option>
+                )}
                 {modelOpt.choices.map((c) => (
                   <option key={c.value} value={c.value} title={c.description ?? undefined}>
                     {c.name === c.value ? c.value : `${c.name} (${c.value})`}
@@ -418,12 +530,19 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
                 ))}
               </select>
             ) : (
-              <input className={input} value={v.model} onChange={(e) => onChange({ model: e.target.value })} placeholder="model (optional)" />
+              <input
+                className={input}
+                value={v.model}
+                onChange={(e) => onChange({ model: e.target.value })}
+                placeholder="model (optional)"
+              />
             )}
             <Button
               onClick={() => probe.mutate({ refresh: Boolean(probed) })}
               disabled={probe.isPending || !probeKey}
-              title={probed ? 'Refresh live ACP models & options' : 'Query ACP agent for available models & config options'}
+              title={
+                probed ? 'Refresh live ACP models & options' : 'Query ACP agent for available models & config options'
+              }
             >
               {probe.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
               {!probed && <span>Models</span>}
@@ -496,12 +615,11 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
         {probed && (
           <p className="font-mono text-[10px] text-slate-500 sm:col-span-2">
             {probed.agentName}
-            {probed.agentVersion ? ` ${probed.agentVersion}` : ''} · via {probed.source} · {probed.options.length} option{probed.options.length === 1 ? '' : 's'}
+            {probed.agentVersion ? ` ${probed.agentVersion}` : ''} · via {probed.source} · {probed.options.length}{' '}
+            option{probed.options.length === 1 ? '' : 's'}
           </p>
         )}
-        {activeError && (
-          <p className="text-[11px] text-rose-300 sm:col-span-2">Options probe failed: {activeError}</p>
-        )}
+        {activeError && <p className="text-[11px] text-rose-300 sm:col-span-2">Options probe failed: {activeError}</p>}
         <textarea
           className={cn(input, 'min-h-[30px] font-sans sm:col-span-2')}
           rows={1}
@@ -510,7 +628,10 @@ function AgentFields({ v, data, onChange }: { v: VariantRow; data: EvalEditorDat
           placeholder="system prompt (optional: replaces the agent's own)"
         />
         {v.kind === 'runner' && (
-          <p className="text-[10px] text-slate-500 sm:col-span-2">Saved with the runner's command and arguments; its environment variables are not copied (they can hold secrets).</p>
+          <p className="text-[10px] text-slate-500 sm:col-span-2">
+            Saved with the runner's command and arguments; its environment variables are not copied (they can hold
+            secrets).
+          </p>
         )}
       </div>
     </>
@@ -526,22 +647,39 @@ function trimSlug(text: string): string {
   return text.replace(/^[-.]+|-+$/g, '')
 }
 
-function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEditorData; previousFile: string | null; onSaved: (file: string) => void; onClose: () => void }) {
+function ExperimentForm({
+  data,
+  previousFile,
+  onSaved,
+  onClose,
+}: {
+  data: EvalEditorData
+  previousFile: string | null
+  onSaved: (file: string) => void
+  onClose: () => void
+}) {
   const [d, setD] = useState<Draft>(() => draftFrom(data))
   const [version, setVersion] = useState('')
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }))
-  const setServer = (i: number, patch: Partial<ServerRow>) => set({ servers: d.servers.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
-  const setVariant = (i: number, patch: Partial<VariantRow>) => set({ variants: d.variants.map((v, j) => (j === i ? { ...v, ...patch } : v)) })
-  const setJudge = (patch: Partial<JudgeRow>) => setD((prev) => (prev.judge ? { ...prev, judge: { ...prev.judge, ...patch } } : prev))
+  const setServer = (i: number, patch: Partial<ServerRow>) =>
+    set({ servers: d.servers.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
+  const setVariant = (i: number, patch: Partial<VariantRow>) =>
+    set({ variants: d.variants.map((v, j) => (j === i ? { ...v, ...patch } : v)) })
+  const setJudge = (patch: Partial<JudgeRow>) =>
+    setD((prev) => (prev.judge ? { ...prev, judge: { ...prev.judge, ...patch } } : prev))
   const save = useMutation({
-    mutationFn: () => saveEvalExperimentFn({ data: { repoKey: data.repoKey, previousFile, experiment: experimentOf(d) } }),
+    mutationFn: () =>
+      saveEvalExperimentFn({ data: { repoKey: data.repoKey, previousFile, experiment: experimentOf(d) } }),
     onSuccess: (r) => onSaved(r.file),
   })
   const cells = d.tasks.length * d.servers.length * d.variants.length
   const runs = cells * d.repeats
   // Per task: every run in `rounds` batches of `batchSize`
   const perTask = d.servers.length * d.variants.length * d.repeats
-  const judgeCalls = d.judge && perTask > 1 ? d.tasks.length * Math.ceil((perTask * d.judge.rounds) / Math.min(d.judge.batchSize, perTask)) : 0
+  const judgeCalls =
+    d.judge && perTask > 1
+      ? d.tasks.length * Math.ceil((perTask * d.judge.rounds) / Math.min(d.judge.batchSize, perTask))
+      : 0
   const watch: string[] = d.watch ?? DEFAULT_WATCH
   const pkg = data.packages.find((p) => p.registryType === 'npm' || p.registryType === 'pypi')
 
@@ -551,9 +689,12 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
       onClose={onClose}
       footer={
         <>
-          {save.error && <span className="mr-auto max-w-xl whitespace-pre-wrap text-xs text-rose-300">{save.error.message}</span>}
+          {save.error && (
+            <span className="mr-auto max-w-xl whitespace-pre-wrap text-xs text-rose-300">{save.error.message}</span>
+          )}
           <span className="text-[11px] text-slate-500">
-            {d.maxRepeats > d.repeats ? `${runs}–${cells * d.maxRepeats}` : runs} runs: {d.tasks.length} tasks × {d.servers.length} servers × {d.variants.length} agents ×{' '}
+            {d.maxRepeats > d.repeats ? `${runs}–${cells * d.maxRepeats}` : runs} runs: {d.tasks.length} tasks ×{' '}
+            {d.servers.length} servers × {d.variants.length} agents ×{' '}
             {d.maxRepeats > d.repeats ? `${d.repeats}–${d.maxRepeats}` : d.repeats}
           </span>
           <Button onClick={onClose}>Cancel</Button>
@@ -566,11 +707,21 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
       <div className="grid gap-3 sm:grid-cols-[1fr_2fr_1fr_80px_90px]">
         <div>
           <span className={label}>Id (file name)</span>
-          <input className={input} value={d.experimentId} onChange={(e) => set({ experimentId: slug(e.target.value) })} placeholder="versions" />
+          <input
+            className={input}
+            value={d.experimentId}
+            onChange={(e) => set({ experimentId: slug(e.target.value) })}
+            placeholder="versions"
+          />
         </div>
         <div>
           <span className={label}>Description</span>
-          <input className={cn(input, 'font-sans')} value={d.description} onChange={(e) => set({ description: e.target.value })} placeholder="What it compares" />
+          <input
+            className={cn(input, 'font-sans')}
+            value={d.description}
+            onChange={(e) => set({ description: e.target.value })}
+            placeholder="What it compares"
+          />
         </div>
         <div>
           <span className={label}>Server name (agents see it)</span>
@@ -578,7 +729,14 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
         </div>
         <div>
           <span className={label}>Repeats</span>
-          <input className={input} type="number" min={1} max={20} value={d.repeats} onChange={(e) => set({ repeats: Math.max(1, Number(e.target.value) || 1) })} />
+          <input
+            className={input}
+            type="number"
+            min={1}
+            max={20}
+            value={d.repeats}
+            onChange={(e) => set({ repeats: Math.max(1, Number(e.target.value) || 1) })}
+          />
         </div>
         <div title="Adaptive repeats: a task and agent whose verdicts are still unclear gets one more repeat on all servers, round by round, up to this many. Empty: off">
           <span className={label}>Max repeats</span>
@@ -609,7 +767,9 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
                   }}
                   className={cn(
                     'rounded-md border px-2 py-1 text-xs transition',
-                    on ? 'border-sky-500/50 bg-sky-500/15 text-sky-200' : 'border-white/10 text-slate-400 hover:bg-white/5',
+                    on
+                      ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
+                      : 'border-white/10 text-slate-400 hover:bg-white/5',
                   )}
                 >
                   {w.label}
@@ -623,7 +783,9 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
       <section>
         <span className={label}>Tasks (folders in evals/)</span>
         {data.tasks.length === 0 ? (
-          <p className="text-xs text-slate-500">This repo has no tasks yet: a task is a folder in evals/ with a task.yaml (docs/evals.md).</p>
+          <p className="text-xs text-slate-500">
+            This repo has no tasks yet: a task is a folder in evals/ with a task.yaml (docs/evals.md).
+          </p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {data.tasks.map((t) => {
@@ -637,7 +799,9 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
                   onClick={() => set({ tasks: on ? d.tasks.filter((x) => x !== t.dir) : [...d.tasks, t.dir] })}
                   className={cn(
                     'rounded-md border px-2 py-1 font-mono text-xs transition disabled:opacity-40',
-                    on ? 'border-sky-500/50 bg-sky-500/15 text-sky-200' : 'border-white/10 text-slate-400 hover:bg-white/5',
+                    on
+                      ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
+                      : 'border-white/10 text-slate-400 hover:bg-white/5',
                   )}
                 >
                   {t.id}
@@ -653,7 +817,12 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
           <span className={cn(label, 'mb-0 mr-auto')}>Servers (columns)</span>
           {pkg && (
             <>
-              <input className={cn(input, 'w-28')} value={version} onChange={(e) => setVersion(e.target.value.trim())} placeholder={pkg.version ?? 'version'} />
+              <input
+                className={cn(input, 'w-28')}
+                value={version}
+                onChange={(e) => setVersion(e.target.value.trim())}
+                placeholder={pkg.version ?? 'version'}
+              />
               <Button
                 onClick={() => {
                   const row = packageServer(pkg, version || pkg.version || 'latest')
@@ -665,18 +834,42 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
               </Button>
             </>
           )}
-          <Button onClick={() => set({ servers: [...d.servers, { id: 'local', commandLine: 'bun ../dist/cli.js mcp', overrides: '', extra: {} }] })}>
+          <Button
+            onClick={() =>
+              set({
+                servers: [
+                  ...d.servers,
+                  { id: 'local', commandLine: 'bun ../dist/cli.js mcp', overrides: '', extra: {} },
+                ],
+              })
+            }
+          >
             <Plus className="h-3 w-3" /> local build
           </Button>
         </div>
         {d.servers.map((s, i) => (
           <div key={i} className="grid items-start gap-2 sm:grid-cols-[120px_1fr_auto]">
-            <input className={input} value={s.id} onChange={(e) => setServer(i, { id: slug(e.target.value) })} placeholder="id" title="Names the column" />
+            <input
+              className={input}
+              value={s.id}
+              onChange={(e) => setServer(i, { id: slug(e.target.value) })}
+              placeholder="id"
+              title="Names the column"
+            />
             <div className="space-y-1">
-              <input className={input} value={s.commandLine} onChange={(e) => setServer(i, { commandLine: e.target.value })} placeholder="command and arguments; ./ and ../ start in evals/" />
+              <input
+                className={input}
+                value={s.commandLine}
+                onChange={(e) => setServer(i, { commandLine: e.target.value })}
+                placeholder="command and arguments; ./ and ../ start in evals/"
+              />
               {s.overrides && (
                 <div className="font-mono text-[10px] text-sky-300">
-                  texts from {s.overrides === NEW_TEXTS ? `texts/${trimSlug(d.experimentId) || '<id>'}-${trimSlug(s.id)}.yaml` : s.overrides} <span className="text-slate-500">(edit them on the results page, after saving)</span>
+                  texts from{' '}
+                  {s.overrides === NEW_TEXTS
+                    ? `texts/${trimSlug(d.experimentId) || '<id>'}-${trimSlug(s.id)}.yaml`
+                    : s.overrides}{' '}
+                  <span className="text-slate-500">(edit them on the results page, after saving)</span>
                 </div>
               )}
             </div>
@@ -711,8 +904,17 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
           </Button>
         </div>
         {d.variants.map((v, i) => (
-          <div key={i} className="grid items-start gap-2 rounded-lg border border-white/5 p-2 sm:grid-cols-[120px_150px_1fr_auto]">
-            <input className={input} value={v.id} onChange={(e) => setVariant(i, { id: slug(e.target.value) })} placeholder="id" title="Names the row" />
+          <div
+            key={i}
+            className="grid items-start gap-2 rounded-lg border border-white/5 p-2 sm:grid-cols-[120px_150px_1fr_auto]"
+          >
+            <input
+              className={input}
+              value={v.id}
+              onChange={(e) => setVariant(i, { id: slug(e.target.value) })}
+              placeholder="id"
+              title="Names the row"
+            />
             <AgentFields v={v} data={data} onChange={(patch) => setVariant(i, patch)} />
             <Button onClick={() => set({ variants: d.variants.filter((_, j) => j !== i) })} title="Remove">
               <Trash2 className="h-3 w-3" />
@@ -723,7 +925,10 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
 
       <section className="space-y-2">
         <div className="flex items-center">
-          <span className={cn(label, 'mb-0 mr-auto')} title="An LLM judge ranks graded runs of a task by the task's judge.rubric (task.yaml), blind and a few at a time: docs/evals.md, Judge">
+          <span
+            className={cn(label, 'mb-0 mr-auto')}
+            title="An LLM judge ranks graded runs of a task by the task's judge.rubric (task.yaml), blind and a few at a time: docs/evals.md, Judge"
+          >
             Judge (ranks runs by each task's rubric)
           </span>
           {d.judge ? (
@@ -731,7 +936,11 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
               <Trash2 className="h-3 w-3" />
             </Button>
           ) : (
-            <Button onClick={() => set({ judge: { agent: { ...emptyVariant(0), id: 'judge' }, batchSize: 2, rounds: 2, extra: {} } })}>
+            <Button
+              onClick={() =>
+                set({ judge: { agent: { ...emptyVariant(0), id: 'judge' }, batchSize: 2, rounds: 2, extra: {} } })
+              }
+            >
               <Scale className="h-3 w-3" /> judge
             </Button>
           )}
@@ -747,7 +956,11 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
                   min={JUDGE_BATCH_MIN}
                   max={JUDGE_BATCH_MAX}
                   value={d.judge.batchSize}
-                  onChange={(e) => setJudge({ batchSize: Math.min(JUDGE_BATCH_MAX, Math.max(JUDGE_BATCH_MIN, Number(e.target.value) || 2)) })}
+                  onChange={(e) =>
+                    setJudge({
+                      batchSize: Math.min(JUDGE_BATCH_MAX, Math.max(JUDGE_BATCH_MIN, Number(e.target.value) || 2)),
+                    })
+                  }
                 />
               </div>
               <div title="In how many batches each run is judged, with other runs each time">
@@ -762,10 +975,16 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
                 />
               </div>
             </div>
-            <AgentFields v={d.judge.agent} data={data} onChange={(patch) => setJudge({ agent: { ...d.judge!.agent, ...patch } })} />
+            <AgentFields
+              v={d.judge.agent}
+              data={data}
+              onChange={(patch) => setJudge({ agent: { ...d.judge!.agent, ...patch } })}
+            />
             <p className="text-[10px] leading-relaxed text-slate-500 sm:col-span-3">
-              About {judgeCalls} judge calls for {d.repeats} repeats ({d.servers.length * d.variants.length * d.repeats} runs a task, each in {d.judge.rounds} batches of{' '}
-              {d.judge.batchSize}), on your model quota. Tasks without a <span className="font-mono">judge:</span> rubric in their task.yaml are not judged. Claude Code gets Read and Write for it.
+              About {judgeCalls} judge calls for {d.repeats} repeats ({d.servers.length * d.variants.length * d.repeats}{' '}
+              runs a task, each in {d.judge.rounds} batches of {d.judge.batchSize}), on your model quota. Tasks without
+              a <span className="font-mono">judge:</span> rubric in their task.yaml are not judged. Claude Code gets
+              Read and Write for it.
             </p>
           </div>
         )}
@@ -776,7 +995,8 @@ function ExperimentForm({ data, previousFile, onSaved, onClose }: { data: EvalEd
         </datalist>
       </section>
       <p className="text-[11px] text-slate-500">
-        Saved as <span className="font-mono">evals/{d.experimentId || '<id>'}.yaml</span> in {data.repoKey}. Runs use the model quota of your logins.
+        Saved as <span className="font-mono">evals/{d.experimentId || '<id>'}.yaml</span> in {data.repoKey}. Runs use
+        the model quota of your logins.
       </p>
     </Modal>
   )
@@ -832,7 +1052,9 @@ export function ExperimentEditor({
       </Modal>
     )
   }
-  return <ExperimentForm data={data.data} previousFile={file} onClose={onClose} onSaved={(file) => onSaved(repo, file)} />
+  return (
+    <ExperimentForm data={data.data} previousFile={file} onClose={onClose} onSaved={(file) => onSaved(repo, file)} />
+  )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -843,7 +1065,17 @@ interface Overrides {
   tools: Record<string, { description?: string; params?: Record<string, string> }>
 }
 
-function TextField({ original, value, onChange, rows = 3 }: { original: string | null; value: string | undefined; onChange: (v: string | undefined) => void; rows?: number }) {
+function TextField({
+  original,
+  value,
+  onChange,
+  rows = 3,
+}: {
+  original: string | null
+  value: string | undefined
+  onChange: (v: string | undefined) => void
+  rows?: number
+}) {
   const changed = value !== undefined && value !== (original ?? '')
   return (
     <div className="space-y-1">
@@ -862,7 +1094,17 @@ function TextField({ original, value, onChange, rows = 3 }: { original: string |
   )
 }
 
-function TextsForm({ texts, repoKey, file, onClose }: { texts: EvalServerTexts; repoKey: string; file: string; onClose: () => void }) {
+function TextsForm({
+  texts,
+  repoKey,
+  file,
+  onClose,
+}: {
+  texts: EvalServerTexts
+  repoKey: string
+  file: string
+  onClose: () => void
+}) {
   const queryClient = useQueryClient()
   const [o, setO] = useState<Overrides>(() => {
     const parsed = JSON.parse(texts.overridesJson) as Overrides
@@ -889,7 +1131,12 @@ function TextsForm({ texts, repoKey, file, onClose }: { texts: EvalServerTexts; 
     })
   }
   const changes = useMemo(
-    () => (o.instructions !== undefined ? 1 : 0) + Object.values(o.tools).reduce((n, t) => n + (t.description !== undefined ? 1 : 0) + Object.keys(t.params ?? {}).length, 0),
+    () =>
+      (o.instructions !== undefined ? 1 : 0) +
+      Object.values(o.tools).reduce(
+        (n, t) => n + (t.description !== undefined ? 1 : 0) + Object.keys(t.params ?? {}).length,
+        0,
+      ),
     [o],
   )
   const save = useMutation({
@@ -899,7 +1146,9 @@ function TextsForm({ texts, repoKey, file, onClose }: { texts: EvalServerTexts; 
       onClose()
     },
   })
-  const shown = texts.tools.filter((t) => !filter || t.name.includes(filter) || (o.tools[t.name] !== undefined && filter === '*'))
+  const shown = texts.tools.filter(
+    (t) => !filter || t.name.includes(filter) || (o.tools[t.name] !== undefined && filter === '*'),
+  )
   return (
     <Modal
       title={`Tool texts of ${texts.serverId}`}
@@ -917,30 +1166,52 @@ function TextsForm({ texts, repoKey, file, onClose }: { texts: EvalServerTexts; 
     >
       <p className="text-[11px] leading-relaxed text-slate-500">
         {texts.name} {texts.version}: what agents read before they call a tool. Changed texts are saved in{' '}
-        <span className="font-mono">evals/{texts.overridesFile}</span>; agents get them through a proxy, the server stays as it is.
-        Results of tools (like a manual a tool returns) can't be changed here. Changing texts makes the column a new
-        experiment: its old runs don't count any more.
+        <span className="font-mono">evals/{texts.overridesFile}</span>; agents get them through a proxy, the server
+        stays as it is. Results of tools (like a manual a tool returns) can't be changed here. Changing texts makes the
+        column a new experiment: its old runs don't count any more.
       </p>
       <div>
         <span className={label}>Server instructions</span>
-        <TextField original={texts.instructions} value={o.instructions} rows={4} onChange={(v) => setO((p) => ({ ...p, instructions: v }))} />
+        <TextField
+          original={texts.instructions}
+          value={o.instructions}
+          rows={4}
+          onChange={(v) => setO((p) => ({ ...p, instructions: v }))}
+        />
       </div>
-      <input className={input} value={filter} onChange={(e) => setFilter(e.target.value.trim())} placeholder={`filter ${texts.tools.length} tools (* for the changed ones)`} />
+      <input
+        className={input}
+        value={filter}
+        onChange={(e) => setFilter(e.target.value.trim())}
+        placeholder={`filter ${texts.tools.length} tools (* for the changed ones)`}
+      />
       {shown.map((t) => (
         <div key={t.name} className="space-y-2 rounded-lg border border-white/8 p-3">
           <div className="font-mono text-xs font-semibold text-slate-200">{t.name}</div>
-          <TextField original={t.description} value={o.tools[t.name]?.description} onChange={(v) => setTool(t.name, { description: v })} rows={4} />
+          <TextField
+            original={t.description}
+            value={o.tools[t.name]?.description}
+            onChange={(v) => setTool(t.name, { description: v })}
+            rows={4}
+          />
           {t.params.length > 0 && (
             <details>
               <summary className="cursor-pointer text-[11px] text-slate-400">
                 {t.params.length} parameters
-                {Object.keys(o.tools[t.name]?.params ?? {}).length > 0 && <span className="text-sky-300"> ({Object.keys(o.tools[t.name]!.params!).length} changed)</span>}
+                {Object.keys(o.tools[t.name]?.params ?? {}).length > 0 && (
+                  <span className="text-sky-300"> ({Object.keys(o.tools[t.name]!.params!).length} changed)</span>
+                )}
               </summary>
               <div className="mt-2 space-y-2">
                 {t.params.map((p) => (
                   <div key={p.name}>
                     <span className="font-mono text-[10px] text-slate-400">{p.name}</span>
-                    <TextField original={p.description} value={o.tools[t.name]?.params?.[p.name]} onChange={(v) => setTool(t.name, { param: [p.name, v] })} rows={2} />
+                    <TextField
+                      original={p.description}
+                      value={o.tools[t.name]?.params?.[p.name]}
+                      onChange={(v) => setTool(t.name, { param: [p.name, v] })}
+                      rows={2}
+                    />
                   </div>
                 ))}
               </div>
@@ -952,7 +1223,17 @@ function TextsForm({ texts, repoKey, file, onClose }: { texts: EvalServerTexts; 
   )
 }
 
-export function TextsEditor({ repoKey, file, serverId, onClose }: { repoKey: string; file: string; serverId: string; onClose: () => void }) {
+export function TextsEditor({
+  repoKey,
+  file,
+  serverId,
+  onClose,
+}: {
+  repoKey: string
+  file: string
+  serverId: string
+  onClose: () => void
+}) {
   const texts = useQuery({
     queryKey: ['eval-texts', repoKey, file, serverId],
     queryFn: () => getEvalServerTextsFn({ data: { repoKey, file, serverId } }),

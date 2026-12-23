@@ -104,8 +104,7 @@ async function readQuotaState(): Promise<PersistedQuotaState> {
     const raw = await fs.readFile(getQuotaStatePath(), 'utf8')
     const parsed = JSON.parse(raw) as Partial<PersistedQuotaState>
     return {
-      snapshots:
-        parsed.snapshots && typeof parsed.snapshots === 'object' ? parsed.snapshots : {},
+      snapshots: parsed.snapshots && typeof parsed.snapshots === 'object' ? parsed.snapshots : {},
       history: Array.isArray(parsed.history) ? parsed.history : [],
     }
   } catch {
@@ -113,10 +112,7 @@ async function readQuotaState(): Promise<PersistedQuotaState> {
   }
 }
 
-function appendHistoryPoint(
-  history: QuotaHistoryPoint[],
-  snapshot: RunnerQuotaSnapshot,
-): QuotaHistoryPoint[] {
+function appendHistoryPoint(history: QuotaHistoryPoint[], snapshot: RunnerQuotaSnapshot): QuotaHistoryPoint[] {
   const cutoff = Date.now() - HISTORY_MAX_AGE_MS
   const pruned = history.filter((pt) => {
     const t = Date.parse(pt.timestamp)
@@ -127,10 +123,7 @@ function appendHistoryPoint(
     return pruned.slice(-HISTORY_MAX_POINTS)
   }
 
-  const { shortWindow, longWindow } = extractPrimaryWindows(
-    snapshot.pools,
-    Date.parse(snapshot.checkedAt),
-  )
+  const { shortWindow, longWindow } = extractPrimaryWindows(snapshot.pools, Date.parse(snapshot.checkedAt))
   if (!shortWindow && !longWindow) {
     return pruned.slice(-HISTORY_MAX_POINTS)
   }
@@ -160,12 +153,7 @@ function appendHistoryPoint(
         : prev.longUsedPct === nextPoint.longUsedPct
           ? 0
           : 100
-    if (
-      gapMs < HISTORY_MIN_GAP_MS &&
-      shortDiff < 1 &&
-      longDiff < 1 &&
-      prev.longResetsAt === nextPoint.longResetsAt
-    ) {
+    if (gapMs < HISTORY_MIN_GAP_MS && shortDiff < 1 && longDiff < 1 && prev.longResetsAt === nextPoint.longResetsAt) {
       return pruned.slice(-HISTORY_MAX_POINTS)
     }
     break
@@ -189,9 +177,7 @@ export async function loadQuotaPolicy(): Promise<QuotaPolicyConfig> {
   return { ...DEFAULT_QUOTA_POLICY }
 }
 
-export async function saveQuotaPolicy(
-  patch: Partial<QuotaPolicyConfig>,
-): Promise<QuotaPolicyConfig> {
+export async function saveQuotaPolicy(patch: Partial<QuotaPolicyConfig>): Promise<QuotaPolicyConfig> {
   const current = await loadQuotaPolicy()
   const merged = quotaPolicySchema.parse({
     ...current,
@@ -206,9 +192,7 @@ export async function saveQuotaPolicy(
  * Probes a single ACP runner for `quota/status` (`initialize` -> `quota/status` -> `dispose()`).
  * Creates no session and never modifies remote state.
  */
-export async function probeAcpRunnerQuota(
-  runner: StoredAcpRunner,
-): Promise<RunnerQuotaSnapshot> {
+export async function probeAcpRunnerQuota(runner: StoredAcpRunner): Promise<RunnerQuotaSnapshot> {
   const checkedAt = new Date().toISOString()
 
   if (runner.transport === 'stdio') {
@@ -324,9 +308,7 @@ export async function pollAllRunnerQuotas(): Promise<RunnerQuotaSnapshot[]> {
   let activeT3RunnerIds: string[] = []
 
   if (policy.quotaSource === 't3') {
-    const t3Runners = stored.filter(
-      (r): r is StoredT3Runner => r.kind === 't3' && r.enabled,
-    )
+    const t3Runners = stored.filter((r): r is StoredT3Runner => r.kind === 't3' && r.enabled)
     activeT3RunnerIds = t3Runners.map((r) => r.id)
     if (t3Runners.length === 0) return []
 
@@ -341,9 +323,7 @@ export async function pollAllRunnerQuotas(): Promise<RunnerQuotaSnapshot[]> {
     )
     results = perRunner.flat()
   } else {
-    const acpRunners = stored.filter(
-      (r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled,
-    )
+    const acpRunners = stored.filter((r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled)
     if (acpRunners.length === 0) return []
     results = await Promise.all(acpRunners.map((r) => probeAcpRunnerQuota(r)))
   }
@@ -353,11 +333,7 @@ export async function pollAllRunnerQuotas(): Promise<RunnerQuotaSnapshot[]> {
     // For T3, clear stale sub-provider snapshots belonging to the probed T3 runners before saving fresh ones
     if (policy.quotaSource === 't3' && activeT3RunnerIds.length > 0) {
       for (const key of Object.keys(state.snapshots)) {
-        if (
-          activeT3RunnerIds.some(
-            (id) => key === id || key.startsWith(`${id}::`),
-          )
-        ) {
+        if (activeT3RunnerIds.some((id) => key === id || key.startsWith(`${id}::`))) {
           delete state.snapshots[key]
         }
       }
@@ -384,9 +360,7 @@ export async function recordLiveRunnerQuota(
   agentInfo?: { name?: string | null; version?: string | null },
 ): Promise<RunnerQuotaSnapshot | null> {
   const stored = await loadStoredRunners()
-  const runner = stored.find(
-    (r): r is StoredAcpRunner => r.kind === 'acp' && r.id === runnerId,
-  )
+  const runner = stored.find((r): r is StoredAcpRunner => r.kind === 'acp' && r.id === runnerId)
   if (!runner) return null
 
   const snap: RunnerQuotaSnapshot = {
@@ -418,25 +392,17 @@ export async function recordLiveRunnerQuota(
  * Returns the combined quota overview (snapshots, dry-run pacing verdicts, history, policy).
  * When `refresh` is true, actively probes all enabled ACP runners first.
  */
-export async function getQuotaOverview(opts?: {
-  refresh?: boolean
-}): Promise<QuotaOverviewResponse> {
+export async function getQuotaOverview(opts?: { refresh?: boolean }): Promise<QuotaOverviewResponse> {
   if (opts?.refresh) {
     await pollAllRunnerQuotas()
   }
 
-  const [stored, state, policy] = await Promise.all([
-    loadStoredRunners(),
-    readQuotaState(),
-    loadQuotaPolicy(),
-  ])
+  const [stored, state, policy] = await Promise.all([loadStoredRunners(), readQuotaState(), loadQuotaPolicy()])
 
   const snapshots: RunnerQuotaSnapshot[] = []
 
   if (policy.quotaSource === 't3') {
-    const t3Runners = stored.filter(
-      (r): r is StoredT3Runner => r.kind === 't3' && r.enabled,
-    )
+    const t3Runners = stored.filter((r): r is StoredT3Runner => r.kind === 't3' && r.enabled)
     for (const r of t3Runners) {
       const savedProviderSnaps = Object.values(state.snapshots).filter(
         (s) => s.runnerId === r.id || s.runnerId.startsWith(`${r.id}::`),
@@ -459,9 +425,7 @@ export async function getQuotaOverview(opts?: {
       }
     }
   } else {
-    const acpRunners = stored.filter(
-      (r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled,
-    )
+    const acpRunners = stored.filter((r): r is StoredAcpRunner => r.kind === 'acp' && r.enabled)
     for (const r of acpRunners) {
       const saved = state.snapshots[r.id]
       if (saved) {

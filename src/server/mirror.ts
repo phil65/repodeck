@@ -34,9 +34,7 @@ function buildGitAuthArgs(repoUrl: string, tokenEnv?: string): string[] {
     const host = u.hostname.toLowerCase()
     const explicitToken = tokenEnv ? process.env[tokenEnv]?.trim() : undefined
     const githubFallback =
-      host === 'github.com'
-        ? process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim()
-        : undefined
+      host === 'github.com' ? process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() : undefined
     const token = explicitToken || githubFallback
     if (!token) return []
     const b64 = Buffer.from(`x-access-token:${token}`).toString('base64')
@@ -70,19 +68,17 @@ async function syncSingleRepo(
       .catch(() => false)
 
     if (!hasGit) {
-      await execFileAsync(
-        'git',
-        [...authArgs, 'clone', '--depth=1', '--single-branch', '--no-tags', cloneUrl, dest],
-        { timeout: 60_000, env: gitEnv },
-      )
+      await execFileAsync('git', [...authArgs, 'clone', '--depth=1', '--single-branch', '--no-tags', cloneUrl, dest], {
+        timeout: 60_000,
+        env: gitEnv,
+      })
       return 'cloned'
     }
 
-    await execFileAsync(
-      'git',
-      [...authArgs, '-C', dest, 'fetch', '--depth=1', 'origin', defaultBranch],
-      { timeout: 30_000, env: gitEnv },
-    )
+    await execFileAsync('git', [...authArgs, '-C', dest, 'fetch', '--depth=1', 'origin', defaultBranch], {
+      timeout: 30_000,
+      env: gitEnv,
+    })
     await execFileAsync('git', ['-C', dest, 'reset', '--hard', 'FETCH_HEAD'], {
       timeout: 10_000,
       env: gitEnv,
@@ -107,9 +103,7 @@ async function assertSafeMirrorRoot(workspaceRoot: string): Promise<void> {
   const entries = await fs.readdir(workspaceRoot)
   const resolved = path.resolve(workspaceRoot)
   const isContainerMirror =
-    resolved === '/data/mirror' ||
-    resolved === '/data/workspace' ||
-    process.env.REPODECK_MIRROR_FORCE === '1'
+    resolved === '/data/mirror' || resolved === '/data/workspace' || process.env.REPODECK_MIRROR_FORCE === '1'
   if (entries.length > 0 && !isContainerMirror) {
     throw new Error(
       `Refusing to mirror into non-empty directory "${workspaceRoot}" without ${MIRROR_MARKER} marker (protects local dev checkouts from git reset --hard). Point REPODECK_ROOT at an empty dedicated mirror folder.`,
@@ -160,9 +154,7 @@ export async function syncWorkspaceMirror(): Promise<MirrorSyncSummary> {
     for (let i = 0; i < targets.length; i += CONCURRENCY) {
       const batch = targets.slice(i, i + CONCURRENCY)
       const results = await Promise.all(
-        batch.map((t) =>
-          syncSingleRepo(workspaceRoot, t.name, t.repoUrl, t.tokenEnv, t.defaultBranch),
-        ),
+        batch.map((t) => syncSingleRepo(workspaceRoot, t.name, t.repoUrl, t.tokenEnv, t.defaultBranch)),
       )
       for (const r of results) {
         if (r === 'cloned') cloned++

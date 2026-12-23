@@ -1,15 +1,4 @@
-import {
-  CheckSquare,
-  FileCode2,
-  Folder,
-  FolderOpen,
-  Minus,
-  Plus,
-  RotateCcw,
-  Search,
-  Square,
-  X,
-} from 'lucide-react'
+import { CheckSquare, FileCode2, Folder, FolderOpen, Minus, Plus, RotateCcw, Search, Square, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { cn, formatRelativeTime } from '../lib/utils'
 import type { GitChangedFile, GitCommitDetail, GitFileStatusCode } from '../lib/git-types'
@@ -190,9 +179,7 @@ export function GitFilesPane({
         <div className="shrink-0 border-b border-white/8 bg-[#0b0e14]/70 px-3 py-2 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-semibold text-slate-100">{commitDetail.subject}</span>
-            <span className="shrink-0 font-mono text-[10px] text-sky-300">
-              {commitDetail.shortOid}
-            </span>
+            <span className="shrink-0 font-mono text-[10px] text-sky-300">{commitDetail.shortOid}</span>
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
             <span>{commitDetail.authorName}</span>
@@ -225,9 +212,7 @@ export function GitFilesPane({
               onClick={() => setWorkingFilter(t.id)}
               className={cn(
                 'rounded px-1.5 py-0.5 font-medium transition',
-                workingFilter === t.id
-                  ? 'bg-sky-500/20 text-sky-200'
-                  : 'text-slate-400 hover:text-slate-200',
+                workingFilter === t.id ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-slate-200',
               )}
             >
               {t.label}
@@ -266,9 +251,7 @@ export function GitFilesPane({
                   style={{ paddingLeft: `${8 + depth * 10}px` }}
                   className={cn(
                     'flex w-full items-center gap-1.5 rounded py-0.5 pr-1.5 text-left transition',
-                    active
-                      ? 'bg-sky-500/20 text-sky-200'
-                      : 'text-slate-400 hover:bg-white/5 hover:text-slate-200',
+                    active ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200',
                   )}
                   title={dir}
                 >
@@ -287,9 +270,7 @@ export function GitFilesPane({
             <div className="py-10 text-center text-xs text-slate-500">Loading files...</div>
           ) : visibleFiles.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">
-              {mode === 'working' && files.length === 0
-                ? 'Working tree is clean.'
-                : 'No matching files.'}
+              {mode === 'working' && files.length === 0 ? 'Working tree is clean.' : 'No matching files.'}
             </div>
           ) : (
             <div className="divide-y divide-white/[0.04]">
@@ -337,20 +318,14 @@ export function GitFilesPane({
                               : 'text-slate-500 hover:bg-white/10 hover:text-emerald-300',
                         )}
                       >
-                        {file.staged ? (
-                          <CheckSquare className="h-3.5 w-3.5" />
-                        ) : (
-                          <Square className="h-3.5 w-3.5" />
-                        )}
+                        {file.staged ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
                       </button>
                     )}
 
                     {/* Name & dir */}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate font-mono text-[11.5px] font-medium text-slate-100">
-                          {name}
-                        </span>
+                        <span className="truncate font-mono text-[11.5px] font-medium text-slate-100">{name}</span>
                         <span
                           className={cn(
                             'shrink-0 rounded px-1 py-0 font-mono text-[9.5px] font-semibold',
@@ -365,30 +340,24 @@ export function GitFilesPane({
                           </span>
                         )}
                       </div>
-                      {dir && (
-                        <div className="truncate font-mono text-[10px] text-slate-500">{dir}</div>
-                      )}
+                      {dir && <div className="truncate font-mono text-[10px] text-slate-500">{dir}</div>}
                     </div>
 
                     {/* Commit line stats */}
-                    {mode === 'commit' &&
-                      (file.additions !== null || file.deletions !== null) && (
-                        <div className="flex shrink-0 items-center gap-1 font-mono text-[10px]">
-                          {typeof file.additions === 'number' && file.additions > 0 && (
-                            <span className="text-emerald-400">+{file.additions}</span>
-                          )}
-                          {typeof file.deletions === 'number' && file.deletions > 0 && (
-                            <span className="text-rose-400">-{file.deletions}</span>
-                          )}
-                        </div>
-                      )}
+                    {mode === 'commit' && (file.additions !== null || file.deletions !== null) && (
+                      <div className="flex shrink-0 items-center gap-1 font-mono text-[10px]">
+                        {typeof file.additions === 'number' && file.additions > 0 && (
+                          <span className="text-emerald-400">+{file.additions}</span>
+                        )}
+                        {typeof file.deletions === 'number' && file.deletions > 0 && (
+                          <span className="text-rose-400">-{file.deletions}</span>
+                        )}
+                      </div>
+                    )}
 
                     {/* Working tree hover actions: unstage (when partially staged) & discard */}
                     {mode === 'working' && (
-                      <div
-                        className="flex shrink-0 items-center gap-1"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
                         {file.staged && file.unstaged && onUnstageFiles && (
                           <button
                             type="button"
@@ -400,8 +369,9 @@ export function GitFilesPane({
                             Unstage
                           </button>
                         )}
-                        {file.unstaged && onDiscardFile && (
-                          isConfirmingDiscard ? (
+                        {file.unstaged &&
+                          onDiscardFile &&
+                          (isConfirmingDiscard ? (
                             <div className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px]">
                               <button
                                 type="button"
@@ -432,8 +402,7 @@ export function GitFilesPane({
                             >
                               <RotateCcw className="h-3 w-3" />
                             </button>
-                          )
-                        )}
+                          ))}
                       </div>
                     )}
                   </div>

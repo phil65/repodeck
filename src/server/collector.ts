@@ -8,19 +8,8 @@ import { syncForgeAccount } from './forges'
 import { markHiddenRepos } from './hidden-repos'
 import { readRepoManifest } from './watchers'
 import { countLocalCommitsBetween, scanWorkspace } from './workspace'
-import {
-  getEnabledWorkspaceRoots,
-  isServerMirrorMode,
-  listWorkspaceFolderStatuses,
-} from './workspaces'
-import type {
-  DashboardSnapshot,
-  ForgeAccountStatus,
-  ForgeKind,
-  RepoRecord,
-  StackSummary,
-  TechTag,
-} from '../lib/types'
+import { getEnabledWorkspaceRoots, isServerMirrorMode, listWorkspaceFolderStatuses } from './workspaces'
+import type { DashboardSnapshot, ForgeAccountStatus, ForgeKind, RepoRecord, StackSummary, TechTag } from '../lib/types'
 import type { NormalizedForgeRepo } from './forges'
 
 function classifyTechFromLanguages(
@@ -56,9 +45,7 @@ function computeStacks(repos: RepoRecord[]): {
   const seenRootKeys = new Set<string>()
   for (const preferred of PREFERRED_STACK_ROOTS) {
     const match = repos.find(
-      (r) =>
-        r.name.toLowerCase() === preferred ||
-        r.local?.folderName.toLowerCase() === preferred,
+      (r) => r.name.toLowerCase() === preferred || r.local?.folderName.toLowerCase() === preferred,
     )
     if (match && !seenRootKeys.has(match.key)) {
       seenRootKeys.add(match.key)
@@ -66,12 +53,7 @@ function computeStacks(repos: RepoRecord[]): {
     }
   }
   for (const r of repos) {
-    if (
-      !seenRootKeys.has(r.key) &&
-      r.requiredDeps.length >= 3 &&
-      r.usedBy.length === 0 &&
-      !r.isArchived
-    ) {
+    if (!seenRootKeys.has(r.key) && r.requiredDeps.length >= 3 && r.usedBy.length === 0 && !r.isArchived) {
       seenRootKeys.add(r.key)
       rootRepos.push(r)
     }
@@ -88,10 +70,7 @@ function computeStacks(repos: RepoRecord[]): {
       if (shortName.startsWith(`${stackId}-`)) {
         members.add(r.key)
       }
-      if (
-        stackId === 'agentpool' &&
-        r.requiredDeps.some((dep) => dep === 'aclientp' || dep.endsWith('/aclientp'))
-      ) {
+      if (stackId === 'agentpool' && r.requiredDeps.some((dep) => dep === 'aclientp' || dep.endsWith('/aclientp'))) {
         members.add(r.key)
       }
       if (stackId === 'mknodes' && shortName === 'mkconvert') {
@@ -184,9 +163,7 @@ export async function readCachedDashboardSnapshot(): Promise<DashboardSnapshot |
   })
 }
 
-export async function collectDashboardSnapshot(options?: {
-  force?: boolean
-}): Promise<DashboardSnapshot> {
+export async function collectDashboardSnapshot(options?: { force?: boolean }): Promise<DashboardSnapshot> {
   const isServerMirror = isServerMirrorMode()
   if (!options?.force) {
     const cached = await readCache<DashboardSnapshot>(DASHBOARD_CACHE_KEY, SNAPSHOT_TTL_MS)
@@ -206,9 +183,7 @@ export async function collectDashboardSnapshot(options?: {
   return markHiddenRepos(await refreshDashboardSnapshot(options))
 }
 
-function refreshDashboardSnapshot(options?: {
-  force?: boolean
-}): Promise<DashboardSnapshot> {
+function refreshDashboardSnapshot(options?: { force?: boolean }): Promise<DashboardSnapshot> {
   if (!options?.force && inFlightDashboard) {
     return inFlightDashboard
   }
@@ -223,9 +198,7 @@ function refreshDashboardSnapshot(options?: {
   return promise
 }
 
-async function computeDashboardSnapshot(options?: {
-  force?: boolean
-}): Promise<DashboardSnapshot> {
+async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<DashboardSnapshot> {
   const cacheKey = DASHBOARD_CACHE_KEY
   const isServerMirror = isServerMirrorMode()
 
@@ -252,9 +225,7 @@ async function computeDashboardSnapshot(options?: {
   }
 
   const [accountResults, wsData] = await Promise.all([
-    Promise.all(
-      configuredAccounts.map((acct) => syncForgeAccount(acct, { force: options?.force })),
-    ),
+    Promise.all(configuredAccounts.map((acct) => syncForgeAccount(acct, { force: options?.force }))),
     scanWorkspace(workspaceRoots, allowedHostOwners.size > 0 ? allowedHostOwners : null),
   ])
 
@@ -298,11 +269,7 @@ async function computeDashboardSnapshot(options?: {
 
       const [exactUnreleased, manifestRes, agentSetup, publishedMcp] = await Promise.all([
         unreleasedCapped && remote?.latestRelease?.commitOid && remote.headCommit?.oid
-          ? countLocalCommitsBetween(
-              local.localPath,
-              remote.latestRelease.commitOid,
-              remote.headCommit.oid,
-            )
+          ? countLocalCommitsBetween(local.localPath, remote.latestRelease.commitOid, remote.headCommit.oid)
           : Promise.resolve(null),
         readRepoManifest(local.localPath),
         scanAgentSetup(local.localPath),
@@ -328,8 +295,7 @@ async function computeDashboardSnapshot(options?: {
         key,
         forge: remote?.forge ?? fallbackAcct?.forge ?? 'github',
         accountId: remote?.accountId ?? fallbackAcct?.id ?? `local:${local.host}/${local.owner}`,
-        accountLabel:
-          remote?.accountLabel ?? fallbackAcct?.label ?? `${local.host} (@${local.owner})`,
+        accountLabel: remote?.accountLabel ?? fallbackAcct?.label ?? `${local.host} (@${local.owner})`,
         host: remote?.host ?? local.host,
         fullName: remote?.fullName ?? local.remoteFullName,
         name: remote?.name ?? local.remoteRepoName,
@@ -429,9 +395,7 @@ async function computeDashboardSnapshot(options?: {
 
   records.sort((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''))
 
-  const errors = accountStatuses
-    .filter((a) => a.enabled && a.error)
-    .map((a) => `${a.label}: ${a.error}`)
+  const errors = accountStatuses.filter((a) => a.enabled && a.error).map((a) => `${a.label}: ${a.error}`)
 
   const primaryOwner = accountStatuses.find((a) => a.enabled)?.owner ?? null
 

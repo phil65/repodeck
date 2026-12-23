@@ -1,17 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { closeStdioBridge, handleStdioAcpProxyPost } from '../server/acp-stdio'
-import {
-  getStoredRunner,
-  resolveAcpBearerToken,
-  type StoredAcpRunner,
-} from '../server/runners'
+import { getStoredRunner, resolveAcpBearerToken, type StoredAcpRunner } from '../server/runners'
 
-const FORWARDED_ACP_HEADERS = [
-  'acp-connection-id',
-  'acp-session-id',
-  'mcp-session-id',
-  'x-acp-session-id',
-] as const
+const FORWARDED_ACP_HEADERS = ['acp-connection-id', 'acp-session-id', 'mcp-session-id', 'x-acp-session-id'] as const
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304])
 
@@ -22,9 +13,7 @@ function jsonError(error: string, status: number): Response {
   })
 }
 
-async function resolveProxyRunner(
-  request: Request,
-): Promise<{ runner: StoredAcpRunner } | { error: Response }> {
+async function resolveProxyRunner(request: Request): Promise<{ runner: StoredAcpRunner } | { error: Response }> {
   const url = new URL(request.url)
   const runnerId = url.searchParams.get('runnerId')
   if (!runnerId) {
@@ -95,10 +84,7 @@ export const Route = createFileRoute('/api/acp-proxy')({
         const { runner } = resolved
 
         if (runner.transport !== 'http-sse') {
-          return jsonError(
-            `Runner "${runner.label}" does not use HTTP/SSE streaming`,
-            400,
-          )
+          return jsonError(`Runner "${runner.label}" does not use HTTP/SSE streaming`, 400)
         }
 
         const upstreamHeaders = buildUpstreamHeaders(runner, request, {
@@ -156,10 +142,7 @@ export const Route = createFileRoute('/api/acp-proxy')({
           return handleStdioAcpProxyPost(runner, request)
         }
         if (runner.transport !== 'http-sse') {
-          return jsonError(
-            `Runner "${runner.label}" uses WebSocket, not HTTP/SSE`,
-            400,
-          )
+          return jsonError(`Runner "${runner.label}" uses WebSocket, not HTTP/SSE`, 400)
         }
 
         const upstreamHeaders = buildUpstreamHeaders(runner, request, {

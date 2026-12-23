@@ -9,11 +9,7 @@ import {
   resolveAvailableVias,
   uvxExecutableName,
 } from '../src/server/acp-registry'
-import {
-  closeAllStdioBridges,
-  handleStdioAcpProxyPost,
-  probeStdioAcpRunner,
-} from '../src/server/acp-stdio'
+import { closeAllStdioBridges, handleStdioAcpProxyPost, probeStdioAcpRunner } from '../src/server/acp-stdio'
 import { getStoredRunner, upsertAcpRunner, type StoredAcpRunner } from '../src/server/runners'
 
 describe('ACP Agent Registry parser & launch specs', () => {

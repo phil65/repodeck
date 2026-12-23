@@ -23,10 +23,7 @@ import { cn, formatRelativeTime } from '../lib/utils'
 import { TechBadge } from './StatusBadges'
 import type { ActivityEventKind, ActivityItem, RepoRecord } from '../lib/types'
 
-export const KIND_META: Record<
-  ActivityEventKind,
-  { label: string; icon: React.ReactNode; chipTone: string }
-> = {
+export const KIND_META: Record<ActivityEventKind, { label: string; icon: React.ReactNode; chipTone: string }> = {
   commit: {
     label: 'Commits',
     icon: <GitCommitHorizontal className="h-3.5 w-3.5" />,
@@ -224,10 +221,7 @@ export function ActivityRow({
             ))}
 
           <span
-            className={cn(
-              'rounded border px-1.5 py-0.2 font-mono text-[10px] font-medium',
-              toneBadgeClass(item.tone),
-            )}
+            className={cn('rounded border px-1.5 py-0.2 font-mono text-[10px] font-medium', toneBadgeClass(item.tone))}
           >
             {item.action}
           </span>
@@ -262,9 +256,7 @@ export function ActivityRow({
           )}
         </div>
 
-        {item.subtitle && (
-          <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-400">{item.subtitle}</p>
-        )}
+        {item.subtitle && <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-400">{item.subtitle}</p>}
 
         {commits.length > 1 && (
           <div className="mt-1 space-y-0.5 rounded-lg border border-white/6 bg-[#0b0e14]/70 px-2.5 py-1">
@@ -397,17 +389,8 @@ export function ActivityItemPopover({
       data-activity-popover
       className="fixed z-50 w-[min(520px,calc(100vw-24px))] overflow-hidden rounded-xl border border-white/12 bg-[#111622] shadow-2xl"
       style={{
-        left: Math.max(
-          12,
-          Math.min(
-            popover.x - 40,
-            (typeof window !== 'undefined' ? window.innerWidth : 1600) - 532,
-          ),
-        ),
-        top: Math.min(
-          popover.y + 14,
-          (typeof window !== 'undefined' ? window.innerHeight : 900) - 180,
-        ),
+        left: Math.max(12, Math.min(popover.x - 40, (typeof window !== 'undefined' ? window.innerWidth : 1600) - 532)),
+        top: Math.min(popover.y + 14, (typeof window !== 'undefined' ? window.innerHeight : 900) - 180),
       }}
     >
       <div className="flex items-center justify-between border-b border-white/8 px-3 py-1 text-[10px] text-slate-500">

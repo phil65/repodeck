@@ -134,7 +134,9 @@ function RunDot({ run, selected, onClick }: { run: EvalRunSummary; selected: boo
     run.stopped && run.stopped !== 'done' ? `stopped: ${run.stopped}` : null,
     run.error ? run.error.split('\n')[0] : null,
     run.compacted ? 'compacted: digest only' : null,
-    run.judge ? `judge ${formatJudgeScore(run.judge.score)}: #${run.judge.rank} of ${run.judge.of}${run.judge.points ? `, points ${formatPointsTotal(run.judge.points.total)}` : ''}` : null,
+    run.judge
+      ? `judge ${formatJudgeScore(run.judge.score)}: #${run.judge.rank} of ${run.judge.of}${run.judge.points ? `, points ${formatPointsTotal(run.judge.points.total)}` : ''}`
+      : null,
   ]
     .filter(Boolean)
     .join('\n')
@@ -166,7 +168,9 @@ const VERDICT_TONE: Record<VerdictKind, string> = {
 
 /** A change is coloured only when the verdict says it is one: noise stays grey. */
 function changeTone(verdict: Verdict | null): string {
-  return verdict && (verdict.kind === 'better' || verdict.kind === 'worse') ? VERDICT_TONE[verdict.kind] : 'text-slate-400'
+  return verdict && (verdict.kind === 'better' || verdict.kind === 'worse')
+    ? VERDICT_TONE[verdict.kind]
+    : 'text-slate-400'
 }
 
 function VerdictTag({ verdict, verdictKey }: { verdict: Verdict; verdictKey: VerdictKey }) {
@@ -178,7 +182,15 @@ function VerdictTag({ verdict, verdictKey }: { verdict: Verdict; verdictKey: Ver
 }
 
 /** Over several tasks: how many tasks are better, worse, the same or unclear. */
-function VerdictCounts({ runs, baselineRuns, verdictKey }: { runs: EvalRunSummary[]; baselineRuns: EvalRunSummary[]; verdictKey: VerdictKey }) {
+function VerdictCounts({
+  runs,
+  baselineRuns,
+  verdictKey,
+}: {
+  runs: EvalRunSummary[]
+  baselineRuns: EvalRunSummary[]
+  verdictKey: VerdictKey
+}) {
   const verdicts = taskVerdicts(runs, baselineRuns, verdictKey)
   const counts = countVerdicts(verdicts.values())
   const title = [...verdicts].map(([task, v]) => `${task}: ${formatVerdict(v)}`).join('\n')
@@ -198,7 +210,13 @@ function VerdictCounts({ runs, baselineRuns, verdictKey }: { runs: EvalRunSummar
   )
 }
 
-function MetricLine({ runs, baselineRuns, metric, isBaseline, summary }: {
+function MetricLine({
+  runs,
+  baselineRuns,
+  metric,
+  isBaseline,
+  summary,
+}: {
   runs: EvalRunSummary[]
   baselineRuns: EvalRunSummary[] | null
   metric: EvalMetricKey
@@ -282,12 +300,7 @@ function Cell({
       {dots && (
         <div className="flex flex-wrap gap-1">
           {runs.map((r) => (
-            <RunDot
-              key={r.repeat}
-              run={r}
-              selected={selectedRun === runKey(r)}
-              onClick={() => onSelectRun?.(r)}
-            />
+            <RunDot key={r.repeat} run={r} selected={selectedRun === runKey(r)} onClick={() => onSelectRun?.(r)} />
           ))}
         </div>
       )}
@@ -312,7 +325,9 @@ function JudgeLine({ runs }: { runs: EvalRunSummary[] }) {
   const title = [
     `Judge: mean of ${judged.length} judged runs. The score says how often a run beats a typical run of its task (50: typical), from the judge's rankings`,
     ...(meanPoints !== null
-      ? [`Points: mean total of ${totals.length} runs on the task's fixed scale (0: lowest level on every criterion, 100: highest); comparable across experiments`]
+      ? [
+          `Points: mean total of ${totals.length} runs on the task's fixed scale (0: lowest level on every criterion, 100: highest); comparable across experiments`,
+        ]
       : []),
     ...judged.map(
       ({ run, judge }) =>
@@ -346,7 +361,9 @@ function scaleTitle(criterion: EvalScaleCriterion, mean: number): string {
   const near = nearestLevel(criterion, mean).level
   return [
     `${criterion.label}: ${formatLevel(mean)}`,
-    ...Object.entries(criterion.levels).map(([level, text]) => `${Number(level) === near ? '>' : ' '} ${level}: ${text}`),
+    ...Object.entries(criterion.levels).map(
+      ([level, text]) => `${Number(level) === near ? '>' : ' '} ${level}: ${text}`,
+    ),
   ].join('\n')
 }
 
@@ -386,7 +403,10 @@ function Matrix({
             {results.servers.map((s, i) => {
               const prev = results.servers[i - 1]
               const textsChanged =
-                prev && s.toolsHashes.length > 0 && prev.toolsHashes.length > 0 && s.toolsHashes[0] !== prev.toolsHashes[0]
+                prev &&
+                s.toolsHashes.length > 0 &&
+                prev.toolsHashes.length > 0 &&
+                s.toolsHashes[0] !== prev.toolsHashes[0]
               return (
                 <th key={s.id} className="px-3 py-2 align-bottom">
                   <div className="font-mono text-xs font-semibold text-slate-200">{s.id}</div>
@@ -394,7 +414,10 @@ function Matrix({
                     {s.version && s.version !== s.id && <span>v{s.version}</span>}
                     {s.tools.length > 0 && <span title={s.tools.join('\n')}>{s.tools.length} tools</span>}
                     {textsChanged && (
-                      <span className="text-sky-300" title="Tool names, descriptions or schemas differ from the column before">
+                      <span
+                        className="text-sky-300"
+                        title="Tool names, descriptions or schemas differ from the column before"
+                      >
                         tools changed
                       </span>
                     )}
@@ -409,7 +432,10 @@ function Matrix({
                       </button>
                     )}
                     {s.toolsHashes.length > 1 && (
-                      <span className="text-amber-300" title="Runs under this id saw different tools: give every build its own id">
+                      <span
+                        className="text-amber-300"
+                        title="Runs under this id saw different tools: give every build its own id"
+                      >
                         mixed builds
                       </span>
                     )}
@@ -471,7 +497,17 @@ function prettyInput(json: string): string {
   }
 }
 
-function Folding({ label, children, open: initial = false, tone }: { label: React.ReactNode; children: React.ReactNode; open?: boolean; tone?: string }) {
+function Folding({
+  label,
+  children,
+  open: initial = false,
+  tone,
+}: {
+  label: React.ReactNode
+  children: React.ReactNode
+  open?: boolean
+  tone?: string
+}) {
   const [open, setOpen] = useState(initial)
   return (
     <div>
@@ -503,7 +539,11 @@ function ToolUse({ digest }: { digest: EvalDigest }) {
   return (
     <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
       {tools.map((t) => (
-        <span key={t.tool} className="rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-slate-300" title={`${t.outputChars.toLocaleString()} characters of answers`}>
+        <span
+          key={t.tool}
+          className="rounded border border-white/8 bg-white/[0.03] px-1.5 py-0.5 text-slate-300"
+          title={`${t.outputChars.toLocaleString()} characters of answers`}
+        >
           {t.tool} <span className="text-slate-100">{t.calls}</span>
           {t.failed > 0 && <span className="text-rose-300"> ({t.failed} failed)</span>}
           <span className="text-slate-500"> · {formatMetric('toolOutputChars', t.outputChars)}</span>
@@ -575,11 +615,18 @@ function DigestFlow({ digest, prompts }: { digest: EvalDigest; prompts: string[]
                   <li key={i} className="flex gap-2">
                     {s.delegate && <span className="shrink-0 text-slate-500">{s.delegate}</span>}
                     <span className="shrink-0 text-slate-200">{s.tool}</span>
-                    <span className={cn('shrink-0 text-[10px]', s.ok ? 'text-emerald-400' : 'text-rose-300')}>{s.ok ? 'ok' : 'failed'}</span>
-                    <span className="min-w-0 truncate text-slate-500" title={[s.summary, s.error].filter(Boolean).join('\n')}>
+                    <span className={cn('shrink-0 text-[10px]', s.ok ? 'text-emerald-400' : 'text-rose-300')}>
+                      {s.ok ? 'ok' : 'failed'}
+                    </span>
+                    <span
+                      className="min-w-0 truncate text-slate-500"
+                      title={[s.summary, s.error].filter(Boolean).join('\n')}
+                    >
                       {s.ok ? s.summary : `${s.code ? `[${s.code}] ` : ''}${s.error ?? ''}`}
                     </span>
-                    <span className="ml-auto shrink-0 text-[10px] text-slate-600">{formatMetric('toolOutputChars', s.output_chars)}</span>
+                    <span className="ml-auto shrink-0 text-[10px] text-slate-600">
+                      {formatMetric('toolOutputChars', s.output_chars)}
+                    </span>
                   </li>
                 ))}
               </ol>
@@ -627,13 +674,26 @@ function Artifacts({ digest, url }: { digest: EvalDigest; url: (name: string) =>
       )}
       <div className={cn('grid gap-2', shown.length > 1 && 'sm:grid-cols-2')}>
         {shown.map((a) => (
-          <figure key={a.name} className="flex flex-col justify-between rounded-lg border border-white/8 bg-[#111622] p-2">
+          <figure
+            key={a.name}
+            className="flex flex-col justify-between rounded-lg border border-white/8 bg-[#111622] p-2"
+          >
             {artifactKind(a.type) === 'image' ? (
               <a href={url(a.name)} target="_blank" rel="noopener noreferrer" title={`${a.name}: open on its own`}>
-                <img src={url(a.name)} alt={artifactCaption(a.name)} loading="lazy" className="mx-auto max-h-[28rem] rounded bg-black/30 object-contain" />
+                <img
+                  src={url(a.name)}
+                  alt={artifactCaption(a.name)}
+                  loading="lazy"
+                  className="mx-auto max-h-[28rem] rounded bg-black/30 object-contain"
+                />
               </a>
             ) : (
-              <video src={url(a.name)} controls preload="metadata" className="mx-auto max-h-[28rem] w-full rounded bg-black/30" />
+              <video
+                src={url(a.name)}
+                controls
+                preload="metadata"
+                className="mx-auto max-h-[28rem] w-full rounded bg-black/30"
+              />
             )}
             {caption(a)}
           </figure>
@@ -680,8 +740,12 @@ function JudgeSection({
       <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
         Judge
         {score && (
-          <span className="ml-2 normal-case text-violet-300" title="How often this run beats a typical run of the task (50: typical), fitted from all current batches of the task">
-            score {formatJudgeScore(score.score)} · rank {score.rank} of {score.of} · {score.wins}/{score.comparisons} wins
+          <span
+            className="ml-2 normal-case text-violet-300"
+            title="How often this run beats a typical run of the task (50: typical), fitted from all current batches of the task"
+          >
+            score {formatJudgeScore(score.score)} · rank {score.rank} of {score.of} · {score.wins}/{score.comparisons}{' '}
+            wins
           </span>
         )}
         {score?.points && (
@@ -700,7 +764,11 @@ function JudgeSection({
             if (!p) return null
             const [lo, hi] = [levelsOf(c)[0]!, levelsOf(c).at(-1)!]
             return (
-              <span key={c.id} className="cursor-help rounded bg-fuchsia-500/10 px-1.5 py-0.5 text-fuchsia-200" title={scaleTitle(c, p.mean)}>
+              <span
+                key={c.id}
+                className="cursor-help rounded bg-fuchsia-500/10 px-1.5 py-0.5 text-fuchsia-200"
+                title={scaleTitle(c, p.mean)}
+              >
                 {c.label} {formatLevel(p.mean)}
                 <span className="text-slate-500">
                   {' '}
@@ -715,7 +783,10 @@ function JudgeSection({
         {judgments.map((j) => (
           <li
             key={j.batchId}
-            className={cn('rounded-lg border border-white/8 bg-[#111622] px-3 py-2 text-xs', j.state !== 'current' && 'opacity-60')}
+            className={cn(
+              'rounded-lg border border-white/8 bg-[#111622] px-3 py-2 text-xs',
+              j.state !== 'current' && 'opacity-60',
+            )}
           >
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className="font-semibold text-slate-200">
@@ -728,7 +799,9 @@ function JudgeSection({
                     key={r.letter}
                     type="button"
                     onClick={() => r.letter !== j.letter && onSelectRun(r.key)}
-                    className={cn(r.letter === j.letter ? 'text-violet-300' : 'text-slate-400 hover:text-slate-200 hover:underline')}
+                    className={cn(
+                      r.letter === j.letter ? 'text-violet-300' : 'text-slate-400 hover:text-slate-200 hover:underline',
+                    )}
                     title={r.letter === j.letter ? 'this run' : 'open this run'}
                   >
                     {r.place ? `${r.place}. ` : ''}
@@ -739,7 +812,13 @@ function JudgeSection({
               {j.state !== 'current' && (
                 <span
                   className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
-                  title={j.state === 'stale' ? 'Judged with another rubric, inputs or judge, or the run was done again: not counted' : j.state === 'superseded' ? 'Replaced by judge --force: not counted' : 'The judge gave no valid answer: not counted'}
+                  title={
+                    j.state === 'stale'
+                      ? 'Judged with another rubric, inputs or judge, or the run was done again: not counted'
+                      : j.state === 'superseded'
+                        ? 'Replaced by judge --force: not counted'
+                        : 'The judge gave no valid answer: not counted'
+                  }
                 >
                   {j.state}
                 </span>
@@ -752,7 +831,11 @@ function JudgeSection({
               <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-[10px] text-fuchsia-200">
                 {criteria.map((c) =>
                   j.points![c.id] === undefined ? null : (
-                    <span key={c.id} className="cursor-help" title={`${c.label} ${j.points![c.id]}: ${c.levels[String(j.points![c.id])] ?? ''}`}>
+                    <span
+                      key={c.id}
+                      className="cursor-help"
+                      title={`${c.label} ${j.points![c.id]}: ${c.levels[String(j.points![c.id])] ?? ''}`}
+                    >
                       {c.label} {j.points![c.id]}
                     </span>
                   ),
@@ -807,13 +890,20 @@ function RunPanel({
       <header className="flex items-start justify-between gap-3 border-b border-white/8 px-5 py-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={cn('h-2.5 w-2.5 rounded-full', STATE_STYLE[d.status === 'ungraded' ? 'to-grade' : d.status].dot)} />
+            <span
+              className={cn(
+                'h-2.5 w-2.5 rounded-full',
+                STATE_STYLE[d.status === 'ungraded' ? 'to-grade' : d.status].dot,
+              )}
+            />
             <span className="font-mono text-sm font-semibold text-white">
               {d.task_id} · {d.server_id} · {d.variant_id} #{d.repeat}
             </span>
             <span className="text-xs text-slate-400">{d.status}</span>
             {d.stopped !== 'done' && (
-              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">stopped: {d.stopped}</span>
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                stopped: {d.stopped}
+              </span>
             )}
             {!run && (
               <span
@@ -836,14 +926,20 @@ function RunPanel({
             <span>{d.steps.length} tool calls</span>
             {d.usage && (
               <span>
-                {d.usage.output_tokens.toLocaleString()} out / {(d.usage.input_tokens + d.usage.cached_read_tokens + d.usage.cached_write_tokens).toLocaleString()} in tokens
+                {d.usage.output_tokens.toLocaleString()} out /{' '}
+                {(d.usage.input_tokens + d.usage.cached_read_tokens + d.usage.cached_write_tokens).toLocaleString()} in
+                tokens
               </span>
             )}
             <span>{formatCost(d.cost_usd)}</span>
             <span title={d.started_at}>{formatRelativeTime(d.started_at)}</span>
           </div>
         </div>
-        <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white">
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-white"
+        >
           <X className="h-4 w-4" />
         </button>
       </header>
@@ -894,7 +990,12 @@ function RunPanel({
         )}
         <Artifacts digest={d} url={url} />
         {detail.judgeProblem && <p className="text-xs text-amber-300">Judge: {detail.judgeProblem}</p>}
-        <JudgeSection score={detail.judgeScore} scale={detail.judgeScale} judgments={detail.judgments} onSelectRun={onSelectRun} />
+        <JudgeSection
+          score={detail.judgeScore}
+          scale={detail.judgeScale}
+          judgments={detail.judgments}
+          onSelectRun={onSelectRun}
+        />
         {d.delegation && <Subagents delegation={d.delegation} />}
         {d.steps.length > 0 && <Exploration steps={d.steps} />}
         {!run && <DigestFlow digest={d} prompts={prompts} />}
@@ -906,7 +1007,9 @@ function RunPanel({
               <section key={turn} className="space-y-2">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   {prompts.length > 1 ? `Request ${turn + 1} of ${prompts.length}` : 'Request'}
-                  {answer && answer.stopped !== 'done' && <span className="ml-2 normal-case text-amber-300">stopped: {answer.stopped}</span>}
+                  {answer && answer.stopped !== 'done' && (
+                    <span className="ml-2 normal-case text-amber-300">stopped: {answer.stopped}</span>
+                  )}
                 </h3>
                 <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-200">
                   {prompt}
@@ -917,21 +1020,36 @@ function RunPanel({
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <Wrench className="h-3 w-3 text-slate-500" />
                       <span className="font-mono text-slate-200">{shortName(c.name)}</span>
-                      <span className={cn('font-mono text-[10px]', c.status === 'completed' ? 'text-emerald-400' : 'text-rose-300')}>{c.status}</span>
-                      {c.duration_ms !== undefined && <span className="font-mono text-[10px] text-slate-500">{formatSeconds(c.duration_ms)}</span>}
+                      <span
+                        className={cn(
+                          'font-mono text-[10px]',
+                          c.status === 'completed' ? 'text-emerald-400' : 'text-rose-300',
+                        )}
+                      >
+                        {c.status}
+                      </span>
+                      {c.duration_ms !== undefined && (
+                        <span className="font-mono text-[10px] text-slate-500">{formatSeconds(c.duration_ms)}</span>
+                      )}
                     </div>
                     <div className="mt-1 space-y-1">
                       <Folding label="input">
                         <Pre text={prettyInput(c.input)} />
                       </Folding>
-                      <Folding label="output" tone={c.status === 'completed' ? undefined : 'text-rose-300'} open={c.status !== 'completed'}>
+                      <Folding
+                        label="output"
+                        tone={c.status === 'completed' ? undefined : 'text-rose-300'}
+                        open={c.status !== 'completed'}
+                      >
                         <Pre text={c.output || '(empty)'} />
                       </Folding>
                     </div>
                   </div>
                 ))}
                 {answer?.answer && (
-                  <div className="rounded-lg border border-white/8 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-300">{answer.answer}</div>
+                  <div className="rounded-lg border border-white/8 p-3 text-xs leading-relaxed whitespace-pre-wrap text-slate-300">
+                    {answer.answer}
+                  </div>
                 )}
               </section>
             )
@@ -969,15 +1087,25 @@ function JudgeNote({ judge }: { judge: EvalJudgeState }) {
   const stale = judged.reduce((n, t) => n + t.stale, 0)
   return (
     <p className="mt-1 text-[10px] text-slate-500" title={lines.join('\n')}>
-      <span className="text-violet-300">Judge</span> {judge.label}, batches of {judge.batchSize}, each run in {judge.rounds}: {judged.length} of {judge.tasks.length} tasks
-      have a rubric{judge.pendingCalls ? `, ${judge.pendingCalls} calls to do` : ', all judged'}
-      {stale ? `, ${stale} stale batches (not counted)` : ''}. Score: how often a run beats a typical run of its task (50: typical).
-      {judged.some((t) => t.scale) ? ' Points: on the task\'s fixed scale, 0-100, comparable across experiments.' : ''}
+      <span className="text-violet-300">Judge</span> {judge.label}, batches of {judge.batchSize}, each run in{' '}
+      {judge.rounds}: {judged.length} of {judge.tasks.length} tasks have a rubric
+      {judge.pendingCalls ? `, ${judge.pendingCalls} calls to do` : ', all judged'}
+      {stale ? `, ${stale} stale batches (not counted)` : ''}. Score: how often a run beats a typical run of its task
+      (50: typical).
+      {judged.some((t) => t.scale) ? " Points: on the task's fixed scale, 0-100, comparable across experiments." : ''}
     </p>
   )
 }
 
-function JobControls({ repoKey, file, runs, adaptive, judge, command, judgeCommand }: {
+function JobControls({
+  repoKey,
+  file,
+  runs,
+  adaptive,
+  judge,
+  command,
+  judgeCommand,
+}: {
   repoKey: string
   file: string
   runs: EvalRunSummary[]
@@ -1022,63 +1150,94 @@ function JobControls({ repoKey, file, runs, adaptive, judge, command, judgeComma
     <div className="relative flex items-center gap-2">
       {running ? (
         <>
-          <span className="inline-flex max-w-72 items-center gap-1.5 truncate font-mono text-[10px] text-sky-300" title={last}>
+          <span
+            className="inline-flex max-w-72 items-center gap-1.5 truncate font-mono text-[10px] text-sky-300"
+            title={last}
+          >
             <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> {status.data?.command === 'judge' ? 'judging: ' : ''}
             {last ?? 'starting'}
           </span>
-          <button type="button" onClick={() => stop.mutate()} className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/10">
+          <button
+            type="button"
+            onClick={() => stop.mutate()}
+            className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 px-2 py-1 text-[11px] text-rose-200 hover:bg-rose-500/10"
+          >
             <Square className="h-3 w-3" /> Stop
           </button>
         </>
       ) : outdated > 0 ? (
         <span className="max-w-80 text-[10px] text-amber-300">
-          {outdated} runs are of an older prompt, server or agent: give the experiment a new id, or move its results away
+          {outdated} runs are of an older prompt, server or agent: give the experiment a new id, or move its results
+          away
         </span>
       ) : confirming === 'judge' && judge ? (
         <span className="inline-flex items-center gap-2 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1 text-[11px] text-violet-100">
           {judge.pendingCalls} judge calls ({judge.label}) on your model quota?
-          <button type="button" disabled={start.isPending} className="font-semibold hover:underline" onClick={() => start.mutate('judge', { onSettled: () => setConfirming(null) })}>Judge</button>
-          <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(null)}>No</button>
+          <button
+            type="button"
+            disabled={start.isPending}
+            className="font-semibold hover:underline"
+            onClick={() => start.mutate('judge', { onSettled: () => setConfirming(null) })}
+          >
+            Judge
+          </button>
+          <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(null)}>
+            No
+          </button>
         </span>
       ) : confirming === 'run' ? (
         <span className="inline-flex items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[11px] text-sky-100">
-          {quota} runs{adaptive ? `, more while verdicts are unclear (up to ${adaptive.maxRepeats} repeats)` : ''} on your model quota{toGrade ? `, ${toGrade} to grade` : ''}?
-          <button type="button" disabled={start.isPending} className="font-semibold hover:underline" onClick={() => start.mutate('run', { onSettled: () => setConfirming(null) })}>Start</button>
-          <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(null)}>No</button>
+          {quota} runs{adaptive ? `, more while verdicts are unclear (up to ${adaptive.maxRepeats} repeats)` : ''} on
+          your model quota{toGrade ? `, ${toGrade} to grade` : ''}?
+          <button
+            type="button"
+            disabled={start.isPending}
+            className="font-semibold hover:underline"
+            onClick={() => start.mutate('run', { onSettled: () => setConfirming(null) })}
+          >
+            Start
+          </button>
+          <button type="button" className="text-slate-400 hover:underline" onClick={() => setConfirming(null)}>
+            No
+          </button>
         </span>
       ) : (
         <>
-        <button
-          type="button"
-          disabled={quota + toGrade === 0 || start.isPending}
-          title={`Same as ${command} in RepoDeck`}
-          onClick={() => (quota > 0 ? setConfirming('run') : start.mutate('run'))}
-          className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:bg-white/5 disabled:text-slate-500"
-        >
-          <Play className="h-3 w-3" />{' '}
-          {todo
-            ? `Run ${todo} missing`
-            : adaptiveRuns
-              ? `Run ${adaptiveRuns} more (adaptive)`
-              : toGrade
-                ? `Grade ${toGrade}`
-                : 'All done'}
-        </button>
-        {judge && (
           <button
             type="button"
-            disabled={judge.pendingCalls === 0 || start.isPending}
-            title={`Same as ${judgeCommand} in RepoDeck: ${judge.label} ranks graded runs of each task, ${judge.batchSize} at a time, each run in ${judge.rounds} batches`}
-            onClick={() => setConfirming('judge')}
-            className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-violet-500 disabled:bg-white/5 disabled:text-slate-500"
+            disabled={quota + toGrade === 0 || start.isPending}
+            title={`Same as ${command} in RepoDeck`}
+            onClick={() => (quota > 0 ? setConfirming('run') : start.mutate('run'))}
+            className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:bg-white/5 disabled:text-slate-500"
           >
-            <Scale className="h-3 w-3" /> {judge.pendingCalls ? `Judge: ${judge.pendingCalls} calls` : 'Judged'}
+            <Play className="h-3 w-3" />{' '}
+            {todo
+              ? `Run ${todo} missing`
+              : adaptiveRuns
+                ? `Run ${adaptiveRuns} more (adaptive)`
+                : toGrade
+                  ? `Grade ${toGrade}`
+                  : 'All done'}
           </button>
-        )}
+          {judge && (
+            <button
+              type="button"
+              disabled={judge.pendingCalls === 0 || start.isPending}
+              title={`Same as ${judgeCommand} in RepoDeck: ${judge.label} ranks graded runs of each task, ${judge.batchSize} at a time, each run in ${judge.rounds} batches`}
+              onClick={() => setConfirming('judge')}
+              className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-violet-500 disabled:bg-white/5 disabled:text-slate-500"
+            >
+              <Scale className="h-3 w-3" /> {judge.pendingCalls ? `Judge: ${judge.pendingCalls} calls` : 'Judged'}
+            </button>
+          )}
         </>
       )}
       {(status.data?.output.length ?? 0) > 0 && (
-        <button type="button" onClick={() => setShowOutput(!showOutput)} className="text-[10px] text-slate-500 hover:text-slate-300">
+        <button
+          type="button"
+          onClick={() => setShowOutput(!showOutput)}
+          className="text-[10px] text-slate-500 hover:text-slate-300"
+        >
           {showOutput ? 'hide log' : running ? 'log' : `last run: exit ${status.data?.exitCode}`}
         </button>
       )}
@@ -1129,15 +1288,28 @@ function ExperimentList({
                 key={key}
                 type="button"
                 onClick={() => onSelect(key)}
-                title={[e.problem ?? e.description ?? e.file, e.syncedAt ? `synced ${new Date(e.syncedAt).toLocaleString()}` : null].filter(Boolean).join('\n')}
+                title={[
+                  e.problem ?? e.description ?? e.file,
+                  e.syncedAt ? `synced ${new Date(e.syncedAt).toLocaleString()}` : null,
+                ]
+                  .filter(Boolean)
+                  .join('\n')}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition',
                   selected === key ? 'bg-sky-500/15 text-sky-200' : 'text-slate-300 hover:bg-white/5',
                 )}
               >
-                {e.problem ? <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" /> : <FlaskConical className="h-3 w-3 shrink-0 text-slate-500" />}
+                {e.problem ? (
+                  <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+                ) : (
+                  <FlaskConical className="h-3 w-3 shrink-0 text-slate-500" />
+                )}
                 <span className="truncate font-mono">{e.experimentId}</span>
-                {e.syncedAt && <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-600">{formatRelativeTime(e.syncedAt)}</span>}
+                {e.syncedAt && (
+                  <span className="ml-auto shrink-0 font-mono text-[9px] text-slate-600">
+                    {formatRelativeTime(e.syncedAt)}
+                  </span>
+                )}
               </button>
             )
           })}
@@ -1168,7 +1340,9 @@ export function EvalsView({
   })
   const experiments = listQuery.data ?? []
   // None picked (or one that is gone): the overview
-  const current = selection.experiment ? experiments.find((e) => [e.repoKey, e.file].join(SEP) === selection.experiment) : undefined
+  const current = selection.experiment
+    ? experiments.find((e) => [e.repoKey, e.file].join(SEP) === selection.experiment)
+    : undefined
   const currentKey = current ? [current.repoKey, current.file].join(SEP) : undefined
   const overviewQuery = useQuery({
     queryKey: ['eval-overview'],
@@ -1226,7 +1400,8 @@ export function EvalsView({
         ) : experiments.length === 0 ? (
           isServerMirror ? (
             <p className="p-2 text-xs leading-relaxed text-slate-500">
-              Nothing synced yet. On the machine with the results: <code>bun run eval sync</code> (docs/evals.md, "Remote").
+              Nothing synced yet. On the machine with the results: <code>bun run eval sync</code> (docs/evals.md,
+              "Remote").
             </p>
           ) : (
             <p className="p-2 text-xs leading-relaxed text-slate-500">
@@ -1235,13 +1410,21 @@ export function EvalsView({
             </p>
           )
         ) : (
-          <ExperimentList experiments={experiments} selected={currentKey} onSelect={(key) => onChange({ experiment: key })} />
+          <ExperimentList
+            experiments={experiments}
+            selected={currentKey}
+            onSelect={(key) => onChange({ experiment: key })}
+          />
         )}
       </aside>
 
       <main className="min-w-0 space-y-4">
         {!current && overviewQuery.data && (
-          <EvalOverview entries={overviewQuery.data} isServerMirror={isServerMirror} onOpen={(key) => onChange({ experiment: key })} />
+          <EvalOverview
+            entries={overviewQuery.data}
+            isServerMirror={isServerMirror}
+            onOpen={(key) => onChange({ experiment: key })}
+          />
         )}
         {!current && overviewQuery.isLoading && (
           <div className="flex items-center gap-2 p-2 text-xs text-slate-500">
@@ -1249,7 +1432,9 @@ export function EvalsView({
           </div>
         )}
         {!current && overviewQuery.error && (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">{overviewQuery.error.message}</div>
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">
+            {overviewQuery.error.message}
+          </div>
         )}
         {current?.problem && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-100">
@@ -1269,7 +1454,8 @@ export function EvalsView({
                 <div>
                   <h2 className="font-mono text-base font-semibold text-white">{results.experimentId}</h2>
                   <p className="text-xs text-slate-400">
-                    {results.description ?? `${results.serverName}: ${results.tasks.length} tasks × ${results.servers.length} servers × ${results.variants.length} agents × ${results.adaptive ? `${results.repeats}–${results.adaptive.maxRepeats}` : results.repeats}`}
+                    {results.description ??
+                      `${results.serverName}: ${results.tasks.length} tasks × ${results.servers.length} servers × ${results.variants.length} agents × ${results.adaptive ? `${results.repeats}–${results.adaptive.maxRepeats}` : results.repeats}`}
                   </p>
                 </div>
                 {isServerMirror ? (
@@ -1288,13 +1474,24 @@ export function EvalsView({
                     >
                       <Pencil className="h-3 w-3" /> Edit
                     </button>
-                    <JobControls key={currentKey} repoKey={current!.repoKey} file={current!.file} runs={results.runs} adaptive={results.adaptive} judge={results.judge} command={command} judgeCommand={current ? `bun run eval judge ${current.file}` : ''} />
+                    <JobControls
+                      key={currentKey}
+                      repoKey={current!.repoKey}
+                      file={current!.file}
+                      runs={results.runs}
+                      adaptive={results.adaptive}
+                      judge={results.judge}
+                      command={command}
+                      judgeCommand={current ? `bun run eval judge ${current.file}` : ''}
+                    />
                   </div>
                 )}
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span className="mr-1 text-[10px] uppercase tracking-wide text-slate-500">Show</span>
-                {([{ key: 'passes', label: 'Passes', hint: 'Passed runs of the graded ones' }, ...EVAL_METRICS] as const).map((m) => (
+                {(
+                  [{ key: 'passes', label: 'Passes', hint: 'Passed runs of the graded ones' }, ...EVAL_METRICS] as const
+                ).map((m) => (
                   <button
                     key={m.key}
                     type="button"
@@ -1329,14 +1526,15 @@ export function EvalsView({
               </div>
               {view !== 'passes' && (
                 <p className="mt-1 text-[10px] text-slate-500">
-                  Median of the passed runs; over all tasks the sum of the task medians, counting only tasks with a passed run on both sides. Lower is better.
+                  Median of the passed runs; over all tasks the sum of the task medians, counting only tasks with a
+                  passed run on both sides. Lower is better.
                 </p>
               )}
               {baselineId && (
                 <p className="mt-1 text-[10px] text-slate-500">
                   Verdicts against {baselineId}: better or worse with P ≥ {CLEAR_P}, same when the change stays within{' '}
-                  {view === 'passes' ? `±${PASS_TOLERANCE * 100} points` : `±${METRIC_TOLERANCE * 100} %`} with P ≥ {SAME_P}, else unclear
-                  (hover for the numbers; docs/evals.md).
+                  {view === 'passes' ? `±${PASS_TOLERANCE * 100} points` : `±${METRIC_TOLERANCE * 100} %`} with P ≥{' '}
+                  {SAME_P}, else unclear (hover for the numbers; docs/evals.md).
                 </p>
               )}
               {results.adaptive && <AdaptiveNote adaptive={results.adaptive} />}
@@ -1373,7 +1571,11 @@ export function EvalsView({
                   taskId={t.id}
                   selectedRun={selection.run}
                   onSelectRun={(r) => onChange({ experiment: currentKey, run: runKey(r) })}
-                  onEditTexts={isServerMirror ? undefined : (serverId) => setTexts({ repoKey: current!.repoKey, file: current!.file, serverId })}
+                  onEditTexts={
+                    isServerMirror
+                      ? undefined
+                      : (serverId) => setTexts({ repoKey: current!.repoKey, file: current!.file, serverId })
+                  }
                   view={view}
                   baselineId={baselineId}
                 />

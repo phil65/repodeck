@@ -7,7 +7,12 @@ const schema = (...names) => ({
   properties: Object.fromEntries(names.map((n) => [n, { type: 'number', description: `the ${n}` }])),
 })
 const ADD = { name: 'add', description: 'Adds two numbers', inputSchema: schema('a', 'b') }
-const SUB = { name: 'sub', description: 'Subtracts', inputSchema: schema('a', 'b'), annotations: { readOnlyHint: true } }
+const SUB = {
+  name: 'sub',
+  description: 'Subtracts',
+  inputSchema: schema('a', 'b'),
+  annotations: { readOnlyHint: true },
+}
 /** Tool calls waiting for the client's answer to a request of the server, by that request's id. */
 const asking = new Map()
 

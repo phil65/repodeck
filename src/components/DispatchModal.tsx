@@ -44,11 +44,7 @@ interface DispatchModalProps {
   onLaunched: (run: AgentRunRecord) => void
 }
 
-function guessMatchingProject(
-  projects: T3ProjectInfo[],
-  repoKey: string,
-  localPath?: string | null,
-): string | null {
+function guessMatchingProject(projects: T3ProjectInfo[], repoKey: string, localPath?: string | null): string | null {
   const lowerKey = repoKey.toLowerCase()
   const lowerPath = localPath?.toLowerCase()
   for (const p of projects) {
@@ -80,9 +76,7 @@ export function DispatchModal({
   // T3-specific selection state
   const [t3EnvId, setT3EnvId] = useState<string>('')
   const [t3ProjectId, setT3ProjectId] = useState<string>('') // '' = auto / scratch
-  const [t3WorkspaceStrategy, setT3WorkspaceStrategy] = useState<
-    'worktree' | 'default' | 'scratch'
-  >('worktree')
+  const [t3WorkspaceStrategy, setT3WorkspaceStrategy] = useState<'worktree' | 'default' | 'scratch'>('worktree')
   const [t3BaseRef, setT3BaseRef] = useState('origin/main')
   const [t3ModelKey, setT3ModelKey] = useState<string>('') // `${instanceId}::${model}`
   const [clonePanelOpen, setClonePanelOpen] = useState(false)
@@ -155,8 +149,7 @@ export function DispatchModal({
     if (!t3Discovery || t3Discovery.environments.length === 0) return
     const existing = t3Discovery.environments.find((e) => e.environmentId === t3EnvId && e.online)
     if (existing) return
-    const firstOnline =
-      t3Discovery.environments.find((e) => e.online) ?? t3Discovery.environments[0]
+    const firstOnline = t3Discovery.environments.find((e) => e.online) ?? t3Discovery.environments[0]
     setT3EnvId(firstOnline.environmentId)
   }, [t3Discovery, t3EnvId])
 
@@ -187,12 +180,12 @@ export function DispatchModal({
   }, [draft, deliveryTouched, isRemoteTarget, deliveryMode, hasSyncStrategy, syncStrategy])
 
   const envProjects = useMemo(
-    () => (t3EnvId && t3Discovery ? t3Discovery.projectsByEnv[t3EnvId] ?? [] : []),
+    () => (t3EnvId && t3Discovery ? (t3Discovery.projectsByEnv[t3EnvId] ?? []) : []),
     [t3Discovery, t3EnvId],
   )
 
   const envProviders = useMemo(
-    () => (t3EnvId && t3Discovery ? t3Discovery.providersByEnv[t3EnvId] ?? [] : []),
+    () => (t3EnvId && t3Discovery ? (t3Discovery.providersByEnv[t3EnvId] ?? []) : []),
     [t3Discovery, t3EnvId],
   )
 
@@ -258,9 +251,7 @@ export function DispatchModal({
     onError: (err) => {
       const msg = err instanceof Error ? err.message : String(err)
       setError(
-        msg.includes('capability_denied')
-          ? `${msg} — registering projects on T3 requires a full-access pairing.`
-          : msg,
+        msg.includes('capability_denied') ? `${msg} — registering projects on T3 requires a full-access pairing.` : msg,
       )
     },
   })
@@ -364,9 +355,7 @@ export function DispatchModal({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-                  <span>
-                    No ACP or T3 runners configured yet. Configure a runner first to dispatch tasks.
-                  </span>
+                  <span>No ACP or T3 runners configured yet. Configure a runner first to dispatch tasks.</span>
                 </div>
                 <button
                   type="button"
@@ -440,9 +429,7 @@ export function DispatchModal({
                       Discovering T3 environments, projects, and models…
                     </div>
                   ) : t3Discovery?.error ? (
-                    <div className="text-xs text-rose-300">
-                      Hub discovery failed: {t3Discovery.error}
-                    </div>
+                    <div className="text-xs text-rose-300">Hub discovery failed: {t3Discovery.error}</div>
                   ) : (
                     <>
                       {/* Linked Machines */}
@@ -453,9 +440,7 @@ export function DispatchModal({
                         <div className="flex flex-wrap gap-1.5">
                           {(t3Discovery?.environments ?? []).map((env) => {
                             const load =
-                              env.loadAvg && env.loadAvg.length > 0
-                                ? `load ${env.loadAvg[0].toFixed(2)}`
-                                : null
+                              env.loadAvg && env.loadAvg.length > 0 ? `load ${env.loadAvg[0].toFixed(2)}` : null
                             return (
                               <button
                                 key={env.environmentId}
@@ -474,18 +459,10 @@ export function DispatchModal({
                                 <Cpu className="h-3.5 w-3.5 text-violet-300" />
                                 <span className="font-medium">{env.label}</span>
                                 {env.isHub && (
-                                  <span className="rounded bg-white/10 px-1 text-[9px] text-sky-300">
-                                    hub
-                                  </span>
+                                  <span className="rounded bg-white/10 px-1 text-[9px] text-sky-300">hub</span>
                                 )}
-                                {load && (
-                                  <span className="font-mono text-[10px] text-slate-400">
-                                    {load}
-                                  </span>
-                                )}
-                                {!env.online && (
-                                  <span className="text-[10px] text-rose-400">offline</span>
-                                )}
+                                {load && <span className="font-mono text-[10px] text-slate-400">{load}</span>}
+                                {!env.online && <span className="text-[10px] text-rose-400">offline</span>}
                               </button>
                             )
                           })}
@@ -502,8 +479,7 @@ export function DispatchModal({
                             onChange={(e) => {
                               setT3ProjectId(e.target.value)
                               if (!e.target.value) setT3WorkspaceStrategy('scratch')
-                              else if (t3WorkspaceStrategy === 'scratch')
-                                setT3WorkspaceStrategy('worktree')
+                              else if (t3WorkspaceStrategy === 'scratch') setT3WorkspaceStrategy('worktree')
                             }}
                             className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-violet-500/50"
                           >
@@ -541,21 +517,17 @@ export function DispatchModal({
                           {!clonePanelOpen ? (
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-slate-400">
-                                <code className="text-slate-200">{draft.repoKey}</code> is not yet
-                                registered as a T3 project on this machine.
+                                <code className="text-slate-200">{draft.repoKey}</code> is not yet registered as a T3
+                                project on this machine.
                               </span>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const activeEnv = t3Discovery?.environments.find(
-                                    (e) => e.environmentId === t3EnvId,
-                                  )
+                                  const activeEnv = t3Discovery?.environments.find((e) => e.environmentId === t3EnvId)
                                   const isLocalHub = activeEnv ? activeEnv.isHub : true
                                   setCloneSkipGit(Boolean(isLocalHub && draft.localPath))
                                   setCloneDestPath(
-                                    isLocalHub && draft.localPath
-                                      ? draft.localPath
-                                      : `~/dev/oss/${draft.repoKey}`,
+                                    isLocalHub && draft.localPath ? draft.localPath : `~/dev/oss/${draft.repoKey}`,
                                   )
                                   setClonePanelOpen(true)
                                 }}
@@ -616,19 +588,14 @@ export function DispatchModal({
                                   type="button"
                                   disabled={cloneProjectMutation.isPending || !cloneDestPath.trim()}
                                   onClick={() => {
-                                    const activeEnv = t3Discovery?.environments.find(
-                                      (e) => e.environmentId === t3EnvId,
-                                    )
+                                    const activeEnv = t3Discovery?.environments.find((e) => e.environmentId === t3EnvId)
                                     const remoteUrl =
                                       draft.repoUrl ??
-                                      (draft.repoFullName
-                                        ? `https://github.com/${draft.repoFullName}.git`
-                                        : null)
+                                      (draft.repoFullName ? `https://github.com/${draft.repoFullName}.git` : null)
                                     cloneProjectMutation.mutate({
                                       data: {
                                         runnerId: selectedRunner.id,
-                                        environmentId:
-                                          activeEnv?.environmentId ?? selectedRunner.environmentId,
+                                        environmentId: activeEnv?.environmentId ?? selectedRunner.environmentId,
                                         isHub: activeEnv ? activeEnv.isHub : true,
                                         title: draft.repoKey,
                                         destinationPath: cloneDestPath.trim(),
@@ -719,8 +686,8 @@ export function DispatchModal({
                     className="w-full rounded-lg border border-white/10 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500/50"
                   />
                   <p className="mt-1 text-[10px] text-slate-500">
-                    Opens a live <code className="text-sky-300">acp-web</code> session drawer with
-                    streaming output, tool diffs, approvals, and steer/queue.
+                    Opens a live <code className="text-sky-300">acp-web</code> session drawer with streaming output,
+                    tool diffs, approvals, and steer/queue.
                   </p>
                 </div>
               )}
@@ -781,9 +748,7 @@ export function DispatchModal({
 
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Delivery
-                </label>
+                <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Delivery</label>
                 <span className="text-[10px] text-slate-500">
                   {hasSyncStrategy && syncStrategy === 'issue-only'
                     ? 'Read-only — no branch or PR created'
@@ -900,11 +865,7 @@ export function DispatchModal({
                   : 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400/50 hover:bg-sky-500/40',
               )}
             >
-              {isLaunching ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
+              {isLaunching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
               {selectedRunner?.kind === 't3' ? 'Launch on T3 Network' : 'Launch ACP Session'}
             </button>
           </div>

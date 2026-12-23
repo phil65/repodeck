@@ -61,7 +61,10 @@ export async function withFileLock<T>(filePath: string, fn: () => Promise<T>): P
   const gate = new Promise<void>((resolve) => {
     releaseInProcess = resolve
   })
-  const tail = prev.then(() => gate, () => gate)
+  const tail = prev.then(
+    () => gate,
+    () => gate,
+  )
   inProcessQueues.set(key, tail)
 
   try {
@@ -80,20 +83,12 @@ export async function withFileLock<T>(filePath: string, fn: () => Promise<T>): P
   }
 }
 
-export async function atomicWriteJson(
-  filePath: string,
-  payload: unknown,
-  opts?: { mode?: number },
-): Promise<void> {
+export async function atomicWriteJson(filePath: string, payload: unknown, opts?: { mode?: number }): Promise<void> {
   const dir = path.dirname(filePath)
   await fs.mkdir(dir, { recursive: true })
   const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
   const text = JSON.stringify(payload, null, 2) + '\n'
-  await fs.writeFile(
-    tmpPath,
-    text,
-    opts?.mode !== undefined ? { encoding: 'utf8', mode: opts.mode } : 'utf8',
-  )
+  await fs.writeFile(tmpPath, text, opts?.mode !== undefined ? { encoding: 'utf8', mode: opts.mode } : 'utf8')
   await fs.rename(tmpPath, filePath)
 }
 

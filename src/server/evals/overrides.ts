@@ -30,7 +30,9 @@ export function overrideTools(tools: unknown[], overrides: EvalOverrides): unkno
     if (params.length > 0) {
       const schema = isObject(tool.inputSchema) ? tool.inputSchema : {}
       const properties = isObject(schema.properties) ? schema.properties : {}
-      const unknown = params.map(([name]) => name).filter((name) => !Object.hasOwn(properties, name) || !isObject(properties[name]))
+      const unknown = params
+        .map(([name]) => name)
+        .filter((name) => !Object.hasOwn(properties, name) || !isObject(properties[name]))
       if (unknown.length > 0) {
         const has = Object.keys(properties)
         throw new Error(

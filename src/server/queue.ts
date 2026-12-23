@@ -105,9 +105,7 @@ export async function enqueueWorkItem(input: {
     workQueueItemSchema,
     (items) => {
       if (input.dedupeKey) {
-        const existing = items.find(
-          (i) => i.dedupeKey === input.dedupeKey && i.status === 'queued',
-        )
+        const existing = items.find((i) => i.dedupeKey === input.dedupeKey && i.status === 'queued')
         if (existing) {
           return {
             next: items,
@@ -146,12 +144,7 @@ export async function enqueueWorkItem(input: {
 
 export async function updateWorkQueueItem(
   id: string,
-  patch: Partial<
-    Pick<
-      WorkQueueItem,
-      'title' | 'prompt' | 'priority' | 'status' | 'preferredRunnerId' | 'lastRunId'
-    >
-  >,
+  patch: Partial<Pick<WorkQueueItem, 'title' | 'prompt' | 'priority' | 'status' | 'preferredRunnerId' | 'lastRunId'>>,
 ): Promise<WorkQueueItem | null> {
   return updateValidatedListStore<WorkQueueItem, WorkQueueItem | null>(
     getWorkQueuePath(),
@@ -174,25 +167,18 @@ export async function updateWorkQueueItem(
 }
 
 export async function removeWorkQueueItem(id: string): Promise<boolean> {
-  return updateValidatedListStore<WorkQueueItem, boolean>(
-    getWorkQueuePath(),
-    'items',
-    workQueueItemSchema,
-    (items) => {
-      const next = items.filter((i) => i.id !== id)
-      const removed = next.length !== items.length
-      return { next, result: removed, skipWrite: !removed }
-    },
-  )
+  return updateValidatedListStore<WorkQueueItem, boolean>(getWorkQueuePath(), 'items', workQueueItemSchema, (items) => {
+    const next = items.filter((i) => i.id !== id)
+    const removed = next.length !== items.length
+    return { next, result: removed, skipWrite: !removed }
+  })
 }
 
 /**
  * Surfaces suggested backlog candidates from RepoDeck's drifted watchers and outdated deps
  * so the user can enqueue any of them in one click. Never triggers runs automatically.
  */
-export async function buildSuggestedCandidates(
-  existingItems: WorkQueueItem[],
-): Promise<SuggestedQueueCandidate[]> {
+export async function buildSuggestedCandidates(existingItems: WorkQueueItem[]): Promise<SuggestedQueueCandidate[]> {
   const activeKeys = new Set(
     existingItems
       .filter((i) => i.status === 'queued' || i.status === 'dispatched')
@@ -216,8 +202,7 @@ export async function buildSuggestedCandidates(
       const linkedTasks = watchersSnap.tasks.filter(
         (t) =>
           t.repoKey === w.repoKey &&
-          (w.linkedTaskIds.includes(t.id) ||
-            t.watch?.toLowerCase() === w.name.toLowerCase()),
+          (w.linkedTaskIds.includes(t.id) || t.watch?.toLowerCase() === w.name.toLowerCase()),
       )
       const task = linkedTasks.find((t) => t.kind === 'sync') ?? linkedTasks[0] ?? null
       const verifyCmds = linkedTasks.filter((t) => Boolean(t.cmd)).map((t) => t.cmd!)
@@ -225,8 +210,7 @@ export async function buildSuggestedCandidates(
         verifyCmds,
       })
       const dedupeKey = `watcher:${w.id}:${w.latest ?? 'latest'}`
-      const versionInfo =
-        w.pinned && w.latest ? `${w.pinned} → ${w.latest}` : (w.summary ?? 'upstream behind')
+      const versionInfo = w.pinned && w.latest ? `${w.pinned} → ${w.latest}` : (w.summary ?? 'upstream behind')
       candidates.push({
         dedupeKey,
         source: 'watcher',

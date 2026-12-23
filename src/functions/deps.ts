@@ -1,10 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import {
-  collectOutdatedDepsSnapshot,
-  runDepUpdate,
-  runSolverDryRun,
-} from '../server/deps'
+import { collectOutdatedDepsSnapshot, runDepUpdate, runSolverDryRun } from '../server/deps'
 
 export const getOutdatedDepsSnapshot = createServerFn({ method: 'GET' })
   .validator(
@@ -43,8 +39,6 @@ export const triggerDepUpdate = createServerFn({ method: 'POST' })
   )
   .handler(async ({ data }) => {
     const result = await runDepUpdate(data)
-    const snapshot = result.ok
-      ? await collectOutdatedDepsSnapshot({ refreshLockfiles: true })
-      : null
+    const snapshot = result.ok ? await collectOutdatedDepsSnapshot({ refreshLockfiles: true }) : null
     return { result, snapshot }
   })

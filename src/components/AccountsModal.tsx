@@ -1,20 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ExternalLink,
-  Plus,
-  Server,
-  Trash2,
-  X,
-} from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ExternalLink, Plus, Server, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
-import {
-  addForgeAccount,
-  getDashboardSnapshot,
-  removeForgeAccount,
-  toggleForgeAccount,
-} from '../functions/dashboard'
+import { addForgeAccount, getDashboardSnapshot, removeForgeAccount, toggleForgeAccount } from '../functions/dashboard'
 import { cn } from '../lib/utils'
 import { ForgeBadge } from './StatusBadges'
 import type { ForgeAccountStatus, ForgeKind } from '../lib/types'
@@ -65,8 +52,7 @@ export function AccountsModal({ open, accounts, onClose }: AccountsModalProps) {
   })
 
   const toggleMutation = useMutation({
-    mutationFn: (vars: { id: string; enabled: boolean }) =>
-      toggleForgeAccount({ data: vars }),
+    mutationFn: (vars: { id: string; enabled: boolean }) => toggleForgeAccount({ data: vars }),
     onSuccess: refreshAll,
   })
 
@@ -87,7 +73,8 @@ export function AccountsModal({ open, accounts, onClose }: AccountsModalProps) {
             <div>
               <h2 className="text-sm font-bold text-white">Forge Providers & Accounts</h2>
               <p className="text-[11px] text-slate-400">
-                Powered by <code className="text-sky-300">githarbor-rs</code> — GitHub, GitLab, Codeberg / Gitea / Forgejo, Gitly, GitCafe
+                Powered by <code className="text-sky-300">githarbor-rs</code> — GitHub, GitLab, Codeberg / Gitea /
+                Forgejo, Gitly, GitCafe
               </p>
             </div>
           </div>
@@ -110,12 +97,7 @@ export function AccountsModal({ open, accounts, onClose }: AccountsModalProps) {
                   <span className={cn('font-semibold', acct.enabled ? 'text-slate-100' : 'text-slate-500')}>
                     {acct.label}
                   </span>
-                  <a
-                    href={acct.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-slate-500 hover:text-sky-300"
-                  >
+                  <a href={acct.url} target="_blank" rel="noreferrer" className="text-slate-500 hover:text-sky-300">
                     <ExternalLink className="h-3 w-3" />
                   </a>
                   {acct.enabled && !acct.error && (

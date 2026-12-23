@@ -143,7 +143,8 @@ export function buildSubLanes(
     }
     lane.entries.push(e)
   }
-  const first = (l: SubLane) => (l.entries.length ? Math.min(...l.entries.map((e) => e.start)) : Number.POSITIVE_INFINITY)
+  const first = (l: SubLane) =>
+    l.entries.length ? Math.min(...l.entries.map((e) => e.start)) : Number.POSITIVE_INFINITY
   // Like a git graph: the default branch first, the others in the order they appeared
   return [...map.values()].sort((a, b) => {
     if (a.key === base) return -1
@@ -462,9 +463,7 @@ export function mergeRepoActivityItems(
       repoKey: repo.key,
       repoFullName: run.repoFullName || repo.fullName,
       accountId: repo.accountId,
-      actor: run.t3EnvironmentLabel
-        ? `${run.runnerLabel} (${run.t3EnvironmentLabel})`
-        : run.runnerLabel,
+      actor: run.t3EnvironmentLabel ? `${run.runnerLabel} (${run.t3EnvironmentLabel})` : run.runnerLabel,
       isBot: false,
       action: `${run.runnerKind.toUpperCase()} run · ${run.status}`,
       title: run.title,

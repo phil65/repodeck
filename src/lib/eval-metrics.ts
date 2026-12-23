@@ -14,7 +14,12 @@ export const EVAL_METRICS = [
     short: 'context',
     hint: 'Input tokens over all model calls, cached ones included: grows with every call and every long tool answer',
   },
-  { key: 'toolOutputChars', label: 'Tool output', short: 'tool output', hint: 'Characters of all tool answers the agent got' },
+  {
+    key: 'toolOutputChars',
+    label: 'Tool output',
+    short: 'tool output',
+    hint: 'Characters of all tool answers the agent got',
+  },
   { key: 'durationMs', label: 'Time', short: 'time', hint: "The agent's time, without setup and checks" },
   { key: 'costUsd', label: 'Cost', short: 'cost', hint: 'As the agent reports it (with a subscription an estimate)' },
 ] as const

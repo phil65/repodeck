@@ -77,7 +77,15 @@ function relative(file: string, workDir: string | null): string {
   return outside ? abs : rel
 }
 
-const SHELL_TOOLS = new Set(['bash', 'shell', 'terminal', 'run_command', 'execute_command', 'exec', 'run_shell_command'])
+const SHELL_TOOLS = new Set([
+  'bash',
+  'shell',
+  'terminal',
+  'run_command',
+  'execute_command',
+  'exec',
+  'run_shell_command',
+])
 
 function str(value: unknown): string | null {
   return typeof value === 'string' && value ? value : null
@@ -129,7 +137,10 @@ function targetPath(t: Target): string | null {
  * Files of a shell command, as shlens reads it. A command that works on the files another one lists
  * (`rg -l x src | xargs sed -i ...`, `find src -exec rm {} +`) works on what that one looked through.
  */
-export function shellFiles(command: string, workDir: string | null): { summary: string; files: { path: string; op: EvalDigestFileOp }[] } {
+export function shellFiles(
+  command: string,
+  workDir: string | null,
+): { summary: string; files: { path: string; op: EvalDigestFileOp }[] } {
   let flow: ReturnType<typeof parseShell>
   try {
     flow = parseShell(command, workDir ?? undefined)
@@ -143,7 +154,8 @@ export function shellFiles(command: string, workDir: string | null): { summary: 
   const add = (p: string | null, op: EvalDigestFileOp | null) => {
     if (p && op) out.push({ path: relative(p, workDir), op })
   }
-  const pathInputs = (s: ShellStep | undefined) => (s?.op?.inputs ?? []).map(targetPath).filter((p): p is string => p !== null)
+  const pathInputs = (s: ShellStep | undefined) =>
+    (s?.op?.inputs ?? []).map(targetPath).filter((p): p is string => p !== null)
   for (const step of steps) {
     const op = step.op
     if (!op) continue
@@ -162,7 +174,11 @@ export function shellFiles(command: string, workDir: string | null): { summary: 
     if ((op.category === 'edit' || op.category === 'delete') && inputs.length === 0 && outputs.length === 0) {
       const inner = [...step.blocks].reverse().find((b) => b.kind === 'inner')
       const from =
-        step.condition.kind === 'pipe' ? byId.get(step.condition.from) : inner?.kind === 'inner' ? byId.get(inner.of) : undefined
+        step.condition.kind === 'pipe'
+          ? byId.get(step.condition.from)
+          : inner?.kind === 'inner'
+            ? byId.get(inner.of)
+            : undefined
       for (const p of pathInputs(from)) add(p, outputOp(op.category))
     }
   }
@@ -194,7 +210,13 @@ function inputLabel(input: unknown): string | undefined {
   return parts.length ? cutLine(parts.join(' · '), MAX_SUMMARY) : undefined
 }
 
-const ACP_KIND_OP: Record<string, EvalDigestFileOp> = { read: 'read', edit: 'edit', delete: 'delete', move: 'write', search: 'search' }
+const ACP_KIND_OP: Record<string, EvalDigestFileOp> = {
+  read: 'read',
+  edit: 'edit',
+  delete: 'delete',
+  move: 'write',
+  search: 'search',
+}
 
 /** What a call did to which files, and a one-line summary. */
 export function describeCall(
@@ -348,9 +370,10 @@ export function makeDigest(run: EvalRun): EvalDigest {
     checks: {
       passed: run.checks.length - failed.length,
       total: run.checks.length,
-      failed: failed
-        .slice(0, MAX_FAILED)
-        .map((c) => ({ name: cutLine(c.name, MAX_LINE), ...(c.detail ? { detail: cutLine(c.detail, MAX_DETAIL) } : {}) })),
+      failed: failed.slice(0, MAX_FAILED).map((c) => ({
+        name: cutLine(c.name, MAX_LINE),
+        ...(c.detail ? { detail: cutLine(c.detail, MAX_DETAIL) } : {}),
+      })),
     },
     // By request: the run's own calls of a request, then those of the subagents asked for in it
     steps: [...run.tool_calls.map((call) => stepOf(call, workDir)), ...delegated].sort((a, b) => a.turn - b.turn),
@@ -395,7 +418,10 @@ export async function listArtifacts(dir: string): Promise<EvalArtifact[] | null>
 }
 
 /** The artifact fields of a digest: the folder as it is, and the last post_run error, if any. */
-async function artifactFields(dir: string, error: string | undefined): Promise<Pick<EvalDigest, 'artifacts' | 'artifacts_error'>> {
+async function artifactFields(
+  dir: string,
+  error: string | undefined,
+): Promise<Pick<EvalDigest, 'artifacts' | 'artifacts_error'>> {
   const artifacts = await listArtifacts(dir)
   return { ...(artifacts ? { artifacts } : {}), ...(error ? { artifacts_error: error.slice(0, 1500) } : {}) }
 }
@@ -430,7 +456,10 @@ export async function recordArtifacts(dir: string, error: string | null): Promis
 }
 
 async function mtime(file: string): Promise<number | null> {
-  return fs.stat(file).then((s) => s.mtimeMs, () => null)
+  return fs.stat(file).then(
+    (s) => s.mtimeMs,
+    () => null,
+  )
 }
 
 /**
@@ -455,7 +484,8 @@ export async function readDigest(dir: string): Promise<EvalDigest | null> {
         if (runTime === null) throw new Error(`${digestFile}: ${err instanceof Error ? err.message : String(err)}`)
       }
       if (digest) {
-        if (runTime === null && !digest.compacted_at) return { ...digest, compacted_at: new Date(digestTime).toISOString() }
+        if (runTime === null && !digest.compacted_at)
+          return { ...digest, compacted_at: new Date(digestTime).toISOString() }
         return digest
       }
     }
@@ -508,7 +538,8 @@ export async function compactRun(dir: string): Promise<number> {
   const digest = await readDigest(dir)
   if (!digest) return 0
   const bytes = await compactableBytes(dir)
-  if (!digest.compacted_at) await writeJson(path.join(dir, DIGEST_FILE), { ...digest, compacted_at: new Date().toISOString() })
+  if (!digest.compacted_at)
+    await writeJson(path.join(dir, DIGEST_FILE), { ...digest, compacted_at: new Date().toISOString() })
   // The digest first: a run is never left without both
   for (const f of BULKY) await fs.rm(path.join(dir, f), { recursive: true, force: true })
   return bytes
@@ -521,6 +552,7 @@ export function keepDays(): number {
   const raw = process.env.REPODECK_EVAL_KEEP_DAYS
   if (raw === undefined || raw.trim() === '') return DEFAULT_KEEP_DAYS
   const days = Number(raw)
-  if (!Number.isFinite(days) || days < 0) throw new Error(`REPODECK_EVAL_KEEP_DAYS must be a number of days (0: never), not "${raw}"`)
+  if (!Number.isFinite(days) || days < 0)
+    throw new Error(`REPODECK_EVAL_KEEP_DAYS must be a number of days (0: never), not "${raw}"`)
   return days
 }
