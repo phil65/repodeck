@@ -209,11 +209,19 @@ describe('starting an experiment again', () => {
   })
 
   test('an interrupt costs nothing more and is picked up later', async () => {
-    await write({ initial_prompt: 'hang' }, { repeats: 2 })
+    const begun = path.join(dir, 'begun')
+    await write({ initial_prompt: `hang ${begun}` }, { repeats: 2 })
     const interrupt = new AbortController()
     const done: EvalRun[] = []
-    setTimeout(() => interrupt.abort(), 500)
-    await runExperiment(await planExperiment(file), { signal: interrupt.signal, onDone: (_p, r) => done.push(r) })
+    // Only once the agent is in the turn: before that, there is no run to record
+    const poll = setInterval(async () => {
+      if (await fs.exists(begun)) interrupt.abort()
+    }, 20)
+    try {
+      await runExperiment(await planExperiment(file), { signal: interrupt.signal, onDone: (_p, r) => done.push(r) })
+    } finally {
+      clearInterval(poll)
+    }
     expect(done).toMatchObject([{ status: 'error', error: expect.stringContaining('interrupted') }])
     const aborted = AbortSignal.abort()
     await runExperiment(await planExperiment(file), { signal: aborted, onDone: (_p, r) => done.push(r) })

@@ -47,8 +47,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       console.error('out of cheese')
       process.exit(3)
     }
-    if (text === 'hang') {
+    if (text === 'hang' || text.startsWith('hang ')) {
       hanging = id
+      // `hang <file>` makes the file, so a test knows the turn has begun
+      if (text !== 'hang') fs.writeFileSync(text.slice('hang '.length), '')
       return
     }
     if (text === 'loop') {
