@@ -172,13 +172,18 @@ async function readCargoManifest(manifestPath: string): Promise<{
       if (!obj || typeof obj !== 'object') return
       for (const [depName, val] of Object.entries(obj as Record<string, any>)) {
         const isOpt = typeof val === 'object' && val !== null && val.optional === true
-        ;(isOpt ? optional : target).push(normPkg(depName))
+        // `alias = { package = "crate-name" }`
+        const crate = typeof val?.package === 'string' ? val.package : depName
+        ;(isOpt ? optional : target).push(normPkg(crate))
       }
     }
 
-    addDeps(data.dependencies, required)
-    addDeps(data['build-dependencies'], required)
-    addDeps(data['dev-dependencies'], optional)
+    // The manifest's own tables, and those of `[target.'cfg(...)']`
+    for (const table of [data, ...Object.values((data.target ?? {}) as Record<string, typeof data>)]) {
+      addDeps(table?.dependencies, required)
+      addDeps(table?.['build-dependencies'], required)
+      addDeps(table?.['dev-dependencies'], optional)
+    }
     addDeps(data.workspace?.dependencies, required)
 
     const members = Array.isArray(data.workspace?.members)
