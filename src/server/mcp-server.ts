@@ -27,7 +27,7 @@ import { findRepo, listOpenItems } from './open-items'
 import { getQuotaOverview } from './quota'
 import { enqueueWorkItem, getWorkQueueOverview } from './queue'
 import { createAgentRun, getStoredRunner, listRunnerSummaries, loadAgentRuns } from './runners'
-import { discoverT3Environments, launchT3Thread } from './t3-client'
+import { discoverT3Environments, launchT3Thread, matchT3Project } from './t3-client'
 import { withFreshT3Session } from './t3-session'
 import { collectWatchersSnapshot, executeDeclaredTask } from './watchers'
 import type { RepoRecord } from '../lib/types'
@@ -714,7 +714,10 @@ const TOOLS: McpToolDefinition[] = [
           enum: ['worktree', 'default', 'scratch'],
           description: 'Defaults to "worktree" when a matching project exists.',
         },
-        baseRef: { type: 'string', description: 'Base git ref for worktree (default "origin/main").' },
+        baseRef: {
+          type: 'string',
+          description: 'Base git ref for worktree (default: the repo’s default branch on origin, else "origin/main").',
+        },
         watcherId: { type: 'string', description: 'Optional watcher id to link this run to.' },
       },
     },
@@ -737,6 +740,10 @@ const TOOLS: McpToolDefinition[] = [
         throw new Error(`T3 runner "${runnerId}" not found`)
       }
 
+      const requestedStrategy = strArg(args, 'workspaceStrategy') as 'worktree' | 'default' | 'scratch' | undefined
+      const repos = requestedStrategy === 'scratch' ? [] : (await collectDashboardSnapshot({ force: false })).repos
+      const repo = findRepo(repos, repoKey)
+
       return withFreshT3Session(runner, async (session, activeRunner) => {
         const discovery = await discoverT3Environments(session, activeRunner.environmentId, activeRunner.label)
         const requestedEnvId = strArg(args, 'environmentId')
@@ -750,15 +757,17 @@ const TOOLS: McpToolDefinition[] = [
         }
         const isHub = targetEnv.isHub
         const projects = discovery.projectsByEnv[targetEnv.environmentId] ?? []
-        const repoBase = repoKey.split('/').pop()?.toLowerCase() ?? repoKey.toLowerCase()
-        const matchedProject = projects.find(
-          (p) =>
-            p.name.toLowerCase() === repoKey.toLowerCase() ||
-            p.name.toLowerCase() === repoBase ||
-            p.workspaceRoot?.toLowerCase().endsWith(`/${repoBase}`),
-        )
+        const matchedProject =
+          requestedStrategy === 'scratch'
+            ? undefined
+            : matchT3Project(
+                projects,
+                { key: repo?.key ?? repoKey, localPath: repo?.local?.localPath },
+                repos.flatMap((r) => (r.local && r !== repo ? [r.local.localPath] : [])),
+              )
 
-        const requestedStrategy = strArg(args, 'workspaceStrategy') as 'worktree' | 'default' | 'scratch' | undefined
+        // Without an answer from the forge, `defaultBranch` is only the branch checked out here
+        const defaultBaseRef = `origin/${(repo?.pushedAt && repo.defaultBranch) || 'main'}`
         const strategy: 'worktree' | 'default' | 'scratch' =
           requestedStrategy ?? (matchedProject ? 'worktree' : 'scratch')
 
@@ -774,7 +783,7 @@ const TOOLS: McpToolDefinition[] = [
           projectId: strategy === 'scratch' ? null : (matchedProject?.id ?? null),
           scratch: strategy === 'scratch',
           workspaceStrategy: strategy,
-          baseRef: strategy === 'worktree' ? (strArg(args, 'baseRef') ?? 'origin/main') : null,
+          baseRef: strategy === 'worktree' ? (strArg(args, 'baseRef') ?? defaultBaseRef) : null,
           title,
           message: prompt,
         })

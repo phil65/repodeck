@@ -11,7 +11,7 @@ import { getCacheDir, getWorkspaceRoot } from './config'
 import { getGithubToken } from './github'
 import { withFileLock } from './json-store'
 import { scanWorkspace } from './workspace'
-import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
+import { getEnabledWorkspaceRoots, listLocalRepoPaths, resolveRepoLocalPath } from './workspaces'
 import type {
   ManifestError,
   RepodeckManifest,
@@ -1071,8 +1071,10 @@ export async function executeDeclaredTask(params: { repoKey: string; taskId: str
   const t0 = Date.now()
   const { exitCode, output } = await runShellCommandInProcessGroup(task.cmd, repoPath, timeoutMs)
 
+  // `repoKey` may be a short name; the watchers look runs up by the full key
+  const repo = (await listLocalRepoPaths()).find((r) => r.path === repoPath)
   const record: TaskRunRecord = {
-    repoKey: params.repoKey,
+    repoKey: repo?.repoKey ?? params.repoKey,
     taskId: params.taskId,
     ranAt: new Date().toISOString(),
     ok: exitCode === 0,
