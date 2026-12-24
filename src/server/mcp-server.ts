@@ -219,6 +219,8 @@ const TOOLS: McpToolDefinition[] = [
         generatedAt: dashboard.generatedAt,
         fromCache: dashboard.fromCache,
         workspaceRoot: dashboard.workspaceRoot,
+        // Repos of these accounts are shown as of their last sync
+        forgeErrors: dashboard.githubError,
         totals: {
           repos: items.length,
           failingCi: items.filter((i) => i.ciState === 'FAILURE' || i.ciState === 'ERROR').length,
