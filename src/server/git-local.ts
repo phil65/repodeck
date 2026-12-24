@@ -24,6 +24,7 @@ const execFileAsync = promisify(execFile)
 const MAX_BUFFER = 16 * 1024 * 1024
 const MAX_DIFF_CHARS = 350_000
 const MAX_UNTRACKED_BYTES = 256 * 1024
+const DEFAULT_CONTEXT_LINES = 4
 
 function assertLocalGitAllowed() {
   if (isServerMirrorMode()) {
@@ -66,12 +67,14 @@ async function runGit(
   cwd: string,
   args: string[],
   timeout = 20_000,
+  encoding: 'utf8' | 'latin1' = 'utf8',
 ): Promise<{ stdout: string; stderr: string; exitCode: number; durationMs: number }> {
   const t0 = Date.now()
   try {
     const { stdout, stderr } = await execFileAsync('git', args, {
       cwd,
       timeout,
+      encoding,
       maxBuffer: MAX_BUFFER,
       env: {
         ...process.env,
@@ -95,10 +98,15 @@ async function runGit(
   }
 }
 
+/** For commands that get file names: git takes them as they are, not as patterns (`[slug].tsx`, `:x`). */
+function runGitOnFiles(cwd: string, args: string[], encoding?: 'utf8' | 'latin1') {
+  return runGit(cwd, ['--literal-pathspecs', ...args], undefined, encoding)
+}
+
 async function runGitWithStdin(
   cwd: string,
   args: string[],
-  stdinText: string,
+  stdin: string | Buffer,
   timeout = 20_000,
 ): Promise<{ stdout: string; stderr: string; exitCode: number; durationMs: number }> {
   const t0 = Date.now()
@@ -157,7 +165,7 @@ async function runGitWithStdin(
       })
     })
 
-    child.stdin.write(stdinText)
+    child.stdin.write(stdin)
     child.stdin.end()
   })
 }
@@ -176,6 +184,11 @@ function toActionResult(
     durationMs: res.durationMs,
     ranAt: new Date().toISOString(),
   }
+}
+
+/** The result of an action that wasn't run, for the output log. */
+function refusedAction(args: string[], reason: string): GitActionResult {
+  return toActionResult(args, { stdout: '', stderr: reason, exitCode: 1, durationMs: 0 })
 }
 
 function parseDecorations(raw: string): GitRef[] {
@@ -598,7 +611,7 @@ export async function getGitFileDiff(opts: {
 }): Promise<GitFileDiff> {
   const localPath = await resolveSafeRepoPath(opts.repoKey)
   const relPath = assertSafeRelativeFilePath(opts.filePath)
-  const ctx = Math.min(Math.max(opts.contextLines ?? 4, 1), 20)
+  const ctx = Math.min(Math.max(opts.contextLines ?? DEFAULT_CONTEXT_LINES, 1), 20)
 
   // Synthesize diff for untracked files directly from disk
   if (!opts.commitOid && opts.untracked && !opts.staged) {
@@ -685,7 +698,7 @@ export async function getGitFileDiff(opts: {
     args = ['diff', `-U${ctx}`, ...wsArgs, '--', relPath]
   }
 
-  const res = await runGit(localPath, args)
+  const res = await runGitOnFiles(localPath, args)
   return parseUnifiedDiff(res.stdout, relPath)
 }
 
@@ -755,14 +768,14 @@ export async function stageGitFiles(repoKey: string, paths: string[]): Promise<G
   const localPath = await resolveSafeRepoPath(repoKey)
   const safePaths = paths.map(assertSafeRelativeFilePath)
   const args = safePaths.length === 0 ? ['add', '-A'] : ['add', '--', ...safePaths]
-  return toActionResult(args, await runGit(localPath, args))
+  return toActionResult(args, await runGitOnFiles(localPath, args))
 }
 
 export async function unstageGitFiles(repoKey: string, paths: string[]): Promise<GitActionResult> {
   const localPath = await resolveSafeRepoPath(repoKey)
   const safePaths = paths.map(assertSafeRelativeFilePath)
   const args = safePaths.length === 0 ? ['reset', 'HEAD'] : ['reset', 'HEAD', '--', ...safePaths]
-  return toActionResult(args, await runGit(localPath, args))
+  return toActionResult(args, await runGitOnFiles(localPath, args))
 }
 
 export async function discardGitFile(repoKey: string, filePath: string, untracked: boolean): Promise<GitActionResult> {
@@ -770,14 +783,40 @@ export async function discardGitFile(repoKey: string, filePath: string, untracke
   const safePath = assertSafeRelativeFilePath(filePath)
   if (untracked) {
     const args = ['clean', '-f', '--', safePath]
-    return toActionResult(args, await runGit(localPath, args))
+    return toActionResult(args, await runGitOnFiles(localPath, args))
   }
   const args = ['checkout', '--', safePath]
-  return toActionResult(args, await runGit(localPath, args))
+  return toActionResult(args, await runGitOnFiles(localPath, args))
+}
+
+/**
+ * The patch of a hunk with the bytes git has for it. The lines the client got were decoded as
+ * UTF-8, where bytes of another encoding are all U+FFFD. Null when the file's diff no longer has
+ * the hunk.
+ */
+async function readHunkPatch(
+  localPath: string,
+  relPath: string,
+  hunkRawLines: string[],
+  staged: boolean,
+): Promise<Buffer | null> {
+  const args = ['diff', ...(staged ? ['--cached'] : []), `-U${DEFAULT_CONTEXT_LINES}`, '--', relPath]
+  const { stdout } = await runGitOnFiles(localPath, args, 'latin1')
+  const bytes = stdout.split('\n')
+  const text = Buffer.from(stdout, 'latin1').toString('utf8').split('\n')
+  const start = text.findIndex((_, i) => hunkRawLines.every((line, j) => text[i + j] === line))
+  if (start < 0) return null
+  const header = bytes.slice(
+    0,
+    text.findIndex((line) => line.startsWith('@@ ')),
+  )
+  const hunk = bytes.slice(start, start + hunkRawLines.length)
+  return Buffer.from(`${[...header, ...hunk].join('\n')}\n`, 'latin1')
 }
 
 export async function applyGitHunk(opts: {
   repoKey: string
+  filePath: string
   patchHeader: string[]
   hunkRawLines: string[]
   action: 'stage' | 'unstage' | 'discard'
@@ -786,14 +825,20 @@ export async function applyGitHunk(opts: {
   if (opts.patchHeader.length === 0 || opts.hunkRawLines.length === 0) {
     throw new Error('Cannot apply empty hunk patch.')
   }
-  const patchText = `${[...opts.patchHeader, ...opts.hunkRawLines].join('\n')}\n`
+  const relPath = assertSafeRelativeFilePath(opts.filePath)
+  let patch: string | Buffer = `${[...opts.patchHeader, ...opts.hunkRawLines].join('\n')}\n`
   const args =
     opts.action === 'stage'
       ? ['apply', '--cached', '--unidiff-zero', '-']
       : opts.action === 'unstage'
         ? ['apply', '--cached', '--reverse', '--unidiff-zero', '-']
         : ['apply', '--reverse', '--unidiff-zero', '-']
-  const res = await runGitWithStdin(localPath, args, patchText)
+  if (patch.includes('\uFFFD')) {
+    const exact = await readHunkPatch(localPath, relPath, opts.hunkRawLines, opts.action === 'unstage')
+    if (!exact) return refusedAction(args, `The diff of ${relPath} has changed since it was shown. Nothing was done.`)
+    patch = exact
+  }
+  const res = await runGitWithStdin(localPath, args, patch)
   return toActionResult(args, res)
 }
 
@@ -935,9 +980,9 @@ export async function getGitStashFileDiff(opts: {
   const relPath = assertSafeRelativeFilePath(opts.filePath)
   const wsArgs = opts.ignoreWhitespace ? ['-w'] : []
   // First try diffing against base commit (tracked changes); fall back to 3rd parent (untracked files)
-  let res = await runGit(localPath, ['diff', '-U4', ...wsArgs, `${ref}^1`, ref, '--', relPath])
+  let res = await runGitOnFiles(localPath, ['diff', '-U4', ...wsArgs, `${ref}^1`, ref, '--', relPath])
   if (!res.stdout.trim()) {
-    res = await runGit(localPath, ['show', '--format=', '-U4', ...wsArgs, `${ref}^3`, '--', relPath])
+    res = await runGitOnFiles(localPath, ['show', '--format=', '-U4', ...wsArgs, `${ref}^3`, '--', relPath])
   }
   return parseUnifiedDiff(res.stdout, relPath)
 }
@@ -959,11 +1004,17 @@ export async function createGitStash(opts: {
 export async function applyGitStash(opts: {
   repoKey: string
   stashRef: string
+  /** The stash shown at `stashRef`: positions move when another one is made or dropped. */
+  oid: string
   action: 'apply' | 'pop' | 'drop'
 }): Promise<GitActionResult> {
   const localPath = await resolveSafeRepoPath(opts.repoKey)
   const ref = assertSafeStashRef(opts.stashRef)
   const args = ['stash', opts.action, ref]
+  const current = await runGit(localPath, ['rev-parse', '--verify', '--quiet', ref])
+  if (current.stdout.trim() !== opts.oid) {
+    return refusedAction(args, `The stash list has changed: ${ref} is no longer the stash shown. Nothing was done.`)
+  }
   return toActionResult(args, await runGit(localPath, args))
 }
 
