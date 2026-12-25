@@ -63,6 +63,15 @@ function assertSafeRefName(name: string): string {
   return trimmed
 }
 
+/** Settings of the user that change a diff's text, which is read and applied here. */
+const PLAIN_DIFF = ['--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/']
+
+function withPlainDiff(args: string[]): string[] {
+  const at = args.findIndex((arg) => !arg.startsWith('-'))
+  if (args[at] !== 'diff' && args[at] !== 'show') return args
+  return [...args.slice(0, at + 1), ...PLAIN_DIFF, ...args.slice(at + 1)]
+}
+
 async function runGit(
   cwd: string,
   args: string[],
@@ -70,7 +79,7 @@ async function runGit(
 ): Promise<{ stdout: string; stderr: string; exitCode: number; durationMs: number }> {
   const t0 = Date.now()
   try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
+    const { stdout, stderr } = await execFileAsync('git', withPlainDiff(args), {
       cwd,
       timeout,
       maxBuffer: MAX_BUFFER,

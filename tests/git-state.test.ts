@@ -6,7 +6,14 @@ import path from 'node:path'
 import { needsLocalCheck } from '../src/lib/local-git'
 import { saveAccounts } from '../src/server/accounts'
 import { collectDashboardSnapshot } from '../src/server/collector'
-import { getGitBranches, getGitRepoState } from '../src/server/git-local'
+import {
+  applyGitHunk,
+  createGitStash,
+  getGitBranches,
+  getGitFileDiff,
+  getGitRepoState,
+  getGitStashFileDiff,
+} from '../src/server/git-local'
 import { handleMcpJsonRpc } from '../src/server/mcp-server'
 
 const KEYS = ['REPODECK_CACHE_DIR', 'REPODECK_ROOT', 'REPODECK_MIRROR', 'HOME', 'GIT_CONFIG_GLOBAL']
@@ -113,4 +120,50 @@ test('a clone of an empty repo has no deleted upstream', async () => {
   git('remote', 'set-url', 'origin', 'https://github.com/acme/app.git')
   expect(await scan()).toMatchObject({ branch: 'main', upstreamGone: false, ahead: 0 })
   expect(await getGitRepoState({ repoKey: 'acme/app' })).toMatchObject({ branch: 'main', upstreamGone: false })
+})
+
+test('diffs can be read and applied whatever the git settings of the user are', async () => {
+  const settings = {
+    plain: '',
+    external: '[diff]\n\texternal = echo\n',
+    color: '[color]\n\tui = always\n',
+    noPrefix: '[diff]\n\tnoprefix = true\n',
+    mnemonicPrefix: '[diff]\n\tmnemonicPrefix = true\n',
+    textconv: '[diff "x"]\n\ttextconv = echo\n\tcommand = echo\n',
+  }
+  const config = await fs.readFile(process.env.GIT_CONFIG_GLOBAL!, 'utf8')
+  await write('.gitattributes', 'a.txt diff=x\n')
+  commit('attributes')
+  const oid = git('rev-list', '--max-parents=0', 'HEAD').trim()
+  const file = { repoKey: 'acme/app', filePath: 'a.txt' }
+  const changes = (diff: Awaited<ReturnType<typeof getGitFileDiff>>) =>
+    diff.hunks.flatMap((h) => h.lines.filter((l) => l.kind !== 'context').map((l) => [l.kind, l.content]))
+
+  for (const [name, setting] of Object.entries(settings)) {
+    await fs.writeFile(process.env.GIT_CONFIG_GLOBAL!, config + setting)
+    await write('a.txt', 'two\n')
+    const diff = await getGitFileDiff(file)
+    const seen = {
+      working: changes(diff),
+      commit: changes(await getGitFileDiff({ ...file, commitOid: oid })),
+      staged: (
+        await applyGitHunk({ ...file, ...diff, hunkRawLines: diff.hunks[0]?.rawLines ?? ['x'], action: 'stage' })
+      ).stderr,
+    }
+    await createGitStash({ repoKey: 'acme/app' })
+    const stash = changes(await getGitStashFileDiff({ ...file, stashRef: 'stash@{0}' }))
+    expect({ name, ...seen, stash }).toEqual({
+      name,
+      working: [
+        ['del', 'one'],
+        ['add', 'two'],
+      ],
+      commit: [['add', 'one']],
+      staged: '',
+      stash: [
+        ['del', 'one'],
+        ['add', 'two'],
+      ],
+    })
+  }
 })
