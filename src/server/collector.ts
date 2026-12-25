@@ -1,5 +1,5 @@
 import { getReachable } from '../lib/graph'
-import { loadAccounts, parseOwnerUrlMeta } from './accounts'
+import { loadAccountsWithErrors, parseOwnerUrlMeta } from './accounts'
 import { scanAgentSetup } from './agent-setup'
 import { scanPublishedMcpServer } from './published-mcp'
 import { readCache, writeCache } from './cache'
@@ -202,10 +202,10 @@ async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<
   const cacheKey = DASHBOARD_CACHE_KEY
   const isServerMirror = isServerMirrorMode()
 
-  const [workspaceRoots, workspaceFolders, configuredAccounts] = await Promise.all([
+  const [workspaceRoots, workspaceFolders, { accounts: configuredAccounts, errors: configErrors }] = await Promise.all([
     getEnabledWorkspaceRoots(),
     listWorkspaceFolderStatuses(),
-    loadAccounts(),
+    loadAccountsWithErrors(),
   ])
   const workspaceRoot = workspaceRoots[0] ?? getWorkspaceRoot()
 
@@ -405,7 +405,7 @@ async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<
     workspaceFolders,
     isServerMirror,
     githubUser: primaryOwner,
-    githubError: errors.length > 0 ? errors.join(' | ') : null,
+    githubError: [...configErrors, ...errors].join(' | ') || null,
     accounts: accountStatuses,
     rateLimit: null,
     fromCache: false,

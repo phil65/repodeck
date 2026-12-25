@@ -8,6 +8,7 @@ import { DEFAULT_QUOTA_POLICY, type RunnerQuotaSnapshot } from '../src/lib/quota
 import { buildSubLanes, mergeRepoActivityItems, toEntries } from '../src/lib/timeline'
 import type { RepoRecord } from '../src/lib/types'
 import { loadAccounts, saveAccounts } from '../src/server/accounts'
+import { collectDashboardSnapshot } from '../src/server/collector'
 import { writeCache } from '../src/server/cache'
 import { collectLocalActivity } from '../src/server/local-activity'
 import { enqueueWorkItem, getWorkQueueOverview, updateWorkQueueItem } from '../src/server/queue'
@@ -142,6 +143,15 @@ describe('#68: repodeck.config.toml validates accounts individually', () => {
     await fs.writeFile(process.env.REPODECK_CONFIG, 'x = \n' + acct('one'), 'utf8')
     const syntaxErr = await loadAccounts()
     expect(syntaxErr).toEqual([])
+
+    // The page says so: without its accounts the dashboard has only local data
+    const shown = async () => (await collectDashboardSnapshot({ force: true })).githubError
+    expect(await shown()).toMatch(/repodeck\.config\.toml: invalid TOML \(.+\)$/)
+    await fs.writeFile(process.env.REPODECK_CONFIG, acct('three', 'tokenEnv = "my_token"'), 'utf8')
+    expect(await shown()).toContain('skipped invalid account three (tokenEnv:')
+    // Accounts from the page have priority: the file doesn't matter then
+    await saveAccounts([])
+    expect(await shown()).toBeNull()
   })
 })
 
