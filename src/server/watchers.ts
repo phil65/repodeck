@@ -5,9 +5,10 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { repodeckManifestSchema } from '../lib/manifest-schema'
+import { getReleaseTuple, type VersionEcosystem, versionOrder } from '../lib/versions'
 import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
-import { getCacheDir, getWorkspaceRoot } from './config'
+import { getCacheDir } from './config'
 import { getGithubToken } from './github'
 import { withFileLock } from './json-store'
 import { scanWorkspace } from './workspace'
@@ -54,7 +55,9 @@ function sha256Hex(content: string): string {
   return crypto.createHash('sha256').update(content, 'utf8').digest('hex')
 }
 
-function normalizeHttpSchemaContent(raw: string, normalizeJson: boolean): string {
+function normalizeHttpSchemaContent(text: string, normalizeJson: boolean): string {
+  // `res.text()` drops a byte order mark, reading a file keeps it
+  const raw = text.replace(/^\uFEFF/, '')
   if (!normalizeJson) return raw
   try {
     return stableJsonStringify(JSON.parse(raw))
@@ -83,7 +86,18 @@ function describePinSource(item: WatchItem): string | null {
   return null
 }
 
+/** The pinned value; a declared pin that can't be read or has no value is an error, not "no pin". */
 async function resolvePin(repoPath: string, item: WatchItem): Promise<{ value: string | null; error?: string }> {
+  const pin = await readPin(repoPath, item)
+  if (pin.value || pin.error) return pin
+  if (item.pin_file) return { value: null, error: `No value in ${item.pin_file}` }
+  if (item.pin_toml || item.pin_json) return { value: null, error: `No value at ${item.pin_toml ?? item.pin_json}` }
+  if (item.pin_regex)
+    return { value: null, error: `The pattern of pin_regex matches nothing in ${item.pin_regex.file}` }
+  return pin
+}
+
+async function readPin(repoPath: string, item: WatchItem): Promise<{ value: string | null; error?: string }> {
   if (item.type === 'http-schema' && item.pin_sha256) {
     return { value: item.pin_sha256.toLowerCase() }
   }
@@ -243,24 +257,94 @@ async function parseCopierAnswers(repoPath: string): Promise<{ commit: string; s
   }
 }
 
-async function getLatestCopierTemplateTag(workspaceRoot: string): Promise<string | null> {
-  // Fast local check first via copier-phil65 repo if cloned
-  const localCopier = path.join(workspaceRoot, 'copier-phil65')
-  try {
-    const { stdout } = await execFileAsync('git', ['-C', localCopier, 'tag', '--sort=-v:refname'], { timeout: 3000 })
-    const first = stdout
-      .split('\n')
-      .map((s) => s.trim())
-      .find(Boolean)
-    if (first) return first
-  } catch {
-    // Fallback to GitHub tags API
-  }
-  const tags = await githubRestEtag<Array<{ name: string }>>(
-    '/repos/phil65/copier-phil65/tags?per_page=10',
-    'watch_gh_tags_phil65_copier-phil65',
+/** `owner/repo` of a template on GitHub (`gh:owner/repo`, an https or an ssh URL), else null. */
+function githubTemplate(srcPath: string | null): string | null {
+  const match = srcPath?.match(
+    /^(?:git\+)?(?:gh:|(?:https?|ssh|git):\/\/(?:[^/@]+@)?github\.com\/|(?:[^/@]+@)?github\.com:)\/?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i,
   )
-  return tags?.[0]?.name ?? null
+  return match?.[1] ?? null
+}
+
+interface TemplateTag {
+  latest: string | null
+  /** Why GitHub could not be asked; `latest` is the last known tag then */
+  failure: string | null
+}
+
+/** The newest released version among the tags of a template, which is what `copier update` goes to. */
+async function getLatestTemplateTag(template: string, localClone: string | null): Promise<TemplateTag> {
+  let failure: string | null = null
+  const tags = await githubRestEtag<Array<{ name: string }>>(
+    `/repos/${template}/tags?per_page=100`,
+    `watch_gh_tags_${template}`,
+    (reason) => {
+      failure = reason
+    },
+  )
+  const names = (tags ?? []).map((t) => t.name)
+  if (failure && localClone) {
+    try {
+      const { stdout } = await execFileAsync('git', ['-C', localClone, 'tag', '--sort=-v:refname'], { timeout: 3000 })
+      names.push(...stdout.split('\n').filter(Boolean))
+    } catch {
+      // The cached tags are all that is known
+    }
+  }
+  const released = names.filter((name) => getReleaseTuple(name)?.isPre === false)
+  const latest = released.reduce<string | null>(
+    (best, name) => (best && (versionOrder(name, best) ?? 0) <= 0 ? best : name),
+    null,
+  )
+  return { latest: latest ?? names[0] ?? null, failure }
+}
+
+/** Built-in watcher: the template version in `.copier-answers.yml` against the tags of that template. */
+async function checkCopierTemplate(
+  repo: LocalRepoScan,
+  answers: { commit: string; srcPath: string | null },
+  latestTag: (template: string) => Promise<TemplateTag>,
+): Promise<WatchCheckResult> {
+  const { commit, srcPath } = answers
+  const template = githubTemplate(srcPath)
+  const upstreamUrl = template ? `https://github.com/${template}` : null
+  const base: Omit<WatchCheckResult, 'status' | 'latest' | 'summary'> = {
+    id: `${repo.repoKey}::copier-template`,
+    repoKey: repo.repoKey,
+    repoFullName: repo.remoteFullName,
+    name: template ? `${template.split('/')[1]} template` : 'Copier template',
+    source: 'copier',
+    type: 'copier-template',
+    pinned: commit,
+    pinSource: '.copier-answers.yml (_commit)',
+    upstreamUrl,
+    diffUrl: null,
+    code: ['.copier-answers.yml'],
+    playbook: null,
+    checkedAt: new Date().toISOString(),
+    linkedTaskIds: [],
+  }
+  if (!template) {
+    const summary = srcPath ? 'Not checked: the template is not on GitHub' : 'Not checked: no _src_path in the answers'
+    return { ...base, status: 'unknown', latest: null, summary }
+  }
+  const { latest, failure } = await latestTag(template)
+  if (!latest) {
+    const summary = failure ? 'Failed to fetch the tags of the template' : 'The template has no tags'
+    return withGithubFailure({ ...base, status: 'unknown', latest: null, summary }, failure)
+  }
+  // `v1.9.0-3-gabc1234` is the third commit after v1.9.0
+  const [, tag, sha] = commit.match(/^(.+)-\d+-g([0-9a-f]{7,40})$/) ?? [null, commit, commit]
+  const drifted = pinOrder(tag!, latest) < 0
+  return withGithubFailure(
+    {
+      ...base,
+      status: drifted ? 'drifted' : 'ok',
+      latest,
+      summary: drifted ? `Template behind: ${commit} → ${latest}` : `Template current (${commit})`,
+      diffUrl: drifted ? `${upstreamUrl}/compare/${encodeURIComponent(sha!)}...${encodeURIComponent(latest)}` : null,
+    },
+    failure,
+  )
 }
 
 /** On failure, falls back to the cached answer (or null) and reports why through `onFailure`. */
@@ -292,6 +376,51 @@ async function githubRestEtag<T>(
     onFailure?.(err instanceof Error ? err.message : String(err))
     return cached?.data ?? null
   }
+}
+
+/** A pin may leave out the watcher's tag prefix (`2.0.0` for `v2.0.0`). */
+function withPrefix(pinned: string | null, prefix: string | undefined): string | null {
+  return pinned && prefix && !pinned.startsWith(prefix) ? `${prefix}${pinned}` : pinned
+}
+
+/** Below 0: the pin is behind, 0: the same version, above 0: ahead. Text without an order is behind when it differs. */
+function pinOrder(pinned: string, latest: string, ecosystem?: VersionEcosystem): number {
+  return pinned === latest ? 0 : (versionOrder(pinned, latest, ecosystem) ?? -1)
+}
+
+/**
+ * The tag a pin is compared with: the first one, unless the pin is ahead of it and another tag is
+ * newer than the pin (a fix release for an older line comes first when it is the last one made).
+ */
+function comparePinWithTags(pinned: string, tags: string[], prefix = ''): { latest: string; order: number } {
+  const version = (tag: string) => (tag.startsWith(prefix) ? tag.slice(prefix.length) : tag)
+  const order = pinOrder(version(pinned), version(tags[0]!))
+  const newer = order > 0 && tags.find((tag) => (versionOrder(version(pinned), version(tag)) ?? 0) < 0)
+  return newer ? { latest: newer, order: -1 } : { latest: tags[0]!, order }
+}
+
+const MAX_PAGES = 5
+
+/** The matching entries of the first page of a GitHub list that has any; reads up to `MAX_PAGES` pages. */
+async function findInGithubList<T>(
+  endpoint: string,
+  cacheKey: string,
+  onFailure: (reason: string) => void,
+  matches: (entry: T) => boolean,
+): Promise<{ found: T[]; read: number; complete: boolean } | null> {
+  let read = 0
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const list = await githubRestEtag<T[]>(
+      `${endpoint}?per_page=100&page=${page}`,
+      page === 1 ? cacheKey : `${cacheKey}_p${page}`,
+      onFailure,
+    )
+    if (!list) return null
+    read += list.length
+    const found = list.filter(matches)
+    if (found.length > 0 || list.length < 100) return { found, read, complete: true }
+  }
+  return { found: [], read, complete: false }
 }
 
 async function checkHttpSchema(
@@ -391,14 +520,28 @@ async function checkWatchItem(
   const result = await runWatchCheck(repo, item, linkedTaskIds, (reason) => {
     failure = reason
   })
+  return withGithubFailure(result, failure)
+}
+
+/** Marks a result that rests on cached data because GitHub could not be asked. */
+function withGithubFailure(result: WatchCheckResult, failure: string | null): WatchCheckResult {
   if (!failure) return result
-  if (result.latest === null) return { ...result, summary: `${result.summary} (${failure})` }
+  if (result.latest === null) return { ...result, status: 'error', summary: `${result.summary} (${failure})` }
   // Cached data can still show drift, but it can't vouch for "up to date".
   return {
     ...result,
     status: result.status === 'ok' ? 'error' : result.status,
     summary: `GitHub check failed (${failure}); last known: ${result.summary}`,
   }
+}
+
+/** A pin that is ahead of the watched version (a pre-release, another dist-tag) is not behind. */
+function packageStatus(registry: string, pinned: string | null, latest: string | null, ecosystem: VersionEcosystem) {
+  if (!pinned || !latest) return { status: 'unknown' as const, summary: `${registry} ${latest ?? 'unknown'}` }
+  const order = pinOrder(pinned, latest, ecosystem)
+  if (order < 0) return { status: 'drifted' as const, summary: `${registry} ${pinned} → ${latest}` }
+  const note = order > 0 ? ` (the pin ${pinned} is ahead)` : ''
+  return { status: 'ok' as const, summary: `${registry} ${latest}${note}` }
 }
 
 async function runWatchCheck(
@@ -434,32 +577,37 @@ async function runWatchCheck(
 
   switch (item.type) {
     case 'github-release': {
-      const releases = await githubRestEtag<
-        Array<{ tag_name: string; prerelease: boolean; draft: boolean; html_url: string }>
-      >(`/repos/${item.repo}/releases?per_page=30`, `watch_gh_rel_${item.repo}`, onGithubFailure)
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/releases`
-      if (!releases) {
-        return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch releases' }
-      }
-      const match = releases.find((r) => {
+      const search = await findInGithubList<{
+        tag_name: string
+        prerelease: boolean
+        draft: boolean
+        html_url: string
+      }>(`/repos/${item.repo}/releases`, `watch_gh_rel_${item.repo}`, onGithubFailure, (r) => {
         if (r.draft) return false
         if (!item.include_prereleases && r.prerelease) return false
-        if (item.prefix && !r.tag_name.startsWith(item.prefix)) return false
-        return true
+        return !item.prefix || r.tag_name.startsWith(item.prefix)
       })
-      if (!match) {
+      if (!search) {
+        return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch releases' }
+      }
+      if (search.found.length === 0) {
+        const what = item.prefix ? `No release matching prefix "${item.prefix}"` : 'No releases found'
         return {
           ...base,
           upstreamUrl,
-          status: 'unknown',
+          status: search.complete ? 'unknown' : 'error',
           latest: null,
-          summary: item.prefix ? `No release matching prefix "${item.prefix}"` : 'No releases found',
+          summary: search.complete ? what : `${what} in the newest ${search.read}`,
         }
       }
-      const latest = match.tag_name
-      const normalizedPin =
-        pinned && item.prefix && !pinned.startsWith(item.prefix) ? `${item.prefix}${pinned}` : pinned
-      const drifted = Boolean(normalizedPin && normalizedPin !== latest)
+      const tags = search.found.map((r) => r.tag_name)
+      const normalizedPin = withPrefix(pinned, item.prefix)
+      const { latest, order } = normalizedPin
+        ? comparePinWithTags(normalizedPin, tags, item.prefix)
+        : { latest: tags[0]!, order: 0 }
+      const match = search.found.find((r) => r.tag_name === latest)!
+      const drifted = order < 0
       const diffUrl =
         normalizedPin && drifted
           ? `https://github.com/${item.repo}/compare/${encodeURIComponent(normalizedPin)}...${encodeURIComponent(latest)}`
@@ -474,41 +622,55 @@ async function runWatchCheck(
           ? `Latest release is ${latest}`
           : drifted
             ? `Update available: ${normalizedPin} → ${latest}`
-            : `Up to date (${latest})`,
+            : order > 0
+              ? `Latest release is ${latest} (the pin ${normalizedPin} is ahead)`
+              : `Up to date (${latest})`,
       }
     }
 
     case 'github-tag': {
-      const tags = await githubRestEtag<Array<{ name: string }>>(
-        `/repos/${item.repo}/tags?per_page=50`,
+      const upstreamUrl = item.url ?? `https://github.com/${item.repo}/tags`
+      const search = await findInGithubList<{ name: string }>(
+        `/repos/${item.repo}/tags`,
         `watch_gh_tags_${item.repo}`,
         onGithubFailure,
+        (t) => !item.prefix || t.name.startsWith(item.prefix),
       )
-      const upstreamUrl = item.url ?? `https://github.com/${item.repo}/tags`
-      if (!tags) {
+      if (!search) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch tags' }
       }
-      const match = item.prefix ? tags.find((t) => t.name.startsWith(item.prefix!)) : tags[0]
-      if (!match) {
-        return { ...base, upstreamUrl, status: 'unknown', latest: null, summary: 'No matching tags' }
+      if (search.found.length === 0) {
+        return {
+          ...base,
+          upstreamUrl,
+          status: search.complete ? 'unknown' : 'error',
+          latest: null,
+          summary: search.complete ? 'No matching tags' : `No matching tag in the first ${search.read}`,
+        }
       }
-      const latest = match.name
-      const drifted = Boolean(pinned && pinned !== latest)
+      const tags = search.found.map((t) => t.name)
+      const pinnedTag = withPrefix(pinned, item.prefix)
+      const { latest, order } = pinnedTag
+        ? comparePinWithTags(pinnedTag, tags, item.prefix)
+        : { latest: tags[0]!, order: 0 }
+      const drifted = order < 0
       const diffUrl =
-        pinned && drifted
-          ? `https://github.com/${item.repo}/compare/${encodeURIComponent(pinned)}...${encodeURIComponent(latest)}`
+        pinnedTag && drifted
+          ? `https://github.com/${item.repo}/compare/${encodeURIComponent(pinnedTag)}...${encodeURIComponent(latest)}`
           : `https://github.com/${item.repo}/releases/tag/${encodeURIComponent(latest)}`
       return {
         ...base,
         upstreamUrl,
         diffUrl,
-        status: !pinned ? 'unknown' : drifted ? 'drifted' : 'ok',
+        status: !pinnedTag ? 'unknown' : drifted ? 'drifted' : 'ok',
         latest,
-        summary: !pinned
+        summary: !pinnedTag
           ? `Latest tag is ${latest}`
           : drifted
-            ? `New tag: ${pinned} → ${latest}`
-            : `Up to date (${latest})`,
+            ? `New tag: ${pinnedTag} → ${latest}`
+            : order > 0
+              ? `Latest tag is ${latest} (the pin ${pinnedTag} is ahead)`
+              : `Up to date (${latest})`,
       }
     }
 
@@ -528,7 +690,7 @@ async function runWatchCheck(
         ahead_by?: number
         html_url?: string
         commits?: Array<{ sha: string; commit?: { message?: string } }>
-        files?: Array<{ filename: string }>
+        files?: Array<{ filename: string; status?: string; previous_filename?: string }>
       }>(
         `/repos/${item.repo}/compare/${encodeURIComponent(pinned)}...${encodeURIComponent(branch)}`,
         `watch_gh_cmp_${item.repo}_${pinned.slice(0, 10)}_${branch}`,
@@ -549,9 +711,11 @@ async function runWatchCheck(
         }
       }
       if (item.paths && item.paths.length > 0 && compare.files) {
-        const touched = compare.files.filter((f) =>
-          item.paths!.some((p) => f.filename === p || f.filename.startsWith(`${p.replace(/\/$/, '')}/`)),
-        )
+        const isWatched = (file: string) =>
+          item.paths!.some((p) => file === p || file.startsWith(`${p.replace(/\/$/, '')}/`))
+        const oldName = (f: { status?: string; previous_filename?: string }) =>
+          f.status === 'renamed' ? f.previous_filename : undefined
+        const touched = compare.files.filter((f) => isWatched(f.filename) || isWatched(oldName(f) ?? ''))
         if (touched.length === 0 && compare.files.length < 300) {
           return {
             ...base,
@@ -569,7 +733,7 @@ async function runWatchCheck(
           status: 'drifted',
           latest: latestSha,
           summary: `${touched.length} watched file(s) changed across ${ahead} commits`,
-          details: touched.slice(0, 10).map((f) => f.filename),
+          details: touched.slice(0, 10).map((f) => (oldName(f) ? `${oldName(f)} → ${f.filename}` : f.filename)),
         }
       }
       return {
@@ -653,13 +817,11 @@ async function runWatchCheck(
         }
         const data = (await res.json()) as { version?: string }
         const latest = data.version ?? null
-        const drifted = Boolean(pinned && latest && pinned !== latest)
         return {
           ...base,
           upstreamUrl,
-          status: !pinned || !latest ? 'unknown' : drifted ? 'drifted' : 'ok',
           latest,
-          summary: drifted ? `npm ${pinned} → ${latest}` : `npm ${latest ?? 'unknown'}`,
+          ...packageStatus('npm', pinned, latest, 'npm'),
         }
       } catch {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'npm registry lookup failed' }
@@ -677,13 +839,11 @@ async function runWatchCheck(
         }
         const data = (await res.json()) as { info?: { version?: string } }
         const latest = data.info?.version ?? null
-        const drifted = Boolean(pinned && latest && pinned !== latest)
         return {
           ...base,
           upstreamUrl,
-          status: !pinned || !latest ? 'unknown' : drifted ? 'drifted' : 'ok',
           latest,
-          summary: drifted ? `PyPI ${pinned} → ${latest}` : `PyPI ${latest ?? 'unknown'}`,
+          ...packageStatus('PyPI', pinned, latest, 'pypi'),
         }
       } catch {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'PyPI lookup failed' }
@@ -708,13 +868,11 @@ async function runWatchCheck(
           }
         }
         const latest = data.crate?.max_stable_version || data.crate?.max_version || data.crate?.newest_version || null
-        const drifted = Boolean(pinned && latest && pinned !== latest)
         return {
           ...base,
           upstreamUrl,
-          status: !pinned || !latest ? 'unknown' : drifted ? 'drifted' : 'ok',
           latest,
-          summary: drifted ? `crate ${pinned} → ${latest}` : `crate ${latest ?? 'unknown'}`,
+          ...packageStatus('crate', pinned, latest, 'crates'),
         }
       } catch {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'crates.io lookup failed' }
@@ -776,6 +934,10 @@ async function saveTaskRun(record: TaskRunRecord): Promise<void> {
 
 const WATCHERS_CACHE_KEY = 'watchers_snapshot_v3'
 let inFlightWatchers: Promise<WatchersSnapshot> | null = null
+/** Checks are numbered as they start, so that a slow one doesn't replace the result of a later one. */
+let lastStartedCheck = 0
+let lastSavedCheck = 0
+let saving = Promise.resolve()
 
 async function withLatestTaskRuns(snapshot: WatchersSnapshot): Promise<WatchersSnapshot> {
   const runs = await readTaskRuns()
@@ -834,21 +996,26 @@ async function computeWatchersSnapshot(options?: {
   force?: boolean
   githubOwner?: string | null
 }): Promise<WatchersSnapshot> {
-  const cacheKey = WATCHERS_CACHE_KEY
+  const check = ++lastStartedCheck
 
   const [workspaceRoots, allowedHostOwners] = await Promise.all([getEnabledWorkspaceRoots(), getAllowedHostOwners()])
-  const primaryRoot = workspaceRoots[0] ?? getWorkspaceRoot()
   const ownerFilter = options?.githubOwner ? options.githubOwner : allowedHostOwners.size > 0 ? allowedHostOwners : null
-  const [ws, copierLatestTag, taskRuns] = await Promise.all([
-    scanWorkspace(workspaceRoots, ownerFilter),
-    getLatestCopierTemplateTag(primaryRoot),
-    readTaskRuns(),
-  ])
+  const [ws, taskRuns] = await Promise.all([scanWorkspace(workspaceRoots, ownerFilter), readTaskRuns()])
+
+  const templateTags = new Map<string, Promise<TemplateTag>>()
+  const latestTemplateTag = (template: string): Promise<TemplateTag> => {
+    const key = template.toLowerCase()
+    const clone = ws.repos.find((r) => r.host === 'github.com' && r.remoteFullNameLower === key)
+    const known = templateTags.get(key) ?? getLatestTemplateTag(template, clone?.localPath ?? null)
+    templateTags.set(key, known)
+    return known
+  }
 
   const manifestErrors: ManifestError[] = []
   const watchers: WatchCheckResult[] = []
   const tasks: ResolvedTask[] = []
   const manifestWork: Array<{ repo: LocalRepoScan; item: WatchItem; linkedTaskIds: string[] }> = []
+  const copierWork: Array<{ repo: LocalRepoScan; copier: { commit: string; srcPath: string | null } }> = []
 
   for (const repo of ws.repos) {
     const { manifest, filePath, error } = await readRepoManifest(repo.localPath)
@@ -890,33 +1057,7 @@ async function computeWatchersSnapshot(options?: {
 
     // Built-in 1: .copier-answers.yml template drift
     const copier = await parseCopierAnswers(repo.localPath)
-    if (copier) {
-      const drifted = Boolean(copierLatestTag && copier.commit !== copierLatestTag)
-      watchers.push({
-        id: `${repo.repoKey}::copier-template`,
-        repoKey: repo.repoKey,
-        repoFullName: repo.remoteFullName,
-        name: 'copier-phil65 template',
-        source: 'copier',
-        type: 'copier-template',
-        status: !copierLatestTag ? 'unknown' : drifted ? 'drifted' : 'ok',
-        pinned: copier.commit,
-        pinSource: '.copier-answers.yml (_commit)',
-        latest: copierLatestTag,
-        summary: drifted
-          ? `Template behind: ${copier.commit} → ${copierLatestTag}`
-          : `Template current (${copier.commit})`,
-        upstreamUrl: 'https://github.com/phil65/copier-phil65',
-        diffUrl:
-          drifted && copierLatestTag
-            ? `https://github.com/phil65/copier-phil65/compare/${encodeURIComponent(copier.commit)}...${encodeURIComponent(copierLatestTag)}`
-            : null,
-        code: ['.copier-answers.yml'],
-        playbook: null,
-        checkedAt: new Date().toISOString(),
-        linkedTaskIds: [],
-      })
-    }
+    if (copier) copierWork.push({ repo, copier })
 
     // Built-in 2: Read-only AGENTS.md ## Specs table inventory
     const agentsSpecs = await parseAgentsMdSpecs(repo.localPath)
@@ -951,6 +1092,10 @@ async function computeWatchersSnapshot(options?: {
     checkWatchItem(repo, item, linkedTaskIds),
   )
   watchers.push(...manifestResults)
+  watchers.push(
+    ...(await runPool(copierWork, 6, ({ repo, copier }) => checkCopierTemplate(repo, copier, latestTemplateTag))),
+  )
+  const ownTemplate = await templateTags.get('phil65/copier-phil65')
 
   // Sort: drifted & overdue first, then errors, then ok, then unconfigured AGENTS.md specs
   const statusRank: Record<WatchCheckResult['status'], number> = {
@@ -974,11 +1119,17 @@ async function computeWatchersSnapshot(options?: {
     watchers,
     tasks,
     manifestErrors,
-    copierLatestTag,
+    copierLatestTag: ownTemplate?.failure ? null : (ownTemplate?.latest ?? null),
   }
 
-  await writeCache(cacheKey, snapshot)
-  return snapshot
+  // One write after the other, or the older one could still end last
+  saving = saving.then(async () => {
+    if (check < lastSavedCheck) return
+    lastSavedCheck = check
+    await writeCache(WATCHERS_CACHE_KEY, snapshot)
+  })
+  await saving
+  return check < lastSavedCheck ? ((await readCachedWatchersSnapshot()) ?? snapshot) : snapshot
 }
 
 function runShellCommandInProcessGroup(

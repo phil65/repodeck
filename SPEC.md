@@ -152,5 +152,5 @@ prompt = "Update aclientp to the latest ACP v1 schema release following the play
 ## Zero-Config Built-Ins
 
 Even without a `.repodeck.toml`, RepoDeck automatically surfaces:
-- **Copier template drift** from `.copier-answers.yml` (`_commit` compared against `copier-phil65`'s latest release).
+- **Copier template drift** from `.copier-answers.yml` (`_commit` compared with the newest tag of the template in `_src_path`, if that is on GitHub).
 - **Read-only Specs inventory** parsed from `## Specs` Markdown tables in `AGENTS.md`.

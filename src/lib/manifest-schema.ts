@@ -95,10 +95,7 @@ export const crateWatchSchema = watchCommonSchema.extend({
 
 export const manualWatchSchema = watchCommonSchema.extend({
   type: z.literal('manual'),
-  last_checked: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
-    .optional(),
+  last_checked: z.iso.date('Use a date as YYYY-MM-DD').optional(),
   cadence: z
     .string()
     .regex(/^\d+[hdw]$/, 'Duration like 12h, 14d, 4w')
