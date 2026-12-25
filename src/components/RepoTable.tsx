@@ -337,7 +337,12 @@ export function RepoTable({
                     >
                       {loc.branch}
                     </span>
-                    {loc.dirtyCount > 0 && (
+                    {loc.statusError && (
+                      <span className="rounded bg-rose-500/20 px-1 text-rose-300" title={loc.statusError}>
+                        git status failed
+                      </span>
+                    )}
+                    {(loc.dirtyCount ?? 0) > 0 && (
                       <span className="rounded bg-amber-500/20 px-1 text-amber-300">*{loc.dirtyCount}</span>
                     )}
                     {loc.ahead > 0 && <span className="text-emerald-400">↑{loc.ahead}</span>}

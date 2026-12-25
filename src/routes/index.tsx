@@ -48,6 +48,7 @@ import { getAgentRunsFn, getRunners } from '../functions/runners'
 import { getWatchersSnapshot } from '../functions/watchers'
 import { getFocusedRepoKeys } from '../lib/graph'
 import { formatDurationCompact } from '../lib/quota-policy'
+import { needsLocalCheck } from '../lib/local-git'
 import { dashboardSearchSchema } from '../lib/types'
 import { cn, formatRelativeTime, parseCsvParam, toCsvParam } from '../lib/utils'
 import type { DispatchDraft } from '../lib/runner-types'
@@ -249,7 +250,7 @@ function DashboardPage() {
           case 'issues':
             return r.openIssueCount > 0
           case 'dirty':
-            return (r.local?.dirtyCount ?? 0) > 0
+            return needsLocalCheck(r.local)
           case 'behind':
             return (r.local?.behind ?? 0) > 0
           case 'agents':

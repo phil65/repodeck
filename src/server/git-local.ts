@@ -353,6 +353,10 @@ export async function getGitRepoState(opts: {
     runGit(localPath, ['log', '-1', '--pretty=%B']),
   ])
 
+  // Without this check, a failed `git status` looks like a clean working tree
+  if (statusRes.exitCode !== 0) {
+    throw new Error(`git status failed: ${statusRes.stderr.trim() || `exit code ${statusRes.exitCode}`}`)
+  }
   const parsedStatus = parsePorcelainStatus(statusRes.stdout)
   const allCommits = parseLogOutput(logRes.stdout)
   const hasMoreCommits = allCommits.length > limit

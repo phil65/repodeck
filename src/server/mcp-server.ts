@@ -30,6 +30,7 @@ import { createAgentRun, getStoredRunner, listRunnerSummaries, loadAgentRuns } f
 import { discoverT3Environments, launchT3Thread } from './t3-client'
 import { withFreshT3Session } from './t3-session'
 import { collectWatchersSnapshot, executeDeclaredTask } from './watchers'
+import { needsLocalCheck } from '../lib/local-git'
 import type { RepoRecord } from '../lib/types'
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18'
@@ -115,7 +116,7 @@ function filterRepos(
       if (opts.attention === 'unreleased' && (r.unreleasedCommits ?? 0) <= 0) return false
       if (opts.attention === 'prs' && r.openPrCount <= 0) return false
       if (opts.attention === 'issues' && r.openIssueCount <= 0) return false
-      if (opts.attention === 'dirty' && (r.local?.dirtyCount ?? 0) <= 0) return false
+      if (opts.attention === 'dirty' && !needsLocalCheck(r.local)) return false
       if (opts.attention === 'behind' && (r.local?.behind ?? 0) <= 0) return false
       if (opts.attention === 'agents' && !r.agentSetup?.warnings.length) return false
       if (opts.attention === 'mcp' && !r.publishedMcp) return false
@@ -201,8 +202,9 @@ const TOOLS: McpToolDefinition[] = [
             ? {
                 branch: r.local.branch,
                 dirtyCount: r.local.dirtyCount,
-                ahead: r.local.ahead,
-                behind: r.local.behind,
+                ahead: r.local.dirtyCount === null ? null : r.local.ahead,
+                behind: r.local.dirtyCount === null ? null : r.local.behind,
+                ...(r.local.statusError ? { statusError: r.local.statusError } : {}),
                 path: r.local.localPath,
               }
             : null,
@@ -225,6 +227,8 @@ const TOOLS: McpToolDefinition[] = [
           unreleasedRepos: items.filter((i) => (i.unreleasedCommits ?? 0) > 0).length,
           openPrs: items.reduce((s, i) => s + i.openPrCount, 0),
           dirtyRepos: items.filter((i) => (i.local?.dirtyCount ?? 0) > 0).length,
+          // `git status` failed in these: whether they have changes is not known
+          gitStatusFailed: items.filter((i) => i.local?.statusError).length,
           driftedWatchers: items.reduce((s, i) => s + i.driftedWatchers, 0),
           outdatedOwnStackDeps: items.reduce((s, i) => s + i.ownStackOutdatedDeps, 0),
         },

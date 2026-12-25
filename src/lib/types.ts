@@ -87,7 +87,9 @@ export interface LocalGitInfo {
   localPath: string
   branch: string
   isDetached: boolean
-  dirtyCount: number
+  /** Null when `git status` failed: `statusError` says why, and branch, ahead and behind are not known */
+  dirtyCount: number | null
+  statusError?: string
   ahead: number
   behind: number
   hasUpstream: boolean
