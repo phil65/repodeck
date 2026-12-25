@@ -109,3 +109,39 @@ test('a page that fails is a failed check', async () => {
   )
   expect(result).toEqual({ tag: ['error', 'Failed to fetch tags (HTTP 502)'] })
 })
+
+const openPr = {
+  state: 'open',
+  merged: false,
+  title: 'Add x',
+  html_url: 'https://github.com/up/x/pull/1',
+  commits: 2,
+  head: { sha: 'b'.repeat(40) },
+}
+
+test('a declared pin without a value is an error, not "no pin"', async () => {
+  await fs.writeFile(path.join(repo, 'refs.toml'), '[sdk]\ncommit = "aaaaaaa"\n')
+  await fs.writeFile(path.join(repo, 'VERSION'), '# nothing yet\n')
+  const pr = 'type = "github-pr"\nrepo = "up/x"\nnumber = 1\n'
+  await declare({
+    unpinned: pr,
+    key: `${pr}pin_toml = "refs.toml#sdk.comit"`,
+    regex: `${pr}pin_regex = { file = "refs.toml", pattern = "rev = (.*)" }`,
+    file: `${pr}pin_file = "VERSION"`,
+    npm: 'type = "npm"\npackage = "x"\npin_toml = "refs.toml#nope"',
+  })
+  const result = await check((url) => Response.json(url.pathname.includes('/pulls/') ? openPr : { version: '1.0.0' }))
+  expect(result).toEqual({
+    unpinned: ['ok', 'OPEN (bbbbbbb) · 2 commits · Add x'],
+    key: ['error', 'No value at refs.toml#sdk.comit'],
+    regex: ['error', 'The pattern of pin_regex matches nothing in refs.toml'],
+    file: ['error', 'No value in VERSION'],
+    npm: ['error', 'No value at refs.toml#nope'],
+  })
+})
+
+test('a date that does not exist is a manifest error', async () => {
+  await declare({ api: 'type = "manual"\nlast_checked = "2026-13-01"' })
+  const snap = await collectWatchersSnapshot({ force: true })
+  expect(snap.manifestErrors.map((e) => e.message)).toEqual(['watch.0.last_checked: Use a date as YYYY-MM-DD'])
+})

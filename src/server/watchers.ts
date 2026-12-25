@@ -83,7 +83,18 @@ function describePinSource(item: WatchItem): string | null {
   return null
 }
 
+/** The pinned value; a declared pin that can't be read or has no value is an error, not "no pin". */
 async function resolvePin(repoPath: string, item: WatchItem): Promise<{ value: string | null; error?: string }> {
+  const pin = await readPin(repoPath, item)
+  if (pin.value || pin.error) return pin
+  if (item.pin_file) return { value: null, error: `No value in ${item.pin_file}` }
+  if (item.pin_toml || item.pin_json) return { value: null, error: `No value at ${item.pin_toml ?? item.pin_json}` }
+  if (item.pin_regex)
+    return { value: null, error: `The pattern of pin_regex matches nothing in ${item.pin_regex.file}` }
+  return pin
+}
+
+async function readPin(repoPath: string, item: WatchItem): Promise<{ value: string | null; error?: string }> {
   if (item.type === 'http-schema' && item.pin_sha256) {
     return { value: item.pin_sha256.toLowerCase() }
   }
