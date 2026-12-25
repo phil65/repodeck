@@ -188,26 +188,19 @@ function toActionResult(
   }
 }
 
+/** The refs in `%D` of `--decorate=full`: the full name tells a local `feat/x` from a remote branch. */
 function parseDecorations(raw: string): GitRef[] {
-  const trimmed = raw.trim()
-  if (!trimmed) return []
   const refs: GitRef[] = []
-  for (const part of trimmed
+  for (const part of raw
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)) {
-    if (part.startsWith('HEAD -> ')) {
-      refs.push({ name: part.slice('HEAD -> '.length).trim(), kind: 'head', isCurrent: true })
-    } else if (part === 'HEAD') {
-      refs.push({ name: 'HEAD', kind: 'head', isCurrent: true })
-    } else if (part.startsWith('tag: ')) {
-      refs.push({ name: part.slice('tag: '.length).trim(), kind: 'tag' })
-    } else if (part.includes('/')) {
-      if (part.endsWith('/HEAD')) continue
-      refs.push({ name: part, kind: 'remote' })
-    } else {
-      refs.push({ name: part, kind: 'local' })
-    }
+    const [, prefix, ref] = part.match(/^(HEAD -> |tag: )?(.+)$/)!
+    const name = ref!.replace(/^refs\/(heads|remotes|tags)\//, '')
+    if (prefix === 'HEAD -> ' || ref === 'HEAD') refs.push({ name, kind: 'head', isCurrent: true })
+    else if (prefix) refs.push({ name, kind: 'tag' })
+    else if (ref!.startsWith('refs/heads/')) refs.push({ name, kind: 'local' })
+    else if (!name.endsWith('/HEAD')) refs.push({ name, kind: 'remote' })
   }
   return refs
 }
@@ -220,6 +213,7 @@ function normalizeStatusCode(ch: string): GitFileStatusCode | ' ' {
     case 'R':
     case 'C':
     case 'U':
+    case 'T':
     case '?':
       return ch
     default:
@@ -354,6 +348,7 @@ export async function getGitRepoState(opts: {
     'log',
     ...(allBranches ? ['--all'] : ['HEAD']),
     '--topo-order',
+    '--decorate=full',
     `-n`,
     String(limit + 1),
     ...(skip > 0 ? [`--skip=${skip}`] : []),
@@ -403,7 +398,13 @@ export async function getGitCommitDetail(opts: { repoKey: string; oid: string })
   const oid = assertSafeRefName(opts.oid)
 
   const [metaRes, statusRes, numstatRes] = await Promise.all([
-    runGit(localPath, ['show', '-s', '--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1f%D', oid]),
+    runGit(localPath, [
+      'show',
+      '-s',
+      '--decorate=full',
+      '--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1f%D',
+      oid,
+    ]),
     runGit(localPath, ['diff-tree', '--no-commit-id', '--name-status', '-r', '-m', '--root', '-z', oid]),
     runGit(localPath, ['diff-tree', '--no-commit-id', '--numstat', '-r', '-m', '--root', '-z', oid]),
   ])

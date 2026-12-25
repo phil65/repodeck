@@ -10,6 +10,7 @@ import {
   applyGitHunk,
   createGitStash,
   getGitBranches,
+  getGitCommitDetail,
   getGitFileDiff,
   getGitRepoState,
   getGitStashFileDiff,
@@ -166,4 +167,40 @@ test('diffs can be read and applied whatever the git settings of the user are', 
       ],
     })
   }
+})
+
+test('a file that became a symlink counts as changed', async () => {
+  await fs.rm(path.join(repo, 'a.txt'))
+  await fs.symlink('b.txt', path.join(repo, 'a.txt'))
+  const state = () => getGitRepoState({ repoKey: 'acme/app' })
+  expect(await state()).toMatchObject({ unstagedCount: 1, stagedCount: 0, workingFiles: [{ status: 'T' }] })
+  git('add', '-A')
+  expect(await state()).toMatchObject({ unstagedCount: 0, stagedCount: 1, workingFiles: [{ status: 'T' }] })
+  commit('link')
+  const { files } = await getGitCommitDetail({ repoKey: 'acme/app', oid: git('rev-parse', 'HEAD').trim() })
+  expect(files).toMatchObject([{ path: 'a.txt', status: 'T' }])
+})
+
+test('local branches with a slash are not taken for remote ones', async () => {
+  git('branch', 'feat/search')
+  git('tag', 'v1/beta')
+  git('update-ref', 'refs/remotes/origin/feat/search', 'HEAD')
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/feat/search')
+  const refs = [
+    { name: 'main', kind: 'head', isCurrent: true },
+    { name: 'v1/beta', kind: 'tag' },
+    { name: 'origin/feat/search', kind: 'remote' },
+    { name: 'feat/search', kind: 'local' },
+  ]
+  const { commits } = await getGitRepoState({ repoKey: 'acme/app' })
+  expect(commits[0]!.refs).toEqual(expect.arrayContaining(refs))
+  expect(commits[0]!.refs).toHaveLength(refs.length)
+  expect((await getGitCommitDetail({ repoKey: 'acme/app', oid: commits[0]!.oid })).subject).toBe('first')
+
+  git('checkout', '-q', '--detach')
+  expect((await getGitRepoState({ repoKey: 'acme/app' })).commits[0]!.refs[0]).toEqual({
+    name: 'HEAD',
+    kind: 'head',
+    isCurrent: true,
+  })
 })

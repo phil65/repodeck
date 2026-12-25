@@ -18,7 +18,7 @@ export interface GitCommitNode {
   refs: GitRef[]
 }
 
-export type GitFileStatusCode = 'M' | 'A' | 'D' | 'R' | 'C' | 'U' | '?'
+export type GitFileStatusCode = 'M' | 'A' | 'D' | 'R' | 'C' | 'U' | 'T' | '?'
 
 export interface GitChangedFile {
   path: string
