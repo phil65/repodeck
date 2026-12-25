@@ -397,6 +397,8 @@ export const dashboardSearchSchema = z.object({
   scope: z.enum(['workspace', 'all']).optional().catch(undefined),
   archived: z.boolean().optional().catch(undefined),
   bots: z.boolean().optional().catch(undefined),
+  /** PRs and Issues view: only items by the user, or only by others */
+  author: z.enum(['me', 'others']).optional().catch(undefined),
   q: z.string().optional().catch(undefined),
   repo: z.string().optional().catch(undefined),
   gitRepo: z.string().optional().catch(undefined),

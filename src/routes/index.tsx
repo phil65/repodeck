@@ -859,6 +859,9 @@ function DashboardPage() {
               repos={filteredRepos}
               showBots={showBots}
               onToggleBots={() => updateSearch({ bots: !showBots || undefined })}
+              accounts={snapshot?.accounts ?? []}
+              author={search.author}
+              onChangeAuthor={(author) => updateSearch({ author })}
               onSelectRepo={openRepo}
             />
           )}
@@ -869,7 +872,15 @@ function DashboardPage() {
             <ReleasesFeedView repos={filteredRepos} allRepos={allRepos} onSelectRepo={openRepo} />
           )}
 
-          {activeView === 'issues' && <IssuesFeedView repos={filteredRepos} onSelectRepo={openRepo} />}
+          {activeView === 'issues' && (
+            <IssuesFeedView
+              repos={filteredRepos}
+              accounts={snapshot?.accounts ?? []}
+              author={search.author}
+              onChangeAuthor={(author) => updateSearch({ author })}
+              onSelectRepo={openRepo}
+            />
+          )}
         </main>
       )}
 

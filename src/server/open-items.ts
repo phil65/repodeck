@@ -1,4 +1,5 @@
-import type { CiState, RepoRecord } from '../lib/types'
+import { isMine } from '../lib/authors'
+import type { CiState, ForgeAccountStatus, RepoRecord } from '../lib/types'
 
 export type OpenItemKind = 'issue' | 'pr'
 
@@ -21,7 +22,9 @@ export interface OpenItem {
 export interface OpenItemFilter {
   kind: OpenItemKind | 'all'
   label?: string
+  /** A login, or "me" / "others": the owners of `accounts` or everybody else */
   author?: string
+  accounts?: ForgeAccountStatus[]
   /** Every word has to be in the title, in any order */
   query?: string
 }
@@ -41,6 +44,11 @@ export function listOpenItems(repos: RepoRecord[], filter: OpenItemFilter): Open
   // PRs have no labels here, so a label leaves them all out.
   const wantPrs = filter.kind !== 'issue' && !label
   const author = filter.author?.toLowerCase()
+  const byAuthor = (r: RepoRecord, item: { author: string }) => {
+    if (!author) return true
+    if (author === 'me' || author === 'others') return isMine(filter.accounts ?? [], r, item) === (author === 'me')
+    return item.author.toLowerCase() === author
+  }
   const words = filter.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? []
 
   const items: OpenItem[] = []
@@ -55,6 +63,7 @@ export function listOpenItems(repos: RepoRecord[], filter: OpenItemFilter): Open
     }
     if (wantIssues) {
       for (const i of r.openIssues) {
+        if (!byAuthor(r, i)) continue
         items.push({
           kind: 'issue',
           repo: r.key,
@@ -72,6 +81,7 @@ export function listOpenItems(repos: RepoRecord[], filter: OpenItemFilter): Open
     }
     if (wantPrs) {
       for (const p of r.openPrs) {
+        if (!byAuthor(r, p)) continue
         items.push({
           kind: 'pr',
           repo: r.key,
@@ -94,7 +104,6 @@ export function listOpenItems(repos: RepoRecord[], filter: OpenItemFilter): Open
 
   const matched = items.filter((i) => {
     if (label && !i.labels?.some((l) => l.toLowerCase() === label)) return false
-    if (author && i.author.toLowerCase() !== author) return false
     const title = i.title.toLowerCase()
     return words.every((w) => title.includes(w))
   })

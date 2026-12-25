@@ -2,49 +2,119 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Bot, CircleDot, ExternalLink, GitPullRequest, Play, RefreshCw, Rocket, Tag } from 'lucide-react'
 import { useState } from 'react'
 import { triggerWorkflowRerun } from '../functions/dashboard'
+import { isMine } from '../lib/authors'
 import { topologicalReleaseOrder } from '../lib/graph'
 import { cn, formatRelativeTime, formatShortDate } from '../lib/utils'
 import { CiStatusBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
-import type { RepoRecord } from '../lib/types'
+import type { AuthorFilter } from '../lib/authors'
+import type { ForgeAccountStatus, RepoRecord } from '../lib/types'
 
 interface FeedCommonProps {
   repos: RepoRecord[]
   onSelectRepo: (repoKey: string) => void
 }
 
+interface AuthorFilterProps {
+  accounts: ForgeAccountStatus[]
+  author: AuthorFilter | undefined
+  onChangeAuthor: (author: AuthorFilter | undefined) => void
+}
+
+/** All / Me / Others, with the number of items each would show */
+function AuthorToggle({
+  author,
+  total,
+  mine,
+  onChangeAuthor,
+}: Omit<AuthorFilterProps, 'accounts'> & { total: number; mine: number }) {
+  const options = [
+    { value: undefined, label: 'All', count: total, title: 'By anyone' },
+    { value: 'me', label: 'Me', count: mine, title: 'Opened by the owner of one of your forge accounts' },
+    { value: 'others', label: 'Others', count: total - mine, title: 'Opened by anyone else' },
+  ] as const
+  return (
+    <div role="group" aria-label="Author" className="inline-flex rounded-lg border border-white/10 bg-[#111622] p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.label}
+          type="button"
+          title={o.title}
+          aria-pressed={author === o.value}
+          onClick={() => onChangeAuthor(o.value)}
+          className={cn(
+            'rounded-md px-2 py-0.5 text-xs font-medium transition',
+            author === o.value ? 'bg-sky-500/15 text-sky-200' : 'text-slate-400 hover:text-slate-200',
+          )}
+        >
+          {o.label} <span className="font-mono text-[11px] opacity-70">{o.count}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The snapshot has only the newest items of a repo: says so where a filter may miss older ones. */
+function UnlistedNote({ repos }: { repos: Array<{ key: string; listed: number; open: number }> }) {
+  const gaps = repos.filter((r) => r.listed < r.open)
+  if (gaps.length === 0) return null
+  return (
+    <span
+      className="cursor-help text-slate-500 underline decoration-dotted underline-offset-2"
+      title={gaps.map((r) => `${r.key}: ${r.listed} of ${r.open}`).join('\n')}
+    >
+      {gaps.reduce((sum, r) => sum + r.open - r.listed, 0)} older ones in {gaps.length}{' '}
+      {gaps.length === 1 ? 'repo' : 'repos'} not listed
+    </span>
+  )
+}
+
 export function PrFeedView({
   repos,
   showBots,
   onToggleBots,
+  accounts,
+  author,
+  onChangeAuthor,
   onSelectRepo,
-}: FeedCommonProps & { showBots: boolean; onToggleBots: () => void }) {
+}: FeedCommonProps & AuthorFilterProps & { showBots: boolean; onToggleBots: () => void }) {
   const allPrs = repos
-    .flatMap((r) => r.openPrs.map((pr) => ({ pr, repo: r })))
+    .flatMap((r) => r.openPrs.map((pr) => ({ pr, repo: r, mine: isMine(accounts, r, pr) })))
     .sort((a, b) => b.pr.updatedAt.localeCompare(a.pr.updatedAt))
 
-  const botCount = allPrs.filter((x) => x.pr.isBot).length
-  const visible = showBots ? allPrs : allPrs.filter((x) => !x.pr.isBot)
+  const byAuthor = author ? allPrs.filter((x) => x.mine === (author === 'me')) : allPrs
+  const botCount = byAuthor.filter((x) => x.pr.isBot).length
+  const visible = showBots ? byAuthor : byAuthor.filter((x) => !x.pr.isBot)
+  const countable = showBots ? allPrs : allPrs.filter((x) => !x.pr.isBot)
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-slate-400">
           Showing <span className="font-mono text-slate-200">{visible.length}</span> open pull requests
-          {!showBots && botCount > 0 && <span className="text-slate-500"> ({botCount} bot PRs hidden)</span>}
+          {!showBots && botCount > 0 && <span className="text-slate-500"> ({botCount} bot PRs hidden)</span>}{' '}
+          <UnlistedNote repos={repos.map((r) => ({ key: r.key, listed: r.openPrs.length, open: r.openPrCount }))} />
         </p>
-        <button
-          type="button"
-          onClick={onToggleBots}
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition',
-            showBots
-              ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
-              : 'border-white/10 bg-[#111622] text-slate-400 hover:text-slate-200',
-          )}
-        >
-          <Bot className="h-3.5 w-3.5" />
-          {showBots ? 'Showing bots' : `Show bots (${botCount})`}
-        </button>
+        <div className="flex items-center gap-2">
+          <AuthorToggle
+            author={author}
+            total={countable.length}
+            mine={countable.filter((x) => x.mine).length}
+            onChangeAuthor={onChangeAuthor}
+          />
+          <button
+            type="button"
+            onClick={onToggleBots}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition',
+              showBots
+                ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                : 'border-white/10 bg-[#111622] text-slate-400 hover:text-slate-200',
+            )}
+          >
+            <Bot className="h-3.5 w-3.5" />
+            {showBots ? 'Showing bots' : `Show bots (${botCount})`}
+          </button>
+        </div>
       </div>
 
       {visible.length === 0 ? (
@@ -378,76 +448,99 @@ export function ReleasesFeedView({ repos, allRepos, onSelectRepo }: FeedCommonPr
   )
 }
 
-export function IssuesFeedView({ repos, onSelectRepo }: FeedCommonProps) {
-  const issues = repos
-    .flatMap((repo) => repo.openIssues.map((issue) => ({ repo, issue })))
+export function IssuesFeedView({
+  repos,
+  accounts,
+  author,
+  onChangeAuthor,
+  onSelectRepo,
+}: FeedCommonProps & AuthorFilterProps) {
+  const allIssues = repos
+    .flatMap((repo) => repo.openIssues.map((issue) => ({ repo, issue, mine: isMine(accounts, repo, issue) })))
     .sort((a, b) => b.issue.updatedAt.localeCompare(a.issue.updatedAt))
 
-  if (issues.length === 0) {
-    return (
-      <div className="rounded-xl border border-white/8 bg-[#111622] py-14 text-center text-xs text-slate-500">
-        No open issues in the current filter.
-      </div>
-    )
-  }
+  const issues = author ? allIssues.filter((x) => x.mine === (author === 'me')) : allIssues
 
   return (
-    <div className="divide-y divide-white/6 overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
-      {issues.map(({ repo, issue }) => (
-        <div
-          key={`${issue.repoFullName}#${issue.number}`}
-          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.025]"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <CircleDot className="h-4 w-4 shrink-0 text-emerald-400" />
-              <button
-                type="button"
-                onClick={() => onSelectRepo(repo.key)}
-                className="font-mono text-xs font-medium text-sky-300 hover:underline"
-              >
-                {repo.key}
-              </button>
-              <span className="font-mono text-[11px] text-slate-500">#{issue.number}</span>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-slate-400">
+          Showing <span className="font-mono text-slate-200">{issues.length}</span> open issues{' '}
+          <UnlistedNote
+            repos={repos.map((r) => ({ key: r.key, listed: r.openIssues.length, open: r.openIssueCount }))}
+          />
+        </p>
+        <AuthorToggle
+          author={author}
+          total={allIssues.length}
+          mine={allIssues.filter((x) => x.mine).length}
+          onChangeAuthor={onChangeAuthor}
+        />
+      </div>
+
+      {issues.length === 0 ? (
+        <div className="rounded-xl border border-white/8 bg-[#111622] py-14 text-center text-xs text-slate-500">
+          No open issues in the current filter.
+        </div>
+      ) : (
+        <div className="divide-y divide-white/6 overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
+          {issues.map(({ repo, issue }) => (
+            <div
+              key={`${issue.repoFullName}#${issue.number}`}
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.025]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CircleDot className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <button
+                    type="button"
+                    onClick={() => onSelectRepo(repo.key)}
+                    className="font-mono text-xs font-medium text-sky-300 hover:underline"
+                  >
+                    {repo.key}
+                  </button>
+                  <span className="font-mono text-[11px] text-slate-500">#{issue.number}</span>
+                  <a
+                    href={issue.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="truncate text-sm font-medium text-slate-100 hover:text-sky-300"
+                  >
+                    {issue.title}
+                  </a>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                  <span>by {issue.author}</span>
+                  <span>·</span>
+                  <span>updated {formatRelativeTime(issue.updatedAt)}</span>
+                  {issue.labels.map((l) => (
+                    <span
+                      key={l.name}
+                      className="rounded-full border px-1.5 py-0.2 text-[10px]"
+                      style={{
+                        borderColor: `#${l.color}55`,
+                        backgroundColor: `#${l.color}1f`,
+                        color: `#${l.color}`,
+                      }}
+                    >
+                      {l.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
               <a
                 href={issue.url}
                 target="_blank"
                 rel="noreferrer"
-                className="truncate text-sm font-medium text-slate-100 hover:text-sky-300"
+                className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:border-white/20 hover:text-white"
               >
-                {issue.title}
+                <ExternalLink className="h-3.5 w-3.5" />
               </a>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-              <span>by {issue.author}</span>
-              <span>·</span>
-              <span>updated {formatRelativeTime(issue.updatedAt)}</span>
-              {issue.labels.map((l) => (
-                <span
-                  key={l.name}
-                  className="rounded-full border px-1.5 py-0.2 text-[10px]"
-                  style={{
-                    borderColor: `#${l.color}55`,
-                    backgroundColor: `#${l.color}1f`,
-                    color: `#${l.color}`,
-                  }}
-                >
-                  {l.name}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <a
-            href={issue.url}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-lg border border-white/10 p-1.5 text-slate-400 hover:border-white/20 hover:text-white"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          ))}
         </div>
-      ))}
+      )}
     </div>
   )
 }

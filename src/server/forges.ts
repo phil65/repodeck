@@ -2,7 +2,8 @@ import { open as githarborOpen, openOwner as githarborOpenOwner } from 'githarbo
 import { parseOwnerUrlMeta } from './accounts'
 import { readCache, writeCache } from './cache'
 import { DETAIL_TTL_MS } from './config'
-import type { JsClientOptions, JsRepoSummary } from 'githarbor-rs'
+import { runPool } from './workspace'
+import type { JsClientOptions, JsIssue, JsRepoSummary } from 'githarbor-rs'
 import type {
   CiState,
   CommitSummary,
@@ -207,6 +208,38 @@ function mapSummary(s: JsRepoSummary, account: ForgeAccountConfig, host: string)
   }
 }
 
+/** The most issues of one repo the snapshot holds */
+const MAX_ISSUES_PER_REPO = 500
+
+/**
+ * The repo with all its open issues when the summary had only the newest ones: a filter such as
+ * "by others" would miss the older ones. A failed read keeps the short list, `openIssueCount` tells.
+ */
+export async function withAllIssues(
+  repo: NormalizedForgeRepo,
+  listIssues: () => Promise<JsIssue[]>,
+): Promise<NormalizedForgeRepo> {
+  if (repo.openIssues.length >= Math.min(repo.openIssueCount, MAX_ISSUES_PER_REPO)) return repo
+  let all: JsIssue[]
+  try {
+    all = await listIssues()
+  } catch {
+    return repo
+  }
+  if (all.length <= repo.openIssues.length) return repo
+  const openIssues = all.map((iss) => ({
+    repoFullName: repo.fullName,
+    number: iss.number,
+    title: iss.title,
+    url: iss.url ?? repo.url,
+    updatedAt: iss.updatedAt ?? '',
+    author: iss.author?.username ?? 'ghost',
+    labels: iss.labels.map((l) => ({ name: l.name, color: l.color })),
+  }))
+  openIssues.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  return { ...repo, openIssues }
+}
+
 const REST_FULL_REFRESH_MS = 30 * 60 * 1000
 
 export async function syncForgeAccount(
@@ -254,7 +287,7 @@ export async function syncForgeAccount(
     const summaries = await owner.listRepositorySummaries({
       excludeForks: true,
       includeArchived: true,
-      // 25 is the most githarbor-rs reads per repo; the counts tell when there are more.
+      // 25 is the most githarbor-rs reads per repo here; the counts tell when there are more.
       maxPrsPerRepo: 25,
       maxIssuesPerRepo: 25,
       maxWorkflowsPerRepo: 10,
@@ -262,12 +295,15 @@ export async function syncForgeAccount(
       concurrency: 6,
     })
 
-    const merged: NormalizedForgeRepo[] = summaries.map((s) => {
-      if (s.unchanged) {
-        const prev = prevByFullLower.get(s.info.fullName.toLowerCase())
-        if (prev) return prev
-      }
-      return mapSummary(s, account, meta.host)
+    const merged: NormalizedForgeRepo[] = await runPool(summaries, 6, (s) => {
+      const prev = s.unchanged ? prevByFullLower.get(s.info.fullName.toLowerCase()) : undefined
+      // Also for an unchanged repo: its last full read can have failed.
+      return withAllIssues(prev ?? mapSummary(s, account, meta.host), () =>
+        githarborOpen(s.info.htmlUrl, buildClientOpts(account)).listIssues({
+          state: 'open',
+          limit: MAX_ISSUES_PER_REPO,
+        }),
+      )
     })
 
     await writeCache(acctCacheKey, merged)

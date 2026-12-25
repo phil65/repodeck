@@ -489,7 +489,7 @@ const TOOLS: McpToolDefinition[] = [
     name: 'repodeck_issues',
     title: 'Open Issues & PRs Across Repos',
     description:
-      'List the open issues and / or pull requests of all workspace repos in one list, newest first: title, author, labels, date, URL (PRs: draft, review and CI state). Filter by repo, stack, label, author or title words. Comes from the cached snapshot; read one with its text through repodeck_issue. `incomplete` names repos with more open items than listed (at most 25 per repo and kind), `unchecked` repos no forge account answered for.',
+      'List the open issues and / or pull requests of all workspace repos in one list, newest first: title, author, labels, date, URL (PRs: draft, review and CI state). Filter by repo, stack, label, author or title words. Comes from the cached snapshot; read one with its text through repodeck_issue. `incomplete` names repos with more open items than listed (at most 25 PRs and 500 issues per repo), `unchecked` repos no forge account answered for.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -500,7 +500,10 @@ const TOOLS: McpToolDefinition[] = [
           type: 'string',
           description: 'Only issues with this label. PR labels are not known here, so this leaves PRs out.',
         },
-        author: { type: 'string', description: 'Only items by this login.' },
+        author: {
+          type: 'string',
+          description: 'Only items by this login, or "me" (the owners of the configured accounts) / "others".',
+        },
         query: { type: 'string', description: 'Words that all have to be in the title.' },
         workspaceOnly: {
           type: 'boolean',
@@ -531,6 +534,7 @@ const TOOLS: McpToolDefinition[] = [
         kind,
         label: strArg(args, 'label'),
         author: strArg(args, 'author'),
+        accounts: dashboard.accounts,
         query: strArg(args, 'query'),
       })
       return {

@@ -6,8 +6,8 @@ import path from 'node:path'
 import { saveAccounts } from '../src/server/accounts'
 import { collectDashboardSnapshot } from '../src/server/collector'
 import { handleMcpJsonRpc } from '../src/server/mcp-server'
-import { findRepo } from '../src/server/open-items'
-import type { DashboardSnapshot, RepoRecord } from '../src/lib/types'
+import { findRepo, listOpenItems } from '../src/server/open-items'
+import type { DashboardSnapshot, ForgeAccountStatus, RepoRecord } from '../src/lib/types'
 
 const KEYS = ['REPODECK_CACHE_DIR', 'REPODECK_ROOT']
 const origEnv = KEYS.map((key) => [key, process.env[key]] as const)
@@ -164,4 +164,39 @@ test('a short name prefers the local repo and is refused when it fits several', 
   expect(findRepo([repo('b/x', false), repo('a/x', true)], 'X')?.key).toBe('a/x')
   expect(findRepo([repo('b/x', false), repo('a/x', true)], 'b/x')?.key).toBe('b/x')
   expect(() => findRepo([repo('b/x', true), repo('a/x', true)], 'x')).toThrow('b/x, a/x')
+})
+
+test('"me" is the owner of an enabled account on the same forge, "others" is everybody else', () => {
+  const account = (host: string, owner: string, enabled = true) => ({ host, owner, enabled }) as ForgeAccountStatus
+  const accounts = [
+    account('github.com', 'Phil'),
+    account('gitlab.com', 'phil-gl'),
+    account('github.com', 'old', false),
+  ]
+  const repo = (key: string, host: string, authors: string[]) =>
+    ({
+      key,
+      host,
+      pushedAt: '2026-01-01T00:00:00Z',
+      openIssues: authors.map((author, i) => issue(i + 1, author, `2026-01-0${9 - i}T00:00:00Z`, [], author)),
+      openIssueCount: authors.length,
+      openPrs: [] as unknown[],
+      openPrCount: 0,
+    }) as RepoRecord
+  const repos = [
+    repo('gh', 'github.com', ['phil', 'phil-gl', 'old', 'guest']),
+    repo('gl', 'gitlab.com', ['phil-gl', 'phil']),
+  ]
+  const found = (author: string) =>
+    listOpenItems(repos, { kind: 'all', author, accounts })
+      .items.map((i) => `${i.repo}:${i.author}`)
+      .sort()
+  expect(found('me')).toEqual(['gh:phil', 'gl:phil-gl'])
+  expect(found('others')).toEqual(['gh:guest', 'gh:old', 'gh:phil-gl', 'gl:phil'])
+  expect(found('PHIL')).toEqual(['gh:phil', 'gl:phil'])
+})
+
+test('repodeck_issues tells "me" from "others" by the configured accounts', async () => {
+  expect(refs(await callTool('repodeck_issues', { author: 'me' }))).toEqual([])
+  expect((await callTool('repodeck_issues', { author: 'others' })).matchedCount).toBe(3)
 })
