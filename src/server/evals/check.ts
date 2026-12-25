@@ -5,10 +5,18 @@ import { type EvalCheck, type EvalCriterion, evalCheckSchema } from '../../lib/e
 
 const outputSchema = z.object({ checks: z.array(evalCheckSchema).min(1) })
 
+export class CheckAbortedError extends Error {
+  constructor(description: string) {
+    super(`check "${description}" was interrupted`)
+    this.name = 'CheckAbortedError'
+  }
+}
+
 interface CheckContext {
   taskDir: string
   runFile: string
   workDir: string
+  signal?: AbortSignal
 }
 
 export interface ShellResult {
@@ -85,11 +93,13 @@ const runCommand = (criterion: EvalCriterion, ctx: CheckContext) =>
     cwd: ctx.taskDir,
     env: { EVAL_RUN: ctx.runFile, EVAL_WORKDIR: ctx.workDir },
     timeoutS: criterion.timeout,
+    signal: ctx.signal,
   })
 
 /** Runs one criterion. Throws if the check itself broke: that is no verdict about the agent. */
 export async function runCriterion(criterion: EvalCriterion, ctx: CheckContext): Promise<EvalCheck[]> {
-  const { code, stdout, stderr, timedOut } = await runCommand(criterion, ctx)
+  const { code, stdout, stderr, timedOut, aborted } = await runCommand(criterion, ctx)
+  if (aborted) throw new CheckAbortedError(criterion.description)
   const tail = (stderr.trim() || stdout.trim()).slice(-1500)
   const broken = (why: string) => new Error(`check "${criterion.description}" ${why}${tail ? `\n${tail}` : ''}`)
   if (timedOut) throw broken(`took longer than ${criterion.timeout} s`)

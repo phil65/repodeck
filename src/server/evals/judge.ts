@@ -25,6 +25,7 @@ import {
 } from '../../lib/eval-schema'
 import { type AgentOutcome, type PromptImage, runAgent } from './agent'
 import { ARTIFACTS_DIR } from './digest'
+import { acquireExperimentLock } from './lock'
 import { agentHash, agentLabel, type EvalPlan, hashOf, type LoadedTask, resolveCommand } from './plan'
 import { experimentItems, readItems, type RunItem } from './run'
 
@@ -588,59 +589,64 @@ function nextId(judgments: Judgments): string {
  * superseded (kept, not counted) and judges all runs again.
  */
 export async function runJudging(plan: EvalPlan, options: JudgeRunOptions = {}): Promise<JudgeTaskPlan[]> {
-  const setup = await judgeSetup(plan, options)
-  if (!setup) throw new Error('the experiment has no judge: (docs/evals.md, "Judge")')
-  const tasks = await judgePlan(plan, setup, options)
-  const total = tasks.reduce((n, t) => n + t.todo.length, 0)
-  let index = 0
-  for (const t of tasks) {
-    if (!t.config) continue
-    const judgments = t.judgments
-    if (t.todo.length === 0 && !options.force) {
-      // Nothing to judge, but batches may have gone stale since the scores were saved
-      const scores = fitScores(
-        judgments.batches.filter((b) => t.states.get(b.id) === 'current'),
-        t.config.scale,
-      )
-      if (judgments.batches.length > 0 && JSON.stringify(scores) !== JSON.stringify(judgments.scores)) {
-        judgments.scores = scores
+  const release = await acquireExperimentLock(plan.resultsDir)
+  try {
+    const setup = await judgeSetup(plan, options)
+    if (!setup) throw new Error('the experiment has no judge: (docs/evals.md, "Judge")')
+    const tasks = await judgePlan(plan, setup, options)
+    const total = tasks.reduce((n, t) => n + t.todo.length, 0)
+    let index = 0
+    for (const t of tasks) {
+      if (!t.config) continue
+      const judgments = t.judgments
+      if (t.todo.length === 0 && !options.force) {
+        // Nothing to judge, but batches may have gone stale since the scores were saved
+        const scores = fitScores(
+          judgments.batches.filter((b) => t.states.get(b.id) === 'current'),
+          t.config.scale,
+        )
+        if (judgments.batches.length > 0 && JSON.stringify(scores) !== JSON.stringify(judgments.scores)) {
+          judgments.scores = scores
+          judgments.fitted_at = new Date().toISOString()
+          await writeJudgments(plan, judgments)
+        }
+        continue
+      }
+      if (options.force) {
+        for (const b of judgments.batches) {
+          if (t.states.get(b.id) !== 'superseded') {
+            b.superseded = true
+            t.states.set(b.id, 'superseded')
+          }
+        }
+      }
+      const save = async () => {
+        const current = judgments.batches.filter((b) => t.states.get(b.id) === 'current')
+        judgments.scores = fitScores(current, t.config!.scale)
         judgments.fitted_at = new Date().toISOString()
         await writeJudgments(plan, judgments)
       }
-      continue
-    }
-    if (options.force) {
-      for (const b of judgments.batches) {
-        if (t.states.get(b.id) !== 'superseded') {
-          b.superseded = true
-          t.states.set(b.id, 'superseded')
-        }
-      }
-    }
-    const save = async () => {
-      const current = judgments.batches.filter((b) => t.states.get(b.id) === 'current')
-      judgments.scores = fitScores(current, t.config!.scale)
-      judgments.fitted_at = new Date().toISOString()
-      await writeJudgments(plan, judgments)
-    }
-    // Stale batches stay as they are, marked by their hashes; the scores count current ones only
-    await save()
-    for (const keys of t.todo) {
-      if (options.signal?.aborted) return tasks
-      const id = nextId(judgments)
-      options.onBatchStart?.(t, id, keys, ++index, total)
-      let batch: JudgeBatch
-      try {
-        batch = await judgeBatch({ plan, setup, taskPlan: t, keys, id, signal: options.signal, log: options.log })
-      } catch (err) {
-        if (options.signal?.aborted) return tasks
-        throw err
-      }
-      judgments.batches.push(batch)
-      t.states.set(batch.id, batch.status === 'ok' ? 'current' : 'failed')
+      // Stale batches stay as they are, marked by their hashes; the scores count current ones only
       await save()
-      options.onBatchDone?.(t, batch)
+      for (const keys of t.todo) {
+        if (options.signal?.aborted) return tasks
+        const id = nextId(judgments)
+        options.onBatchStart?.(t, id, keys, ++index, total)
+        let batch: JudgeBatch
+        try {
+          batch = await judgeBatch({ plan, setup, taskPlan: t, keys, id, signal: options.signal, log: options.log })
+        } catch (err) {
+          if (options.signal?.aborted) return tasks
+          throw err
+        }
+        judgments.batches.push(batch)
+        t.states.set(batch.id, batch.status === 'ok' ? 'current' : 'failed')
+        await save()
+        options.onBatchDone?.(t, batch)
+      }
     }
+    return tasks
+  } finally {
+    await release()
   }
-  return tasks
 }

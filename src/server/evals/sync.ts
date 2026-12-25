@@ -20,6 +20,7 @@ import { getCacheDir } from '../config'
 import { computeExperimentResults, experimentFiles, listEvalExperiments, runJudgmentsIn } from '../eval-results'
 import { listLocalRepoPaths } from '../workspaces'
 import { ARTIFACTS_DIR, readFullRun } from './digest'
+import { acquirePidLock } from './lock'
 
 /**
  * `eval sync` (docs/evals.md, "Remote"): copies what the read-only Evals tab of a server needs into
@@ -471,26 +472,11 @@ export async function syncExperiments(
  * One sync at a time per staging folder (a job's `--sync` and a sync in a terminal): a lock file
  * with the pid; one of a process that is gone is taken over.
  */
-async function lockStaging(staging: string): Promise<() => Promise<void>> {
-  const lock = `${staging}.lock`
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await fs.writeFile(lock, String(process.pid), { flag: 'wx' })
-      return () => fs.rm(lock, { force: true })
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-      const pid = Number((await fs.readFile(lock, 'utf8').catch(() => '')).trim())
-      let alive: boolean
-      try {
-        alive = Number.isInteger(pid) && pid > 0 && process.kill(pid, 0)
-      } catch (e) {
-        alive = (e as NodeJS.ErrnoException).code === 'EPERM'
-      }
-      if (alive) throw new Error(`another eval sync is running (pid ${pid}); try again when it is done`, { cause: err })
-      await fs.rm(lock, { force: true })
-    }
-  }
-  throw new Error(`can't take the sync lock ${lock}`)
+function lockStaging(staging: string): Promise<() => Promise<void>> {
+  return acquirePidLock(
+    `${staging}.lock`,
+    (pid) => `another eval sync is running (pid ${pid}); try again when it is done`,
+  )
 }
 
 async function send(

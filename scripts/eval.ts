@@ -48,6 +48,7 @@ import {
   type VerdictRun,
 } from '../src/lib/eval-stats'
 import { keepDays } from '../src/server/evals/digest'
+import { acquireExperimentLock } from '../src/server/evals/lock'
 import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from '../src/server/evals/plan'
 import { fitScores, judgePlan, judgeSetup, type JudgeTaskPlan, runJudging } from '../src/server/evals/judge'
 import { describeArtifacts, makeArtifacts } from '../src/server/evals/post-run'
@@ -382,10 +383,17 @@ async function compact(plan: EvalPlan, olderThan: number, dryRun: boolean) {
     console.log(`\n${candidates.length} runs${age} would keep only their digest, ${formatBytes(bytes)} freed`)
     return
   }
-  const { freed, failed } = await compactRuns(candidates)
-  const done = candidates.length - failed.length
-  console.log(`\n${done} runs compacted, ${formatBytes(freed)} freed: they count as before, but can't be graded again`)
-  for (const f of failed) console.log(`  not compacted: ${f}`)
+  const release = await acquireExperimentLock(plan.resultsDir)
+  try {
+    const { freed, failed } = await compactRuns(candidates)
+    const done = candidates.length - failed.length
+    console.log(
+      `\n${done} runs compacted, ${formatBytes(freed)} freed: they count as before, but can't be graded again`,
+    )
+    for (const f of failed) console.log(`  not compacted: ${f}`)
+  } finally {
+    await release()
+  }
 }
 
 /**
@@ -396,42 +404,58 @@ async function compact(plan: EvalPlan, olderThan: number, dryRun: boolean) {
 async function autoCompact(plan: EvalPlan) {
   const days = keepDays()
   if (days === 0) return
-  const candidates = await compactCandidates(plan, days)
-  if (candidates.length === 0) return
-  const { freed, failed } = await compactRuns(candidates)
-  console.log(
-    `compacted ${candidates.length - failed.length} runs older than ${days} days (${formatBytes(freed)} freed; REPODECK_EVAL_KEEP_DAYS=0 keeps them whole)`,
-  )
-  for (const f of failed) console.log(`  not compacted: ${f}`)
+  let release: () => Promise<void>
+  try {
+    release = await acquireExperimentLock(plan.resultsDir)
+  } catch {
+    // Skip opportunistic auto-compaction while another process owns the experiment lock
+    return
+  }
+  try {
+    const candidates = await compactCandidates(plan, days)
+    if (candidates.length === 0) return
+    const { freed, failed } = await compactRuns(candidates)
+    console.log(
+      `compacted ${candidates.length - failed.length} runs older than ${days} days (${formatBytes(freed)} freed; REPODECK_EVAL_KEEP_DAYS=0 keeps them whole)`,
+    )
+    for (const f of failed) console.log(`  not compacted: ${f}`)
+  } finally {
+    await release()
+  }
 }
 
 /** `artifacts`: post_run for graded runs that still have their run file and no artifacts (`force`: all). */
 async function artifacts(plan: EvalPlan, options: { taskId?: string; force: boolean; dryRun: boolean }) {
-  const sel = await artifactSelection(plan, options)
-  for (const id of sel.withoutHooks) console.log(`task ${id} has no post_run`)
-  if (sel.compacted) console.log(`${sel.compacted} compacted runs skipped: their run file is gone, post_run needs it`)
-  if (sel.done)
-    console.log(`${sel.done} runs have artifacts already${options.force ? '' : ' (--force makes them again)'}`)
-  if (sel.todo.length === 0) {
-    console.log('no run to make artifacts for')
-    return
-  }
-  const interrupt = new AbortController()
-  process.once('SIGINT', () => {
-    console.log('\nstopping ...')
-    interrupt.abort()
-  })
-  for (const planned of sel.todo) {
-    if (interrupt.signal.aborted) break
-    if (options.dryRun) {
-      console.log(`would make  ${label(planned)}`)
-      continue
+  const release = options.dryRun ? null : await acquireExperimentLock(plan.resultsDir)
+  try {
+    const sel = await artifactSelection(plan, options)
+    for (const id of sel.withoutHooks) console.log(`task ${id} has no post_run`)
+    if (sel.compacted) console.log(`${sel.compacted} compacted runs skipped: their run file is gone, post_run needs it`)
+    if (sel.done)
+      console.log(`${sel.done} runs have artifacts already${options.force ? '' : ' (--force makes them again)'}`)
+    if (sel.todo.length === 0) {
+      console.log('no run to make artifacts for')
+      return
     }
-    console.log(label(planned))
-    const outcome = await makeArtifacts(planned, interrupt.signal)
-    if (outcome) for (const line of describeArtifacts(outcome)) console.log(line)
+    const interrupt = new AbortController()
+    process.once('SIGINT', () => {
+      console.log('\nstopping ...')
+      interrupt.abort()
+    })
+    for (const planned of sel.todo) {
+      if (interrupt.signal.aborted) break
+      if (options.dryRun) {
+        console.log(`would make  ${label(planned)}`)
+        continue
+      }
+      console.log(label(planned))
+      const outcome = await makeArtifacts(planned, interrupt.signal)
+      if (outcome) for (const line of describeArtifacts(outcome)) console.log(line)
+    }
+    if (options.dryRun) console.log(`\n${sel.todo.length} runs would get artifacts`)
+  } finally {
+    if (release) await release()
   }
-  if (options.dryRun) console.log(`\n${sel.todo.length} runs would get artifacts`)
 }
 
 /** `sync`: the experiments (all of the workspace without files) to the server, or what would go. */

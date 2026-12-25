@@ -13,9 +13,10 @@ import {
   type VerdictRun,
 } from '../../lib/eval-stats'
 import { type AgentOutcome, runAgent } from './agent'
-import { runCriterion } from './check'
+import { CheckAbortedError, runCriterion } from './check'
 import { startDelegation, totalsWithDelegates } from './delegation'
 import { compactableBytes, compactRun, makeDigest, readDigest, readFullRun, RUN_FILE, writeDigest } from './digest'
+import { acquireExperimentLock } from './lock'
 import { type ProbedServer, probeMcpServer } from './mcp-probe'
 import { type EvalPlan, maxRepeats, type PlannedRun } from './plan'
 import { hasArtifacts, makeArtifacts, type PostRunOutcome } from './post-run'
@@ -52,7 +53,7 @@ export function runState(planned: PlannedRun, run: RunRecord | null): RunState {
   return run.check_hash === planned.task.checkHash || run.compacted_at ? 'done' : 'grade'
 }
 
-async function grade(planned: PlannedRun, run: EvalRun): Promise<EvalRun> {
+async function grade(planned: PlannedRun, run: EvalRun, signal?: AbortSignal): Promise<EvalRun> {
   const graded: EvalRun = { ...run, check_hash: planned.task.checkHash, checks: [], status: 'ungraded' }
   delete graded.error
   await writeRun(planned.dir, graded)
@@ -60,13 +61,19 @@ async function grade(planned: PlannedRun, run: EvalRun): Promise<EvalRun> {
     taskDir: planned.task.dir,
     runFile: path.join(planned.dir, RUN_FILE),
     workDir: path.join(planned.dir, WORK_DIR),
+    signal,
   }
   try {
     for (const criterion of planned.task.task.success_criteria) {
+      if (signal?.aborted) return graded
       graded.checks.push(...(await runCriterion(criterion, ctx)))
     }
     graded.status = graded.checks.every((c) => c.pass) ? 'passed' : 'failed'
   } catch (err) {
+    if (err instanceof CheckAbortedError || signal?.aborted) {
+      // Leave ungraded so the next `eval run` grades it without re-running the agent.
+      return graded
+    }
     graded.status = 'error'
     graded.error = err instanceof Error ? err.message : String(err)
   }
@@ -123,7 +130,8 @@ async function execute(
   const serverName = plan.experiment.server_name
   let delegation: Awaited<ReturnType<typeof startDelegation>> | undefined
   try {
-    if (task.task.start) await fs.cp(path.join(task.dir, task.task.start), workDir, { recursive: true })
+    if (task.task.start)
+      await fs.cp(path.join(task.dir, task.task.start), workDir, { recursive: true, verbatimSymlinks: true })
     let turn = 0
     const limits = delegationLimits(task.task)
     if (limits) {
@@ -164,10 +172,10 @@ async function execute(
       delegates = await close()
       outcome = { ...outcome, ...totalsWithDelegates(outcome, delegates) }
     }
-    await fs.cp(workDir, path.join(planned.dir, WORK_DIR), { recursive: true })
+    await fs.cp(workDir, path.join(planned.dir, WORK_DIR), { recursive: true, verbatimSymlinks: true })
     const run: EvalRun = { ...record(outcome), ...(delegates ? { delegates } : {}) }
     await writeRun(planned.dir, run)
-    return run.status === 'error' ? run : await grade(planned, run)
+    return run.status === 'error' || signal?.aborted ? run : await grade(planned, run, signal)
   } finally {
     // Something threw before the performer was done: its subagents end too
     if (delegation) await delegation.close().catch(() => {})
@@ -286,83 +294,94 @@ export interface RunOptions {
  * paired by repeat. Each run is tried once per call: a broken one blocks its cell until the next.
  */
 export async function runExperiment(plan: EvalPlan, options: RunOptions = {}): Promise<void> {
-  const items = await readItems(plan)
-  if (options.regrade) {
-    let compacted = 0
-    for (const item of items) {
-      if (item.state !== 'done') continue
-      if (item.run?.compacted_at) compacted++
-      else item.state = 'grade'
-    }
-    if (compacted) {
-      options.onNote?.(`--regrade skips ${compacted} compacted runs: their run files are gone, they keep their verdict`)
-    }
-  }
-  const changed = items.filter((t) => t.state === 'changed')
-  if (changed.length > 0) {
-    throw new Error(
-      `${changed.length} finished runs were made with another prompt, limit, server or agent. Give the experiment a new experiment_id, or move ${plan.resultsDir} away`,
-    )
-  }
-  const probes = new Map<string, ProbedServer | Error>()
-  const tried = new Set<RunItem>()
-  const doItem = async (item: RunItem) => {
-    tried.add(item)
-    const { planned, state, run } = item
-    options.onStart?.(planned, state)
-    let result: EvalRun
-    if (state === 'grade' && run) {
-      const full = await readFullRun(planned.dir)
-      if (!full) {
-        // Compacted in the meantime: nothing to grade, it keeps its verdict
-        options.onNote?.(`${planned.dir}: compacted, can't be graded again`)
-        item.run = await readDigest(planned.dir)
-        item.state = runState(planned, item.run)
-        return
-      }
-      result = await grade(planned, full)
-    } else {
-      const { server } = planned
-      let probed = probes.get(server.id)
-      if (!probed) {
-        probed = await probeMcpServer(server, os.tmpdir(), options.signal).catch((err: Error) => err)
-        probes.set(server.id, probed)
-      }
-      if (options.signal?.aborted) return
-      result = await execute(plan, planned, probed, options.signal)
-    }
-    item.run = makeDigest(result)
-    item.state = runState(planned, item.run)
-    options.onDone?.(planned, result)
-    // Artifacts of a graded run: a new run always, a graded-again one only if it has none
-    if ((result.status === 'passed' || result.status === 'failed') && !options.signal?.aborted) {
-      if (state === 'grade' && (await hasArtifacts(planned.dir))) return
-      const outcome = await makeArtifacts(planned, options.signal)
-      if (outcome) options.onArtifacts?.(planned, outcome)
-    }
-  }
-
-  const adaptive = maxRepeats(plan.experiment) > plan.experiment.repeats && plan.experiment.servers.length > 1
-  for (;;) {
-    // What the experiment has now: the first repeats, started rounds, and grading
-    for (const item of experimentItems(plan, items)) {
-      if (options.signal?.aborted) return
-      if (item.state !== 'done' && !tried.has(item)) await doItem(item)
-    }
-    if (!adaptive || options.signal?.aborted) return
-    const decisions = adaptiveDecisions(plan, items)
-    options.onRound?.(decisions)
-    const adding = decisions.filter((d) => d.add)
-    if (adding.length === 0) return
-    for (const d of adding) {
+  const release = await acquireExperimentLock(plan.resultsDir)
+  try {
+    const items = await readItems(plan)
+    if (options.regrade) {
+      let compacted = 0
       for (const item of items) {
+        if (item.state !== 'done') continue
+        if (item.run?.compacted_at) compacted++
+        else item.state = 'grade'
+      }
+      if (compacted) {
+        options.onNote?.(
+          `--regrade skips ${compacted} compacted runs: their run files are gone, they keep their verdict`,
+        )
+      }
+    }
+    const changed = items.filter((t) => t.state === 'changed')
+    if (changed.length > 0) {
+      throw new Error(
+        `${changed.length} finished runs were made with another prompt, limit, server or agent. Give the experiment a new experiment_id, or move ${plan.resultsDir} away`,
+      )
+    }
+    const probes = new Map<string, ProbedServer | Error>()
+    const tried = new Set<RunItem>()
+    const doItem = async (item: RunItem) => {
+      tried.add(item)
+      const { planned, state, run } = item
+      options.onStart?.(planned, state)
+      let result: EvalRun
+      if (state === 'grade' && run) {
+        const full = await readFullRun(planned.dir)
+        if (!full) {
+          // Compacted in the meantime: nothing to grade, it keeps its verdict
+          options.onNote?.(`${planned.dir}: compacted, can't be graded again`)
+          item.run = await readDigest(planned.dir)
+          item.state = runState(planned, item.run)
+          return
+        }
+        result = await grade(planned, full, options.signal)
+      } else {
+        const { server } = planned
+        let probed = probes.get(server.id)
+        if (!probed) {
+          probed = await probeMcpServer(server, os.tmpdir(), options.signal).catch((err: Error) => err)
+          probes.set(server.id, probed)
+        }
         if (options.signal?.aborted) return
-        const { planned } = item
-        if (planned.repeat === d.repeats + 1 && itemCell(item) === cellKey(d.taskId, d.variantId) && !tried.has(item)) {
-          await doItem(item)
+        result = await execute(plan, planned, probed, options.signal)
+      }
+      item.run = makeDigest(result)
+      item.state = runState(planned, item.run)
+      options.onDone?.(planned, result)
+      // Artifacts of a graded run: a new run always, a graded-again one only if it has none
+      if ((result.status === 'passed' || result.status === 'failed') && !options.signal?.aborted) {
+        if (state === 'grade' && (await hasArtifacts(planned.dir))) return
+        const outcome = await makeArtifacts(planned, options.signal)
+        if (outcome) options.onArtifacts?.(planned, outcome)
+      }
+    }
+
+    const adaptive = maxRepeats(plan.experiment) > plan.experiment.repeats && plan.experiment.servers.length > 1
+    for (;;) {
+      // What the experiment has now: the first repeats, started rounds, and grading
+      for (const item of experimentItems(plan, items)) {
+        if (options.signal?.aborted) return
+        if (item.state !== 'done' && !tried.has(item)) await doItem(item)
+      }
+      if (!adaptive || options.signal?.aborted) return
+      const decisions = adaptiveDecisions(plan, items)
+      options.onRound?.(decisions)
+      const adding = decisions.filter((d) => d.add)
+      if (adding.length === 0) return
+      for (const d of adding) {
+        for (const item of items) {
+          if (options.signal?.aborted) return
+          const { planned } = item
+          if (
+            planned.repeat === d.repeats + 1 &&
+            itemCell(item) === cellKey(d.taskId, d.variantId) &&
+            !tried.has(item)
+          ) {
+            await doItem(item)
+          }
         }
       }
     }
+  } finally {
+    await release()
   }
 }
 
