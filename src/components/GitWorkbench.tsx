@@ -102,7 +102,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
   const [stashMessage, setStashMessage] = useState('')
   const [stashIncludeUntracked, setStashIncludeUntracked] = useState(false)
   const [confirmStashAction, setConfirmStashAction] = useState<{
-    ref: string
+    oid: string
     action: 'pop' | 'drop'
   } | null>(null)
 
@@ -361,6 +361,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
       applyGitHunkFn({
         data: {
           repoKey: activeRepoKey!,
+          filePath: diffQuery.data?.path ?? '',
           patchHeader: diffQuery.data?.patchHeader ?? [],
           hunkRawLines: vars.hunk.rawLines,
           action: vars.action,
@@ -411,7 +412,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
   })
 
   const applyStashMutation = useMutation({
-    mutationFn: (vars: { stashRef: string; action: 'apply' | 'pop' | 'drop' }) =>
+    mutationFn: (vars: { stashRef: string; oid: string; action: 'apply' | 'pop' | 'drop' }) =>
       applyGitStashFn({ data: { repoKey: activeRepoKey!, ...vars } }),
     onSuccess: (res, vars) => {
       recordOutput(res)
@@ -1357,8 +1358,8 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                 ) : (
                   (stashesQuery.data ?? []).map((st) => {
                     const isSelected = activeStashRef === st.ref
-                    const isConfirmingPop = confirmStashAction?.ref === st.ref && confirmStashAction.action === 'pop'
-                    const isConfirmingDrop = confirmStashAction?.ref === st.ref && confirmStashAction.action === 'drop'
+                    const isConfirmingPop = confirmStashAction?.oid === st.oid && confirmStashAction.action === 'pop'
+                    const isConfirmingDrop = confirmStashAction?.oid === st.oid && confirmStashAction.action === 'drop'
                     return (
                       <div
                         key={st.ref}
@@ -1384,7 +1385,9 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                           <button
                             type="button"
                             disabled={applyStashMutation.isPending}
-                            onClick={() => applyStashMutation.mutate({ stashRef: st.ref, action: 'apply' })}
+                            onClick={() =>
+                              applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'apply' })
+                            }
                             className="rounded border border-emerald-500/30 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
                             title="Apply stash without removing it from stack"
                           >
@@ -1396,7 +1399,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                                 type="button"
                                 onClick={() => {
                                   setConfirmStashAction(null)
-                                  applyStashMutation.mutate({ stashRef: st.ref, action: 'pop' })
+                                  applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'pop' })
                                 }}
                                 className="font-semibold text-amber-200 hover:underline"
                               >
@@ -1414,7 +1417,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                             <button
                               type="button"
                               disabled={applyStashMutation.isPending}
-                              onClick={() => setConfirmStashAction({ ref: st.ref, action: 'pop' })}
+                              onClick={() => setConfirmStashAction({ oid: st.oid, action: 'pop' })}
                               className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10 disabled:opacity-50"
                             >
                               Pop
@@ -1426,7 +1429,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                                 type="button"
                                 onClick={() => {
                                   setConfirmStashAction(null)
-                                  applyStashMutation.mutate({ stashRef: st.ref, action: 'drop' })
+                                  applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'drop' })
                                 }}
                                 className="font-semibold text-rose-200 hover:underline"
                               >
@@ -1444,7 +1447,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                             <button
                               type="button"
                               disabled={applyStashMutation.isPending}
-                              onClick={() => setConfirmStashAction({ ref: st.ref, action: 'drop' })}
+                              onClick={() => setConfirmStashAction({ oid: st.oid, action: 'drop' })}
                               className="ml-auto rounded p-0.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-50"
                               title="Drop this stash permanently"
                             >
