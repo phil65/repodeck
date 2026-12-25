@@ -220,7 +220,7 @@ export function RepoTable({
           }
           const unchecked = summary.unchecked.length > 0 && (
             <span
-              title={`Registry lookup failed for ${summary.unchecked.map((u) => u.name).join(', ')}`}
+              title={`Not checked: ${summary.unchecked.map((u) => `${u.name} (${u.error})`).join(', ')}`}
               className="text-amber-300"
             >
               {summary.unchecked.length}?
