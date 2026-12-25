@@ -690,7 +690,7 @@ async function runWatchCheck(
         ahead_by?: number
         html_url?: string
         commits?: Array<{ sha: string; commit?: { message?: string } }>
-        files?: Array<{ filename: string }>
+        files?: Array<{ filename: string; status?: string; previous_filename?: string }>
       }>(
         `/repos/${item.repo}/compare/${encodeURIComponent(pinned)}...${encodeURIComponent(branch)}`,
         `watch_gh_cmp_${item.repo}_${pinned.slice(0, 10)}_${branch}`,
@@ -711,9 +711,11 @@ async function runWatchCheck(
         }
       }
       if (item.paths && item.paths.length > 0 && compare.files) {
-        const touched = compare.files.filter((f) =>
-          item.paths!.some((p) => f.filename === p || f.filename.startsWith(`${p.replace(/\/$/, '')}/`)),
-        )
+        const isWatched = (file: string) =>
+          item.paths!.some((p) => file === p || file.startsWith(`${p.replace(/\/$/, '')}/`))
+        const oldName = (f: { status?: string; previous_filename?: string }) =>
+          f.status === 'renamed' ? f.previous_filename : undefined
+        const touched = compare.files.filter((f) => isWatched(f.filename) || isWatched(oldName(f) ?? ''))
         if (touched.length === 0 && compare.files.length < 300) {
           return {
             ...base,
@@ -731,7 +733,7 @@ async function runWatchCheck(
           status: 'drifted',
           latest: latestSha,
           summary: `${touched.length} watched file(s) changed across ${ahead} commits`,
-          details: touched.slice(0, 10).map((f) => f.filename),
+          details: touched.slice(0, 10).map((f) => (oldName(f) ? `${oldName(f)} → ${f.filename}` : f.filename)),
         }
       }
       return {

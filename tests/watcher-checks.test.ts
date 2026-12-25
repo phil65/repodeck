@@ -271,3 +271,26 @@ test('the local clone of a Copier template only counts when GitHub fails', async
     'GitHub check failed (HTTP 503); last known: Template behind: v2.10.0 → v2.11.0',
   )
 })
+
+test('a watched file that was renamed upstream is a change', async () => {
+  const commits = (paths: string) =>
+    `type = "github-commits"\nrepo = "up/x"\npin = "aaaaaaa"\nbranch = "main"\npaths = ["${paths}"]`
+  await declare({ file: commits('docs/spec.md'), folder: commits('schema/'), other: commits('src') })
+  answerWith(() =>
+    Response.json({
+      ahead_by: 2,
+      commits: [{ sha: 'b'.repeat(40) }],
+      files: [
+        { filename: 'docs/protocol.md', status: 'renamed', previous_filename: 'docs/spec.md' },
+        { filename: 'v2/a.json', status: 'renamed', previous_filename: 'schema/a.json' },
+        { filename: 'lib/copy.ts', status: 'copied', previous_filename: 'src/a.ts' },
+      ],
+    }),
+  )
+  const { watchers } = await collectWatchersSnapshot({ force: true })
+  expect(Object.fromEntries(watchers.map((w) => [w.name, [w.status, w.details]]))).toEqual({
+    file: ['drifted', ['docs/spec.md → docs/protocol.md']],
+    folder: ['drifted', ['schema/a.json → v2/a.json']],
+    other: ['ok', undefined],
+  })
+})
