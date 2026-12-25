@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { z } from 'zod'
+import { onCommandEnd } from '../command-output'
 import { killGroup } from './kill-group'
 import { type EvalCheck, type EvalCriterion, evalCheckSchema } from '../../lib/eval-schema'
 
@@ -73,7 +74,9 @@ export function runShell(
       done()
       reject(err)
     })
-    child.on('close', (code) => {
+    // The time limit is for the command, not for the rest of its output
+    child.on('exit', () => clearTimeout(timer))
+    onCommandEnd(child, (code) => {
       done()
       resolve({ code, stdout, stderr, timedOut, aborted })
     })

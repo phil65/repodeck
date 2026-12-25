@@ -7,6 +7,7 @@ import { parse as parseToml } from 'smol-toml'
 import { repodeckManifestSchema } from '../lib/manifest-schema'
 import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
+import { onCommandEnd } from './command-output'
 import { getCacheDir, getWorkspaceRoot } from './config'
 import { getGithubToken } from './github'
 import { withFileLock } from './json-store'
@@ -1022,18 +1023,17 @@ function runShellCommandInProcessGroup(
       }
     }
 
-    let sigkillTimer: ReturnType<typeof setTimeout> | null = null
     const timer = setTimeout(() => {
       timedOut = true
       killGroup('SIGTERM')
-      sigkillTimer = setTimeout(() => killGroup('SIGKILL'), 2000)
+      // Not only while the shell is there: what it started can ignore SIGTERM
+      setTimeout(() => killGroup('SIGKILL'), 2000)
     }, timeoutMs)
 
     const finish = (code: number) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (sigkillTimer) clearTimeout(sigkillTimer)
       const trimmed = out.trim()
       const suffix = timedOut ? `\n[Timed out after ${Math.round(timeoutMs / 1000)}s — terminated process group]` : ''
       resolve({
@@ -1047,9 +1047,9 @@ function runShellCommandInProcessGroup(
       out += `\n${err.message}`
       finish(1)
     })
-    child.on('close', (code) => {
-      finish(code ?? 1)
-    })
+    // The time limit is for the command, not for the rest of its output
+    child.on('exit', () => clearTimeout(timer))
+    onCommandEnd(child, (code) => finish(code ?? 1))
   })
 }
 

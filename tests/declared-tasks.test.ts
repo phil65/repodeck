@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { TaskRunRecord } from '../src/lib/manifest-schema'
 import { newerTaskRun } from '../src/lib/utils'
 import { saveAccounts } from '../src/server/accounts'
+import { runShell } from '../src/server/evals/check'
 import { executeDeclaredTask } from '../src/server/watchers'
 
 const KEYS = ['REPODECK_CACHE_DIR', 'REPODECK_ROOT', 'REPODECK_MIRROR', 'PATH']
@@ -75,4 +76,22 @@ test('the later result of a task counts', () => {
   expect(newerTaskRun(newer, older)).toBe(newer)
   expect(newerTaskRun(undefined, older)).toBe(older)
   expect(newerTaskRun(undefined, null)).toBeNull()
+})
+
+/** A command that leaves a process behind which has its output open for longer than any time limit here. */
+const LEAVES_PROCESS = 'sleep 300 & echo $! > pid; echo done'
+
+const endLeftover = async (dir: string) => process.kill(Number(await fs.readFile(path.join(dir, 'pid'), 'utf8')))
+
+test('a task ends with its command, also when it leaves a process behind', async () => {
+  await declare(LEAVES_PROCESS)
+  const result = await run()
+  await endLeftover(repo)
+  expect(result).toMatchObject({ ok: true, exitCode: 0, output: 'done' })
+})
+
+test('a check of the evals ends with its command, also when it leaves a process behind', async () => {
+  const result = await runShell(LEAVES_PROCESS, { cwd: tmp, env: {}, timeoutS: 20 })
+  await endLeftover(tmp).catch(() => {})
+  expect(result).toMatchObject({ code: 0, stdout: 'done\n', timedOut: false })
 })
