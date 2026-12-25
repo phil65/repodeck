@@ -52,6 +52,7 @@ import {
   isUrlElicitation,
   observeElicitationComplete,
 } from '../lib/acp-elicitation'
+import { canSendAcpFollowUp, isAcpAgentRefusalError, shouldPersistAcpTurnResult } from '../lib/acp-run-guards'
 import { highlightCodeBlock } from '../lib/diff-highlight'
 import { cn, formatRelativeTime } from '../lib/utils'
 import type {
@@ -745,10 +746,19 @@ function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRu
       if (acp.store.getSnapshot().status === 'ready' && (run.status === 'running' || run.status === 'waiting')) {
         persistRunIdle()
       }
-    } catch {
-      // Failure is captured on `acp.error` / `acp.status === 'error'`.
+    } catch (err) {
+      if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
+      if ((run.status === 'running' || run.status === 'waiting') && isAcpAgentRefusalError(err)) {
+        void updateAgentRunFn({
+          data: {
+            id: run.id,
+            status: 'failed',
+            error: err.message,
+          },
+        }).then(() => queryClient.invalidateQueries({ queryKey: ['agent-runs'] }))
+      }
     }
-  }, [runner, run.id, run.status, run.acpSessionId, acp, persistRunIdle])
+  }, [runner, run.id, run.status, run.acpSessionId, acp, persistRunIdle, queryClient])
 
   // Sync persisted run status when a resumed in-flight turn finishes (`streaming` -> `ready`).
   useEffect(() => {
@@ -783,9 +793,31 @@ function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRu
     [acp.configOptions],
   )
 
+  const canSendFollowUp = canSendAcpFollowUp({
+    acpStatus: acp.status,
+    runStatus: run.status,
+    promptDelivery: acp.promptDelivery,
+  })
+  const canSteerFollowUp = canSendAcpFollowUp({
+    acpStatus: acp.status,
+    runStatus: run.status,
+    promptDelivery: acp.promptDelivery,
+    requestedDelivery: 'steer',
+  })
+
   const handleSendFollowUp = async (delivery?: 'steer' | 'queue') => {
     const text = followUp.trim()
     if (!text) return
+    if (
+      !canSendAcpFollowUp({
+        acpStatus: acp.status,
+        runStatus: run.status,
+        promptDelivery: acp.promptDelivery,
+        requestedDelivery: delivery,
+      })
+    ) {
+      return
+    }
     setFollowUp('')
     try {
       cancelledByUserRef.current = false
@@ -794,6 +826,7 @@ function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRu
       await acp.store.send(text, delivery ? { delivery } : undefined)
       if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
       const snap = acp.store.getSnapshot()
+      if (!shouldPersistAcpTurnResult(snap.status)) return
       const lastAssistant = [...snap.messages].reverse().find((m) => m.role === 'assistant')
       const finalStatus = deriveAcpTurnStatus(lastAssistant?.stopReason, snap.error, cancelledByUserRef.current)
       cancelledByUserRef.current = false
@@ -808,6 +841,8 @@ function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRu
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
     } catch (err) {
       if (acp.store.isDisposed || mountedRunIdRef.current !== run.id) return
+      const snap = acp.store.getSnapshot()
+      if (!shouldPersistAcpTurnResult(snap.status)) return
       const msg = err instanceof Error ? err.message : String(err)
       await updateAgentRunFn({
         data: {
@@ -1133,7 +1168,9 @@ function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRu
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
-                void handleSendFollowUp()
+                if (canSendFollowUp && followUp.trim()) {
+                  void handleSendFollowUp()
+                }
               }
             }}
             placeholder={
@@ -1145,7 +1182,7 @@ function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRu
             <button
               type="button"
               onClick={() => void handleSendFollowUp('steer')}
-              disabled={!followUp.trim()}
+              disabled={!followUp.trim() || !canSteerFollowUp}
               className="rounded-lg bg-amber-500/25 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/35 disabled:opacity-40"
             >
               Steer
@@ -1154,7 +1191,7 @@ function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRu
           <button
             type="button"
             onClick={() => void handleSendFollowUp(isBusy ? 'queue' : undefined)}
-            disabled={!followUp.trim() || (isBusy && acp.promptDelivery.length === 0)}
+            disabled={!followUp.trim() || !canSendFollowUp}
             className="inline-flex items-center gap-1 rounded-lg bg-sky-500/25 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/35 disabled:opacity-40"
           >
             <Send className="h-3.5 w-3.5" />
@@ -1173,6 +1210,7 @@ function AcpRunSessionView({ run, runner }: { run: AgentRunRecord; runner: AcpRu
 function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
   const queryClient = useQueryClient()
   const [followUp, setFollowUp] = useState('')
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const shouldPoll = run.status === 'starting' || run.status === 'running' || run.status === 'waiting'
 
@@ -1184,19 +1222,23 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
 
   const sendMutation = useMutation({
     mutationFn: (message: string) => sendT3FollowUpFn({ data: { runId: run.id, message } }),
+    onMutate: () => setActionError(null),
     onSuccess: () => {
       setFollowUp('')
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
       queryClient.invalidateQueries({ queryKey: ['t3-run-poll', run.id] })
     },
+    onError: (err) => setActionError(err instanceof Error ? err.message : String(err)),
   })
 
   const stopMutation = useMutation({
     mutationFn: (force: boolean) => interruptT3RunFn({ data: { runId: run.id, force } }),
+    onMutate: () => setActionError(null),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
       queryClient.invalidateQueries({ queryKey: ['t3-run-poll', run.id] })
     },
+    onError: (err) => setActionError(err instanceof Error ? err.message : String(err)),
   })
 
   const respondQuestionMutation = useMutation({
@@ -1204,10 +1246,12 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
       respondT3QuestionFn({
         data: { runId: run.id, requestId: vars.requestId, answers: vars.answers },
       }),
+    onMutate: () => setActionError(null),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
       queryClient.invalidateQueries({ queryKey: ['t3-run-poll', run.id] })
     },
+    onError: (err) => setActionError(err instanceof Error ? err.message : String(err)),
   })
 
   const data = pollQuery.data
@@ -1355,13 +1399,18 @@ function T3RunMonitorView({ run }: { run: AgentRunRecord }) {
 
       {/* Follow-up box */}
       <div className="border-t border-white/8 bg-[#111622] px-4 py-3">
+        {actionError && (
+          <div className="mb-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300">
+            {actionError}
+          </div>
+        )}
         <div className="flex gap-2">
           <input
             type="text"
             value={followUp}
             onChange={(e) => setFollowUp(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && followUp.trim()) {
+              if (e.key === 'Enter' && !e.shiftKey && followUp.trim() && !sendMutation.isPending) {
                 e.preventDefault()
                 sendMutation.mutate(followUp.trim())
               }

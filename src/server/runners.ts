@@ -105,6 +105,15 @@ export async function loadStoredRunners(): Promise<StoredRunner[]> {
   }
 }
 
+export async function countSkippedRunners(): Promise<number> {
+  try {
+    const res = await readValidatedListStore(getRunnersJsonPath(), 'runners', storedRunnerSchema)
+    return res.droppedCount
+  } catch {
+    return 0
+  }
+}
+
 export async function saveStoredRunners(runners: StoredRunner[]): Promise<void> {
   await atomicWriteJson(getRunnersJsonPath(), { runners }, { mode: 0o600 })
 }
