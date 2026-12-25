@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { saveAccounts } from '../src/server/accounts'
+import { versionOrder } from '../src/lib/versions'
 import { collectWatchersSnapshot } from '../src/server/watchers'
 
 const KEYS = ['REPODECK_CACHE_DIR', 'REPODECK_ROOT', 'GITHUB_TOKEN']
@@ -144,4 +145,55 @@ test('a date that does not exist is a manifest error', async () => {
   await declare({ api: 'type = "manual"\nlast_checked = "2026-13-01"' })
   const snap = await collectWatchersSnapshot({ force: true })
   expect(snap.manifestErrors.map((e) => e.message)).toEqual(['watch.0.last_checked: Use a date as YYYY-MM-DD'])
+})
+
+test('a pin that is newer, or the same version written differently, is no drift', async () => {
+  const schema = '\uFEFF{ "b": 1 }\n'
+  await fs.writeFile(path.join(repo, 'schema.json'), schema)
+  const pkg = (type: string, pin: string) => `type = "${type}"\npackage = "x"\npin = "${pin}"`
+  const gh = (type: string, pin: string) => `type = "github-${type}"\nrepo = "up/x"\nprefix = "v"\npin = "${pin}"`
+  await declare({
+    npmBehind: pkg('npm', '2.8.0'),
+    npmBeta: pkg('npm', '3.0.0-beta.2'),
+    npmSame: pkg('npm', 'v2.9.0'),
+    npmRange: pkg('npm', '^2.9.0'),
+    pypiSame: pkg('pypi', '2.9'),
+    crateAhead: pkg('crate', '2.10.0'),
+    releaseAhead: gh('release', 'v3.0.0-beta.1'),
+    releaseFixForOldLine: gh('release', 'v2.8.0'),
+    tagNoPrefix: gh('tag', '2.9.0'),
+    tagBehind: gh('tag', '2.8.0'),
+    schema: 'type = "http-schema"\nurl = "https://up.test/schema.json"\npin_file = "schema.json"',
+  })
+  const result = await check((url) => {
+    if (url.pathname.endsWith('/releases')) return page(url, [release('v1.9.9'), release('v2.9.0')])
+    if (url.pathname.endsWith('/tags')) return page(url, [{ name: 'v2.9.0' }, { name: 'v2.8.0' }])
+    if (url.hostname === 'pypi.org') return Response.json({ info: { version: '2.9.0' } })
+    if (url.hostname === 'crates.io') return Response.json({ crate: { max_stable_version: '2.9.0' } })
+    if (url.hostname === 'up.test') return new Response(schema)
+    return Response.json({ version: '2.9.0' })
+  })
+  expect(result).toMatchObject({
+    npmBehind: ['drifted', 'npm 2.8.0 → 2.9.0'],
+    npmBeta: ['ok', 'npm 2.9.0 (the pin 3.0.0-beta.2 is ahead)'],
+    npmSame: ['ok', 'npm 2.9.0'],
+    npmRange: ['drifted', 'npm ^2.9.0 → 2.9.0'],
+    pypiSame: ['ok', 'PyPI 2.9.0'],
+    crateAhead: ['ok', 'crate 2.9.0 (the pin 2.10.0 is ahead)'],
+    releaseAhead: ['ok', 'Latest release is v1.9.9 (the pin v3.0.0-beta.1 is ahead)'],
+    releaseFixForOldLine: ['drifted', 'Update available: v2.8.0 → v2.9.0'],
+    tagNoPrefix: ['ok', 'Up to date (v2.9.0)'],
+    tagBehind: ['drifted', 'New tag: v2.8.0 → v2.9.0'],
+    schema: ['ok', expect.stringContaining('Matches pinned hash')],
+  })
+})
+
+test('the order of two versions is null when it can not be told', () => {
+  expect(versionOrder('1.0.0-rc9', '1.0.0-rc10', 'npm')).toBeLessThan(0)
+  expect(versionOrder('1.0.0-next.3', '1.0.0-next.10', 'npm')).toBeLessThan(0)
+  expect(versionOrder('1.0.0-canary-ff', '1.0.0', 'npm')).toBeLessThan(0)
+  expect(versionOrder('0.9.0', '0.9.0+spec-1.1.0', 'crates')).toBe(0)
+  expect(versionOrder('19.3.0-canary-ff-20260101', '19.3.0-canary-ab-20260201', 'npm')).toBeNull()
+  expect(versionOrder('v1.35.0+k3s2', 'v1.35.0+k3s1')).toBeNull()
+  expect(versionOrder('main', '1.0.0')).toBeNull()
 })

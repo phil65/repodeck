@@ -5,6 +5,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { repodeckManifestSchema } from '../lib/manifest-schema'
+import { type VersionEcosystem, versionOrder } from '../lib/versions'
 import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
 import { getCacheDir, getWorkspaceRoot } from './config'
@@ -54,7 +55,9 @@ function sha256Hex(content: string): string {
   return crypto.createHash('sha256').update(content, 'utf8').digest('hex')
 }
 
-function normalizeHttpSchemaContent(raw: string, normalizeJson: boolean): string {
+function normalizeHttpSchemaContent(text: string, normalizeJson: boolean): string {
+  // `res.text()` drops a byte order mark, reading a file keeps it
+  const raw = text.replace(/^\uFEFF/, '')
   if (!normalizeJson) return raw
   try {
     return stableJsonStringify(JSON.parse(raw))
@@ -305,15 +308,36 @@ async function githubRestEtag<T>(
   }
 }
 
+/** A pin may leave out the watcher's tag prefix (`2.0.0` for `v2.0.0`). */
+function withPrefix(pinned: string | null, prefix: string | undefined): string | null {
+  return pinned && prefix && !pinned.startsWith(prefix) ? `${prefix}${pinned}` : pinned
+}
+
+/** Below 0: the pin is behind, 0: the same version, above 0: ahead. Text without an order is behind when it differs. */
+function pinOrder(pinned: string, latest: string, ecosystem?: VersionEcosystem): number {
+  return pinned === latest ? 0 : (versionOrder(pinned, latest, ecosystem) ?? -1)
+}
+
+/**
+ * The tag a pin is compared with: the first one, unless the pin is ahead of it and another tag is
+ * newer than the pin (a fix release for an older line comes first when it is the last one made).
+ */
+function comparePinWithTags(pinned: string, tags: string[], prefix = ''): { latest: string; order: number } {
+  const version = (tag: string) => (tag.startsWith(prefix) ? tag.slice(prefix.length) : tag)
+  const order = pinOrder(version(pinned), version(tags[0]!))
+  const newer = order > 0 && tags.find((tag) => (versionOrder(version(pinned), version(tag)) ?? 0) < 0)
+  return newer ? { latest: newer, order: -1 } : { latest: tags[0]!, order }
+}
+
 const MAX_PAGES = 5
 
-/** The first entry of a GitHub list that matches; reads further pages while there is none. */
+/** The matching entries of the first page of a GitHub list that has any; reads up to `MAX_PAGES` pages. */
 async function findInGithubList<T>(
   endpoint: string,
   cacheKey: string,
   onFailure: (reason: string) => void,
   matches: (entry: T) => boolean,
-): Promise<{ match: T | null; read: number; complete: boolean } | null> {
+): Promise<{ found: T[]; read: number; complete: boolean } | null> {
   let read = 0
   for (let page = 1; page <= MAX_PAGES; page++) {
     const list = await githubRestEtag<T[]>(
@@ -323,11 +347,10 @@ async function findInGithubList<T>(
     )
     if (!list) return null
     read += list.length
-    const match = list.find(matches)
-    if (match) return { match, read, complete: true }
-    if (list.length < 100) return { match: null, read, complete: true }
+    const found = list.filter(matches)
+    if (found.length > 0 || list.length < 100) return { found, read, complete: true }
   }
-  return { match: null, read, complete: false }
+  return { found: [], read, complete: false }
 }
 
 async function checkHttpSchema(
@@ -437,6 +460,15 @@ async function checkWatchItem(
   }
 }
 
+/** A pin that is ahead of the watched version (a pre-release, another dist-tag) is not behind. */
+function packageStatus(registry: string, pinned: string | null, latest: string | null, ecosystem: VersionEcosystem) {
+  if (!pinned || !latest) return { status: 'unknown' as const, summary: `${registry} ${latest ?? 'unknown'}` }
+  const order = pinOrder(pinned, latest, ecosystem)
+  if (order < 0) return { status: 'drifted' as const, summary: `${registry} ${pinned} → ${latest}` }
+  const note = order > 0 ? ` (the pin ${pinned} is ahead)` : ''
+  return { status: 'ok' as const, summary: `${registry} ${latest}${note}` }
+}
+
 async function runWatchCheck(
   repo: LocalRepoScan,
   item: WatchItem,
@@ -471,7 +503,7 @@ async function runWatchCheck(
   switch (item.type) {
     case 'github-release': {
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/releases`
-      const found = await findInGithubList<{
+      const search = await findInGithubList<{
         tag_name: string
         prerelease: boolean
         draft: boolean
@@ -481,24 +513,26 @@ async function runWatchCheck(
         if (!item.include_prereleases && r.prerelease) return false
         return !item.prefix || r.tag_name.startsWith(item.prefix)
       })
-      if (!found) {
+      if (!search) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch releases' }
       }
-      const { match } = found
-      if (!match) {
+      if (search.found.length === 0) {
         const what = item.prefix ? `No release matching prefix "${item.prefix}"` : 'No releases found'
         return {
           ...base,
           upstreamUrl,
-          status: found.complete ? 'unknown' : 'error',
+          status: search.complete ? 'unknown' : 'error',
           latest: null,
-          summary: found.complete ? what : `${what} in the newest ${found.read}`,
+          summary: search.complete ? what : `${what} in the newest ${search.read}`,
         }
       }
-      const latest = match.tag_name
-      const normalizedPin =
-        pinned && item.prefix && !pinned.startsWith(item.prefix) ? `${item.prefix}${pinned}` : pinned
-      const drifted = Boolean(normalizedPin && normalizedPin !== latest)
+      const tags = search.found.map((r) => r.tag_name)
+      const normalizedPin = withPrefix(pinned, item.prefix)
+      const { latest, order } = normalizedPin
+        ? comparePinWithTags(normalizedPin, tags, item.prefix)
+        : { latest: tags[0]!, order: 0 }
+      const match = search.found.find((r) => r.tag_name === latest)!
+      const drifted = order < 0
       const diffUrl =
         normalizedPin && drifted
           ? `https://github.com/${item.repo}/compare/${encodeURIComponent(normalizedPin)}...${encodeURIComponent(latest)}`
@@ -513,48 +547,55 @@ async function runWatchCheck(
           ? `Latest release is ${latest}`
           : drifted
             ? `Update available: ${normalizedPin} → ${latest}`
-            : `Up to date (${latest})`,
+            : order > 0
+              ? `Latest release is ${latest} (the pin ${normalizedPin} is ahead)`
+              : `Up to date (${latest})`,
       }
     }
 
     case 'github-tag': {
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/tags`
-      const found = await findInGithubList<{ name: string }>(
+      const search = await findInGithubList<{ name: string }>(
         `/repos/${item.repo}/tags`,
         `watch_gh_tags_${item.repo}`,
         onGithubFailure,
         (t) => !item.prefix || t.name.startsWith(item.prefix),
       )
-      if (!found) {
+      if (!search) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch tags' }
       }
-      const { match } = found
-      if (!match) {
+      if (search.found.length === 0) {
         return {
           ...base,
           upstreamUrl,
-          status: found.complete ? 'unknown' : 'error',
+          status: search.complete ? 'unknown' : 'error',
           latest: null,
-          summary: found.complete ? 'No matching tags' : `No matching tag in the first ${found.read}`,
+          summary: search.complete ? 'No matching tags' : `No matching tag in the first ${search.read}`,
         }
       }
-      const latest = match.name
-      const drifted = Boolean(pinned && pinned !== latest)
+      const tags = search.found.map((t) => t.name)
+      const pinnedTag = withPrefix(pinned, item.prefix)
+      const { latest, order } = pinnedTag
+        ? comparePinWithTags(pinnedTag, tags, item.prefix)
+        : { latest: tags[0]!, order: 0 }
+      const drifted = order < 0
       const diffUrl =
-        pinned && drifted
-          ? `https://github.com/${item.repo}/compare/${encodeURIComponent(pinned)}...${encodeURIComponent(latest)}`
+        pinnedTag && drifted
+          ? `https://github.com/${item.repo}/compare/${encodeURIComponent(pinnedTag)}...${encodeURIComponent(latest)}`
           : `https://github.com/${item.repo}/releases/tag/${encodeURIComponent(latest)}`
       return {
         ...base,
         upstreamUrl,
         diffUrl,
-        status: !pinned ? 'unknown' : drifted ? 'drifted' : 'ok',
+        status: !pinnedTag ? 'unknown' : drifted ? 'drifted' : 'ok',
         latest,
-        summary: !pinned
+        summary: !pinnedTag
           ? `Latest tag is ${latest}`
           : drifted
-            ? `New tag: ${pinned} → ${latest}`
-            : `Up to date (${latest})`,
+            ? `New tag: ${pinnedTag} → ${latest}`
+            : order > 0
+              ? `Latest tag is ${latest} (the pin ${pinnedTag} is ahead)`
+              : `Up to date (${latest})`,
       }
     }
 
@@ -699,13 +740,11 @@ async function runWatchCheck(
         }
         const data = (await res.json()) as { version?: string }
         const latest = data.version ?? null
-        const drifted = Boolean(pinned && latest && pinned !== latest)
         return {
           ...base,
           upstreamUrl,
-          status: !pinned || !latest ? 'unknown' : drifted ? 'drifted' : 'ok',
           latest,
-          summary: drifted ? `npm ${pinned} → ${latest}` : `npm ${latest ?? 'unknown'}`,
+          ...packageStatus('npm', pinned, latest, 'npm'),
         }
       } catch {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'npm registry lookup failed' }
@@ -723,13 +762,11 @@ async function runWatchCheck(
         }
         const data = (await res.json()) as { info?: { version?: string } }
         const latest = data.info?.version ?? null
-        const drifted = Boolean(pinned && latest && pinned !== latest)
         return {
           ...base,
           upstreamUrl,
-          status: !pinned || !latest ? 'unknown' : drifted ? 'drifted' : 'ok',
           latest,
-          summary: drifted ? `PyPI ${pinned} → ${latest}` : `PyPI ${latest ?? 'unknown'}`,
+          ...packageStatus('PyPI', pinned, latest, 'pypi'),
         }
       } catch {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'PyPI lookup failed' }
@@ -754,13 +791,11 @@ async function runWatchCheck(
           }
         }
         const latest = data.crate?.max_stable_version || data.crate?.max_version || data.crate?.newest_version || null
-        const drifted = Boolean(pinned && latest && pinned !== latest)
         return {
           ...base,
           upstreamUrl,
-          status: !pinned || !latest ? 'unknown' : drifted ? 'drifted' : 'ok',
           latest,
-          summary: drifted ? `crate ${pinned} → ${latest}` : `crate ${latest ?? 'unknown'}`,
+          ...packageStatus('crate', pinned, latest, 'crates'),
         }
       } catch {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'crates.io lookup failed' }
