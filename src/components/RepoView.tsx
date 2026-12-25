@@ -59,7 +59,7 @@ import { SeverityBadge } from './DepsView'
 import { useSetReposHidden } from './HiddenReposModal'
 import { PublishedMcpSection } from './PublishedMcp'
 import { RunStatusBadge } from './RunDrawer'
-import { CiStatusBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
+import { CiStatusBadge, StackBadge, TechBadge, UpstreamGoneBadge, WorkflowConclusionBadge } from './StatusBadges'
 import { WatchStatusPill } from './WatchersView'
 import type { WatchCheckResult } from '../lib/manifest-schema'
 import type { TimeWindow } from '../lib/timeline'
@@ -785,6 +785,7 @@ export function RepoView({
                       {repo.local.dirtyCount} dirty
                     </span>
                   )}
+                  {repo.local.upstreamGone && <UpstreamGoneBadge ahead={repo.local.ahead} />}
                   {repo.local.ahead > 0 && (
                     <span className="rounded bg-emerald-500/15 px-1.5 py-0.2 text-[10px] text-emerald-300">
                       ↑{repo.local.ahead}

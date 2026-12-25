@@ -49,6 +49,7 @@ import { cn, formatRelativeTime } from '../lib/utils'
 import { GitCommitGraph } from './GitCommitGraph'
 import { GitDiffPane } from './GitDiffPane'
 import { GitFilesPane } from './GitFilesPane'
+import { UpstreamGoneBadge } from './StatusBadges'
 import type { GitActionResult, GitChangedFile, GitDiffHunk } from '../lib/git-types'
 import type { RepoRecord } from '../lib/types'
 
@@ -754,6 +755,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                 {repoState.branch}
               </span>
             )}
+            {repoState?.upstreamGone && <UpstreamGoneBadge ahead={repoState.ahead} />}
             {repoState && repoState.ahead > 0 && (
               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
                 ↑{repoState.ahead}
@@ -1251,8 +1253,9 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                                   )}
                                   <span className="truncate">{b.name}</span>
                                 </div>
-                                {(b.ahead > 0 || b.behind > 0) && (
+                                {(b.ahead > 0 || b.behind > 0 || b.upstreamGone) && (
                                   <div className="ml-4 text-[9.5px]">
+                                    {b.upstreamGone && <UpstreamGoneBadge ahead={b.ahead} />}{' '}
                                     {b.ahead > 0 && <span className="mr-1 text-emerald-400">↑{b.ahead}</span>}
                                     {b.behind > 0 && <span className="text-rose-400">↓{b.behind}</span>}
                                   </div>

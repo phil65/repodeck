@@ -10,7 +10,7 @@ import type { LegacyColumnDef } from '@tanstack/react-table/legacy'
 import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, GitPullRequest, Lock, Network } from 'lucide-react'
 import { cn, formatRelativeTime } from '../lib/utils'
 import { McpBadge } from './PublishedMcp'
-import { CiStatusBadge, ForgeBadge, StackBadge, TechBadge } from './StatusBadges'
+import { CiStatusBadge, ForgeBadge, StackBadge, TechBadge, UpstreamGoneBadge } from './StatusBadges'
 import type { SortingState } from '@tanstack/table-core'
 import type { RepoRecord } from '../lib/types'
 import type { RepoDepsSummary } from '../server/deps'
@@ -345,6 +345,7 @@ export function RepoTable({
                     {(loc.dirtyCount ?? 0) > 0 && (
                       <span className="rounded bg-amber-500/20 px-1 text-amber-300">*{loc.dirtyCount}</span>
                     )}
+                    {loc.upstreamGone && <UpstreamGoneBadge ahead={loc.ahead} />}
                     {loc.ahead > 0 && <span className="text-emerald-400">↑{loc.ahead}</span>}
                     {loc.behind > 0 && <span className="text-rose-400">↓{loc.behind}</span>}
                   </div>

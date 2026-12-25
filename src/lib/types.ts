@@ -93,6 +93,8 @@ export interface LocalGitInfo {
   ahead: number
   behind: number
   hasUpstream: boolean
+  /** The upstream was deleted on the server; `ahead` counts the commits that are on no remote branch then */
+  upstreamGone?: boolean
   isRetired: boolean
 }
 

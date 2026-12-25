@@ -39,6 +39,8 @@ export interface GitBranchInfo {
   isCurrent: boolean
   oid: string
   upstream?: string | null
+  /** The upstream was deleted on the server; `ahead` counts the commits that are on no remote branch then */
+  upstreamGone?: boolean
   ahead: number
   behind: number
   subject?: string
@@ -51,6 +53,8 @@ export interface GitRepoState {
   branch: string
   isDetached: boolean
   upstream: string | null
+  /** The upstream was deleted on the server; `ahead` counts the commits that are on no remote branch then */
+  upstreamGone: boolean
   ahead: number
   behind: number
   workingFiles: GitChangedFile[]

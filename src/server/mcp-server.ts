@@ -204,6 +204,7 @@ const TOOLS: McpToolDefinition[] = [
                 dirtyCount: r.local.dirtyCount,
                 ahead: r.local.dirtyCount === null ? null : r.local.ahead,
                 behind: r.local.dirtyCount === null ? null : r.local.behind,
+                ...(r.local.upstreamGone ? { upstreamGone: true } : {}),
                 ...(r.local.statusError ? { statusError: r.local.statusError } : {}),
                 path: r.local.localPath,
               }

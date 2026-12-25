@@ -6,7 +6,7 @@ import path from 'node:path'
 import { needsLocalCheck } from '../src/lib/local-git'
 import { saveAccounts } from '../src/server/accounts'
 import { collectDashboardSnapshot } from '../src/server/collector'
-import { getGitRepoState } from '../src/server/git-local'
+import { getGitBranches, getGitRepoState } from '../src/server/git-local'
 import { handleMcpJsonRpc } from '../src/server/mcp-server'
 
 const KEYS = ['REPODECK_CACHE_DIR', 'REPODECK_ROOT', 'REPODECK_MIRROR', 'HOME', 'GIT_CONFIG_GLOBAL']
@@ -73,4 +73,44 @@ test('a repo whose git status fails is not shown as clean', async () => {
   expect(totals).toMatchObject({ repos: 1, dirtyRepos: 0, gitStatusFailed: 1 })
   expect(repos[0].local).toMatchObject({ dirtyCount: null, ahead: null, behind: null })
   await expect(getGitRepoState({ repoKey: 'acme/app' })).rejects.toThrow(/^git status failed: .*index/s)
+})
+
+test('a branch whose upstream was deleted says so, with the commits that were never pushed', async () => {
+  const remote = path.join(tmp, 'remote.git')
+  execFileSync('git', ['init', '-q', '--bare', remote])
+  git('remote', 'add', 'server', remote)
+  git('push', '-q', '-u', 'server', 'main')
+  git('checkout', '-q', '-b', 'feat/x')
+  await write('b.txt', 'two\n')
+  commit('pushed')
+  git('push', '-q', '-u', 'server', 'feat/x')
+  expect(await scan()).toMatchObject({ hasUpstream: true, upstreamGone: false, ahead: 0 })
+
+  await write('b.txt', 'three\n')
+  commit('not pushed')
+  git('push', '-q', 'server', '--delete', 'feat/x')
+  git('fetch', '-q', '--prune', 'server')
+  // `pushed` was on the deleted branch only
+  expect(await scan()).toMatchObject({ branch: 'feat/x', upstreamGone: true, ahead: 2, behind: 0 })
+  expect((await overview()).repos[0].local).toMatchObject({ upstreamGone: true, ahead: 2 })
+  const state = await getGitRepoState({ repoKey: 'acme/app' })
+  expect(state).toMatchObject({ upstream: 'server/feat/x', upstreamGone: true, ahead: 2 })
+
+  git('checkout', '-q', 'main')
+  expect(await scan()).toMatchObject({ branch: 'main', upstreamGone: false, ahead: 0 })
+  const branches = (await getGitBranches('acme/app')).filter((b) => b.kind === 'local')
+  expect(branches.map((b) => [b.name, b.upstreamGone, b.ahead])).toEqual([
+    ['feat/x', true, 2],
+    ['main', false, 0],
+  ])
+})
+
+test('a clone of an empty repo has no deleted upstream', async () => {
+  const remote = path.join(tmp, 'remote.git')
+  execFileSync('git', ['init', '-q', '--bare', remote])
+  await fs.rm(repo, { recursive: true })
+  execFileSync('git', ['clone', '-q', remote, repo], { stdio: 'pipe' })
+  git('remote', 'set-url', 'origin', 'https://github.com/acme/app.git')
+  expect(await scan()).toMatchObject({ branch: 'main', upstreamGone: false, ahead: 0 })
+  expect(await getGitRepoState({ repoKey: 'acme/app' })).toMatchObject({ branch: 'main', upstreamGone: false })
 })

@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { countUnpushedCommits, runPool } from './workspace'
 import { isServerMirrorMode, resolveRepoLocalPath } from './workspaces'
 import type {
   GitActionResult,
@@ -221,6 +222,7 @@ function parsePorcelainStatus(stdout: string): {
   branch: string
   isDetached: boolean
   upstream: string | null
+  upstreamGone: boolean
   ahead: number
   behind: number
   files: GitChangedFile[]
@@ -228,6 +230,7 @@ function parsePorcelainStatus(stdout: string): {
   let branch = 'HEAD'
   let isDetached = false
   let upstream: string | null = null
+  let upstreamGone = false
   let ahead = 0
   let behind = 0
   const files: GitChangedFile[] = []
@@ -244,7 +247,7 @@ function parsePorcelainStatus(stdout: string): {
       const header = entry.slice(3).trim()
       if (header.startsWith('HEAD (no branch)') || header.startsWith('No commits yet')) {
         isDetached = header.startsWith('HEAD (no branch)')
-        branch = isDetached ? 'HEAD (detached)' : header.replace(/^No commits yet on\s+/, '')
+        branch = isDetached ? 'HEAD (detached)' : header.replace(/^No commits yet on\s+/, '').split('...')[0]!
         continue
       }
       const dots = header.indexOf('...')
@@ -259,6 +262,7 @@ function parsePorcelainStatus(stdout: string): {
           const behindM = tracking.match(/behind\s+(\d+)/)
           if (aheadM) ahead = Number(aheadM[1])
           if (behindM) behind = Number(behindM[1])
+          upstreamGone = tracking === 'gone'
         } else {
           upstream = rest.trim()
         }
@@ -299,7 +303,7 @@ function parsePorcelainStatus(stdout: string): {
     })
   }
 
-  return { branch, isDetached, upstream, ahead, behind, files }
+  return { branch, isDetached, upstream, upstreamGone, ahead, behind, files }
 }
 
 function parseLogOutput(stdout: string): GitCommitNode[] {
@@ -372,7 +376,8 @@ export async function getGitRepoState(opts: {
     branch: parsedStatus.branch,
     isDetached: parsedStatus.isDetached,
     upstream: parsedStatus.upstream,
-    ahead: parsedStatus.ahead,
+    upstreamGone: parsedStatus.upstreamGone,
+    ahead: parsedStatus.upstreamGone ? await countUnpushedCommits(localPath) : parsedStatus.ahead,
     behind: parsedStatus.behind,
     workingFiles: parsedStatus.files,
     stagedCount,
@@ -727,12 +732,21 @@ export async function getGitBranches(repoKey: string): Promise<GitBranchInfo[]> 
       isCurrent: headMark?.trim() === '*',
       oid: oid ?? '',
       upstream: upstream || null,
+      upstreamGone: track === '[gone]',
       ahead: aheadM ? Number(aheadM[1]) : 0,
       behind: behindM ? Number(behindM[1]) : 0,
       subject: subject ?? '',
       committedAt: committedAt ?? '',
     })
   }
+
+  await runPool(
+    branches.filter((b) => b.upstreamGone),
+    4,
+    async (b) => {
+      b.ahead = await countUnpushedCommits(localPath, `refs/heads/${b.name}`)
+    },
+  )
 
   for (const line of tagRes.stdout.split('\n')) {
     if (!line.trim()) continue
