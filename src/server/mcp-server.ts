@@ -792,7 +792,7 @@ const TOOLS: McpToolDefinition[] = [
           runnerId: activeRunner.id,
           runnerKind: 't3',
           runnerLabel: activeRunner.label,
-          repoKey,
+          repoKey: repo?.key ?? repoKey,
           watcherId: strArg(args, 'watcherId') ?? null,
           title,
           prompt,

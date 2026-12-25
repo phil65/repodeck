@@ -28,7 +28,7 @@ async function addRepo(name: string, remote: string) {
 interface ToolAnswer {
   error?: string
   ranAt?: string
-  run?: { t3ProjectId: string | null }
+  run?: { repoKey: string; t3ProjectId: string | null }
 }
 
 async function callTool(name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
@@ -164,6 +164,15 @@ describe('repodeck_dispatch_t3 (#42)', () => {
       ['p-fork', { type: 'worktree', baseRef: 'origin/main' }],
       ['p-main', { type: 'worktree', baseRef: 'origin/next' }],
     ])
+  })
+
+  test('saves the run under the full repo key', async () => {
+    await addRepo('tool', 'acme/tool')
+    await setForgeAnswer({})
+    projects = [{ id: 'p-tool', name: 'tool', workspaceRoot: folder('tool') }]
+    for (const repo of ['tool', 'Acme/Tool']) expect((await dispatch(repo)).run?.repoKey).toBe('acme/tool')
+    // A name that no known repo has stays as it is
+    expect((await dispatch('gone')).run?.repoKey).toBe('gone')
   })
 
   test("another repo's project is no match, and several matches are refused", async () => {
