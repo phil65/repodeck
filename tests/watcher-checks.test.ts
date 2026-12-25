@@ -197,3 +197,77 @@ test('the order of two versions is null when it can not be told', () => {
   expect(versionOrder('v1.35.0+k3s2', 'v1.35.0+k3s1')).toBeNull()
   expect(versionOrder('main', '1.0.0')).toBeNull()
 })
+
+const answers = async (dir: string, srcPath: string | null, commit: string) =>
+  fs.writeFile(
+    path.join(dir, '.copier-answers.yml'),
+    `_commit: ${commit}\n${srcPath === null ? '' : `_src_path: ${srcPath}\n`}name: x\n`,
+  )
+
+async function checkTemplates(answer: Answer) {
+  answerWith(answer)
+  const snap = await collectWatchersSnapshot({ force: true })
+  return Object.fromEntries(
+    snap.watchers.map((w) => [w.repoKey.split('/')[1], { status: w.status, summary: w.summary, diffUrl: w.diffUrl }]),
+  )
+}
+
+const templateTags: Answer = (url) =>
+  url.pathname === '/repos/acme/our-template/tags'
+    ? page(url, [{ name: 'v2.10.0-rc1' }, { name: 'v2.9.0' }, { name: 'v2.10.0' }])
+    : page(url, [{ name: 'v1.9.0' }])
+
+test('Copier templates are compared with their own tags', async () => {
+  await answers(repo, 'gh:acme/our-template', 'v2.10.0')
+  await answers(await addRepo('ssh'), 'git@github.com:acme/our-template.git', 'v2.9.0')
+  await answers(await addRepo('https'), "'https://github.com/phil65/copier-phil65.git'", 'v1.9.0')
+  await answers(await addRepo('commit'), 'gh:acme/our-template', 'v2.10.0-3-gabc1234')
+  await answers(await addRepo('old-commit'), 'gh:acme/our-template', 'v2.9.0-3-gabc1234')
+  await answers(await addRepo('gitlab'), 'https://gitlab.com/acme/our-template.git', 'v1.0.0')
+  await answers(await addRepo('no-source'), null, 'v1.0.0')
+
+  const compare = 'https://github.com/acme/our-template/compare'
+  expect(await checkTemplates(templateTags)).toEqual({
+    app: { status: 'ok', summary: 'Template current (v2.10.0)', diffUrl: null },
+    ssh: { status: 'drifted', summary: 'Template behind: v2.9.0 → v2.10.0', diffUrl: `${compare}/v2.9.0...v2.10.0` },
+    https: { status: 'ok', summary: 'Template current (v1.9.0)', diffUrl: null },
+    commit: { status: 'ok', summary: 'Template current (v2.10.0-3-gabc1234)', diffUrl: null },
+    'old-commit': {
+      status: 'drifted',
+      summary: 'Template behind: v2.9.0-3-gabc1234 → v2.10.0',
+      diffUrl: `${compare}/abc1234...v2.10.0`,
+    },
+    gitlab: { status: 'unknown', summary: 'Not checked: the template is not on GitHub', diffUrl: null },
+    'no-source': { status: 'unknown', summary: 'Not checked: no _src_path in the answers', diffUrl: null },
+  })
+})
+
+test('a failed check of a Copier template is never "current"', async () => {
+  await answers(repo, 'gh:acme/our-template', 'v2.10.0')
+  await answers(await addRepo('unseen'), 'gh:acme/other-template', 'v1.0.0')
+  await checkTemplates((url) =>
+    url.pathname.includes('other') ? new Response('', { status: 500 }) : templateTags(url),
+  )
+  const down = () => new Response('', { status: 503 })
+  expect(await checkTemplates(down)).toEqual({
+    app: {
+      status: 'error',
+      summary: 'GitHub check failed (HTTP 503); last known: Template current (v2.10.0)',
+      diffUrl: null,
+    },
+    unseen: { status: 'error', summary: 'Failed to fetch the tags of the template (HTTP 503)', diffUrl: null },
+  })
+})
+
+test('the local clone of a Copier template only counts when GitHub fails', async () => {
+  await answers(repo, 'gh:acme/our-template', 'v2.10.0')
+  const clone = await addRepo('our-template')
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: clone })
+  git('commit', '-q', '--allow-empty', '-m', 'x')
+  git('tag', 'v2.11.0')
+  expect((await checkTemplates(templateTags)).app?.status).toBe('ok')
+  expect((await checkTemplates(() => new Response('', { status: 503 }))).app?.summary).toBe(
+    'GitHub check failed (HTTP 503); last known: Template behind: v2.10.0 → v2.11.0',
+  )
+})

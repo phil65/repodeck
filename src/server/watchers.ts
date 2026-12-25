@@ -5,10 +5,10 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { repodeckManifestSchema } from '../lib/manifest-schema'
-import { type VersionEcosystem, versionOrder } from '../lib/versions'
+import { getReleaseTuple, type VersionEcosystem, versionOrder } from '../lib/versions'
 import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
-import { getCacheDir, getWorkspaceRoot } from './config'
+import { getCacheDir } from './config'
 import { getGithubToken } from './github'
 import { withFileLock } from './json-store'
 import { scanWorkspace } from './workspace'
@@ -257,24 +257,94 @@ async function parseCopierAnswers(repoPath: string): Promise<{ commit: string; s
   }
 }
 
-async function getLatestCopierTemplateTag(workspaceRoot: string): Promise<string | null> {
-  // Fast local check first via copier-phil65 repo if cloned
-  const localCopier = path.join(workspaceRoot, 'copier-phil65')
-  try {
-    const { stdout } = await execFileAsync('git', ['-C', localCopier, 'tag', '--sort=-v:refname'], { timeout: 3000 })
-    const first = stdout
-      .split('\n')
-      .map((s) => s.trim())
-      .find(Boolean)
-    if (first) return first
-  } catch {
-    // Fallback to GitHub tags API
-  }
-  const tags = await githubRestEtag<Array<{ name: string }>>(
-    '/repos/phil65/copier-phil65/tags?per_page=10',
-    'watch_gh_tags_phil65_copier-phil65',
+/** `owner/repo` of a template on GitHub (`gh:owner/repo`, an https or an ssh URL), else null. */
+function githubTemplate(srcPath: string | null): string | null {
+  const match = srcPath?.match(
+    /^(?:git\+)?(?:gh:|(?:https?|ssh|git):\/\/(?:[^/@]+@)?github\.com\/|(?:[^/@]+@)?github\.com:)\/?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i,
   )
-  return tags?.[0]?.name ?? null
+  return match?.[1] ?? null
+}
+
+interface TemplateTag {
+  latest: string | null
+  /** Why GitHub could not be asked; `latest` is the last known tag then */
+  failure: string | null
+}
+
+/** The newest released version among the tags of a template, which is what `copier update` goes to. */
+async function getLatestTemplateTag(template: string, localClone: string | null): Promise<TemplateTag> {
+  let failure: string | null = null
+  const tags = await githubRestEtag<Array<{ name: string }>>(
+    `/repos/${template}/tags?per_page=100`,
+    `watch_gh_tags_${template}`,
+    (reason) => {
+      failure = reason
+    },
+  )
+  const names = (tags ?? []).map((t) => t.name)
+  if (failure && localClone) {
+    try {
+      const { stdout } = await execFileAsync('git', ['-C', localClone, 'tag', '--sort=-v:refname'], { timeout: 3000 })
+      names.push(...stdout.split('\n').filter(Boolean))
+    } catch {
+      // The cached tags are all that is known
+    }
+  }
+  const released = names.filter((name) => getReleaseTuple(name)?.isPre === false)
+  const latest = released.reduce<string | null>(
+    (best, name) => (best && (versionOrder(name, best) ?? 0) <= 0 ? best : name),
+    null,
+  )
+  return { latest: latest ?? names[0] ?? null, failure }
+}
+
+/** Built-in watcher: the template version in `.copier-answers.yml` against the tags of that template. */
+async function checkCopierTemplate(
+  repo: LocalRepoScan,
+  answers: { commit: string; srcPath: string | null },
+  latestTag: (template: string) => Promise<TemplateTag>,
+): Promise<WatchCheckResult> {
+  const { commit, srcPath } = answers
+  const template = githubTemplate(srcPath)
+  const upstreamUrl = template ? `https://github.com/${template}` : null
+  const base: Omit<WatchCheckResult, 'status' | 'latest' | 'summary'> = {
+    id: `${repo.repoKey}::copier-template`,
+    repoKey: repo.repoKey,
+    repoFullName: repo.remoteFullName,
+    name: template ? `${template.split('/')[1]} template` : 'Copier template',
+    source: 'copier',
+    type: 'copier-template',
+    pinned: commit,
+    pinSource: '.copier-answers.yml (_commit)',
+    upstreamUrl,
+    diffUrl: null,
+    code: ['.copier-answers.yml'],
+    playbook: null,
+    checkedAt: new Date().toISOString(),
+    linkedTaskIds: [],
+  }
+  if (!template) {
+    const summary = srcPath ? 'Not checked: the template is not on GitHub' : 'Not checked: no _src_path in the answers'
+    return { ...base, status: 'unknown', latest: null, summary }
+  }
+  const { latest, failure } = await latestTag(template)
+  if (!latest) {
+    const summary = failure ? 'Failed to fetch the tags of the template' : 'The template has no tags'
+    return withGithubFailure({ ...base, status: 'unknown', latest: null, summary }, failure)
+  }
+  // `v1.9.0-3-gabc1234` is the third commit after v1.9.0
+  const [, tag, sha] = commit.match(/^(.+)-\d+-g([0-9a-f]{7,40})$/) ?? [null, commit, commit]
+  const drifted = pinOrder(tag!, latest) < 0
+  return withGithubFailure(
+    {
+      ...base,
+      status: drifted ? 'drifted' : 'ok',
+      latest,
+      summary: drifted ? `Template behind: ${commit} → ${latest}` : `Template current (${commit})`,
+      diffUrl: drifted ? `${upstreamUrl}/compare/${encodeURIComponent(sha!)}...${encodeURIComponent(latest)}` : null,
+    },
+    failure,
+  )
 }
 
 /** On failure, falls back to the cached answer (or null) and reports why through `onFailure`. */
@@ -450,6 +520,11 @@ async function checkWatchItem(
   const result = await runWatchCheck(repo, item, linkedTaskIds, (reason) => {
     failure = reason
   })
+  return withGithubFailure(result, failure)
+}
+
+/** Marks a result that rests on cached data because GitHub could not be asked. */
+function withGithubFailure(result: WatchCheckResult, failure: string | null): WatchCheckResult {
   if (!failure) return result
   if (result.latest === null) return { ...result, status: 'error', summary: `${result.summary} (${failure})` }
   // Cached data can still show drift, but it can't vouch for "up to date".
@@ -918,18 +993,23 @@ async function computeWatchersSnapshot(options?: {
   const cacheKey = WATCHERS_CACHE_KEY
 
   const [workspaceRoots, allowedHostOwners] = await Promise.all([getEnabledWorkspaceRoots(), getAllowedHostOwners()])
-  const primaryRoot = workspaceRoots[0] ?? getWorkspaceRoot()
   const ownerFilter = options?.githubOwner ? options.githubOwner : allowedHostOwners.size > 0 ? allowedHostOwners : null
-  const [ws, copierLatestTag, taskRuns] = await Promise.all([
-    scanWorkspace(workspaceRoots, ownerFilter),
-    getLatestCopierTemplateTag(primaryRoot),
-    readTaskRuns(),
-  ])
+  const [ws, taskRuns] = await Promise.all([scanWorkspace(workspaceRoots, ownerFilter), readTaskRuns()])
+
+  const templateTags = new Map<string, Promise<TemplateTag>>()
+  const latestTemplateTag = (template: string): Promise<TemplateTag> => {
+    const key = template.toLowerCase()
+    const clone = ws.repos.find((r) => r.host === 'github.com' && r.remoteFullNameLower === key)
+    const known = templateTags.get(key) ?? getLatestTemplateTag(template, clone?.localPath ?? null)
+    templateTags.set(key, known)
+    return known
+  }
 
   const manifestErrors: ManifestError[] = []
   const watchers: WatchCheckResult[] = []
   const tasks: ResolvedTask[] = []
   const manifestWork: Array<{ repo: LocalRepoScan; item: WatchItem; linkedTaskIds: string[] }> = []
+  const copierWork: Array<{ repo: LocalRepoScan; copier: { commit: string; srcPath: string | null } }> = []
 
   for (const repo of ws.repos) {
     const { manifest, filePath, error } = await readRepoManifest(repo.localPath)
@@ -971,33 +1051,7 @@ async function computeWatchersSnapshot(options?: {
 
     // Built-in 1: .copier-answers.yml template drift
     const copier = await parseCopierAnswers(repo.localPath)
-    if (copier) {
-      const drifted = Boolean(copierLatestTag && copier.commit !== copierLatestTag)
-      watchers.push({
-        id: `${repo.repoKey}::copier-template`,
-        repoKey: repo.repoKey,
-        repoFullName: repo.remoteFullName,
-        name: 'copier-phil65 template',
-        source: 'copier',
-        type: 'copier-template',
-        status: !copierLatestTag ? 'unknown' : drifted ? 'drifted' : 'ok',
-        pinned: copier.commit,
-        pinSource: '.copier-answers.yml (_commit)',
-        latest: copierLatestTag,
-        summary: drifted
-          ? `Template behind: ${copier.commit} → ${copierLatestTag}`
-          : `Template current (${copier.commit})`,
-        upstreamUrl: 'https://github.com/phil65/copier-phil65',
-        diffUrl:
-          drifted && copierLatestTag
-            ? `https://github.com/phil65/copier-phil65/compare/${encodeURIComponent(copier.commit)}...${encodeURIComponent(copierLatestTag)}`
-            : null,
-        code: ['.copier-answers.yml'],
-        playbook: null,
-        checkedAt: new Date().toISOString(),
-        linkedTaskIds: [],
-      })
-    }
+    if (copier) copierWork.push({ repo, copier })
 
     // Built-in 2: Read-only AGENTS.md ## Specs table inventory
     const agentsSpecs = await parseAgentsMdSpecs(repo.localPath)
@@ -1032,6 +1086,10 @@ async function computeWatchersSnapshot(options?: {
     checkWatchItem(repo, item, linkedTaskIds),
   )
   watchers.push(...manifestResults)
+  watchers.push(
+    ...(await runPool(copierWork, 6, ({ repo, copier }) => checkCopierTemplate(repo, copier, latestTemplateTag))),
+  )
+  const ownTemplate = await templateTags.get('phil65/copier-phil65')
 
   // Sort: drifted & overdue first, then errors, then ok, then unconfigured AGENTS.md specs
   const statusRank: Record<WatchCheckResult['status'], number> = {
@@ -1055,7 +1113,7 @@ async function computeWatchersSnapshot(options?: {
     watchers,
     tasks,
     manifestErrors,
-    copierLatestTag,
+    copierLatestTag: ownTemplate?.failure ? null : (ownTemplate?.latest ?? null),
   }
 
   await writeCache(cacheKey, snapshot)
