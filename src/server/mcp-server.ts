@@ -30,6 +30,7 @@ import { createAgentRun, getStoredRunner, listRunnerSummaries, loadAgentRuns } f
 import { discoverT3Environments, launchT3Thread } from './t3-client'
 import { withFreshT3Session } from './t3-session'
 import { collectWatchersSnapshot, executeDeclaredTask } from './watchers'
+import { hasForgeData } from '../lib/forge-data'
 import type { RepoRecord } from '../lib/types'
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18'
@@ -192,11 +193,11 @@ const TOOLS: McpToolDefinition[] = [
           fullName: r.fullName,
           tech: r.tech,
           stacks: r.stacks,
-          ciState: r.ciState,
+          ...(hasForgeData(r)
+            ? { ciState: r.ciState, openPrCount: r.openPrCount, openIssueCount: r.openIssueCount }
+            : { ciState: null, openPrCount: null, openIssueCount: null }),
           latestRelease: r.latestRelease?.tagName ?? null,
           unreleasedCommits: r.unreleasedCommits,
-          openPrCount: r.openPrCount,
-          openIssueCount: r.openIssueCount,
           local: r.local
             ? {
                 branch: r.local.branch,
@@ -222,8 +223,10 @@ const TOOLS: McpToolDefinition[] = [
         totals: {
           repos: items.length,
           failingCi: items.filter((i) => i.ciState === 'FAILURE' || i.ciState === 'ERROR').length,
+          // No forge answered for these: their CI state, PRs and issues are not known
+          noForgeData: items.filter((i) => i.ciState === null).length,
           unreleasedRepos: items.filter((i) => (i.unreleasedCommits ?? 0) > 0).length,
-          openPrs: items.reduce((s, i) => s + i.openPrCount, 0),
+          openPrs: items.reduce((s, i) => s + (i.openPrCount ?? 0), 0),
           dirtyRepos: items.filter((i) => (i.local?.dirtyCount ?? 0) > 0).length,
           driftedWatchers: items.reduce((s, i) => s + i.driftedWatchers, 0),
           outdatedOwnStackDeps: items.reduce((s, i) => s + i.ownStackOutdatedDeps, 0),

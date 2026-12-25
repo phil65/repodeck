@@ -240,6 +240,20 @@ export async function withAllIssues(
   return { ...repo, openIssues }
 }
 
+/**
+ * The name a repo has on the forge now: its old URL still works after a rename or a transfer.
+ * Null when the forge doesn't answer for it.
+ */
+export async function currentFullName(account: ForgeAccountConfig, fullName: string): Promise<string | null> {
+  try {
+    const { origin } = new URL(account.url)
+    const info = await githarborOpen(`${origin}/${fullName}`, buildClientOpts(account)).getInfo()
+    return info.fullName
+  } catch {
+    return null
+  }
+}
+
 const REST_FULL_REFRESH_MS = 30 * 60 * 1000
 
 export async function syncForgeAccount(

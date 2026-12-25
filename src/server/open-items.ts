@@ -1,4 +1,5 @@
 import { isMine } from '../lib/authors'
+import { hasForgeData } from '../lib/forge-data'
 import type { CiState, ForgeAccountStatus, RepoRecord } from '../lib/types'
 
 export type OpenItemKind = 'issue' | 'pr'
@@ -56,8 +57,7 @@ export function listOpenItems(repos: RepoRecord[], filter: OpenItemFilter): Open
   const unchecked: string[] = []
 
   for (const r of repos) {
-    // Every repo a forge reports has a push or update time.
-    if (r.pushedAt === null) {
+    if (!hasForgeData(r)) {
       unchecked.push(r.key)
       continue
     }
@@ -118,7 +118,9 @@ export function listOpenItems(repos: RepoRecord[], filter: OpenItemFilter): Open
  */
 export function findRepo(repos: RepoRecord[], query: string): RepoRecord | undefined {
   const q = query.toLowerCase()
-  const exact = repos.find((r) => r.key.toLowerCase() === q)
+  // A repo renamed on the forge has its new name in `fullName`, and the key of its checkout
+  const exact =
+    repos.find((r) => r.key.toLowerCase() === q) ?? repos.find((r) => q.includes('/') && r.fullName.toLowerCase() === q)
   if (exact || q.includes('/')) return exact
 
   const named = repos.filter((r) => r.name.toLowerCase() === q || r.local?.folderName.toLowerCase() === q)

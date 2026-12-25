@@ -51,6 +51,7 @@ import {
   runningNow,
   toEntries,
 } from '../lib/timeline'
+import { hasForgeData } from '../lib/forge-data'
 import { cn, formatRelativeTime, formatShortDate } from '../lib/utils'
 import { ALL_KINDS, ActivityItemPopover, ActivityRow, KIND_META } from './ActivityRow'
 import { TIMELINE_PRESETS, TimelineLanes, TimelineOverview, kindLabel, markColor } from './ActivityTimeline'
@@ -59,7 +60,7 @@ import { SeverityBadge } from './DepsView'
 import { useSetReposHidden } from './HiddenReposModal'
 import { PublishedMcpSection } from './PublishedMcp'
 import { RunStatusBadge } from './RunDrawer'
-import { CiStatusBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
+import { CiStatusBadge, NoForgeDataBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
 import { WatchStatusPill } from './WatchersView'
 import type { WatchCheckResult } from '../lib/manifest-schema'
 import type { TimeWindow } from '../lib/timeline'
@@ -735,7 +736,7 @@ export function RepoView({
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg font-bold tracking-tight text-white">{repo.key}</h1>
                 <TechBadge tech={repo.tech} />
-                <CiStatusBadge state={repo.ciState} />
+                {hasForgeData(repo) ? <CiStatusBadge state={repo.ciState} /> : <NoForgeDataBadge />}
                 {repo.isArchived && (
                   <span className="rounded border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
                     archived
