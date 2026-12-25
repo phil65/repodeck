@@ -31,7 +31,7 @@ import { discoverT3Environments, launchT3Thread } from './t3-client'
 import { withFreshT3Session } from './t3-session'
 import { collectWatchersSnapshot, executeDeclaredTask } from './watchers'
 import { hasForgeData } from '../lib/forge-data'
-import type { RepoRecord } from '../lib/types'
+import type { DashboardSnapshot, RepoRecord } from '../lib/types'
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18'
 
@@ -88,10 +88,19 @@ async function repoKeyArg(args: Record<string, unknown>): Promise<string | undef
   return repo.key
 }
 
+/** The `stack` argument; throws when there is no such stack. */
+function stackArg(args: Record<string, unknown>, dashboard: DashboardSnapshot): string | undefined {
+  const stack = strArg(args, 'stack')
+  if (!stack || dashboard.stacks.some((s) => s.id === stack)) return stack
+  const known = dashboard.stacks.map((s) => s.id).join(', ')
+  throw new Error(`Stack "${stack}" not found${known ? `, use one of: ${known}` : ''}`)
+}
+
 function filterRepos(
   repos: RepoRecord[],
   opts: {
-    repo?: string
+    /** The repo was asked for by name: also when it is not cloned, archived or hidden */
+    named?: boolean
     stack?: string
     tech?: string
     attention?: string
@@ -99,15 +108,9 @@ function filterRepos(
   },
 ): RepoRecord[] {
   return repos.filter((r) => {
-    if (opts.workspaceOnly !== false && !r.local) return false
-    if (r.isArchived) return false
-    if (r.isHidden && !opts.repo) return false
-    if (opts.repo) {
-      const q = opts.repo.toLowerCase()
-      const matches =
-        r.key.toLowerCase() === q ||
-        (!q.includes('/') && (r.name.toLowerCase() === q || r.local?.folderName.toLowerCase() === q))
-      if (!matches) return false
+    if (!opts.named) {
+      if (opts.workspaceOnly !== false && !r.local) return false
+      if (r.isArchived || r.isHidden) return false
     }
     if (opts.stack && !r.stacks.includes(opts.stack)) return false
     if (opts.tech && r.tech !== opts.tech) return false
@@ -169,9 +172,12 @@ const TOOLS: McpToolDefinition[] = [
         collectOutdatedDepsSnapshot({ force: false }),
       ])
 
-      const repos = filterRepos(dashboard.repos, {
-        repo: strArg(args, 'repo'),
-        stack: strArg(args, 'stack'),
+      const query = strArg(args, 'repo')
+      const named = query ? findRepo(dashboard.repos, query) : undefined
+      if (query && !named) throw new Error(`Repo "${query}" not found`)
+      const repos = filterRepos(named ? [named] : dashboard.repos, {
+        named: Boolean(named),
+        stack: stackArg(args, dashboard),
         tech: strArg(args, 'tech'),
         attention: strArg(args, 'attention'),
         workspaceOnly: args.workspaceOnly === false ? false : true,
@@ -528,7 +534,7 @@ const TOOLS: McpToolDefinition[] = [
       const query = strArg(args, 'repo')
       const named = query ? findRepo(dashboard.repos, query) : undefined
       if (query && !named) throw new Error(`Repo "${query}" not found`)
-      const stack = strArg(args, 'stack')
+      const stack = stackArg(args, dashboard)
       const repos = (
         named ? [named] : filterRepos(dashboard.repos, { workspaceOnly: args.workspaceOnly !== false })
       ).filter((r) => !stack || r.stacks.includes(stack))

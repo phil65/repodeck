@@ -261,3 +261,26 @@ test('missing CI runs are named', () => {
     ['acme/broken', 5],
   ])
 })
+
+test('repodeck_overview refuses a repo or stack that does not exist', async () => {
+  answer = gitea(giteaRepo('app'))
+  await checkOut('app')
+  await collectDashboardSnapshot({ force: true })
+  await expect(callTool('repodeck_overview', { repo: 'ap' })).rejects.toThrow('Repo "ap" not found')
+  for (const tool of ['repodeck_overview', 'repodeck_issues']) {
+    await expect(callTool(tool, { stack: 'nope' })).rejects.toThrow('Stack "nope" not found, use one of: standalone')
+  }
+  for (const args of [{ repo: 'app' }, { repo: 'Acme/App' }, { stack: 'standalone' }]) {
+    expect((await callTool('repodeck_overview', args)).repos).toMatchObject([{ repo: 'acme/app' }])
+  }
+})
+
+test('repodeck_overview has a repo that is asked for by name also when it is not cloned', async () => {
+  answer = gitea(giteaRepo('app'))
+  await saveAccounts([{ id: 'g', label: 'g', url: `${base}/acme`, forge: 'gitea', baseUrl: base, enabled: true }])
+  await collectDashboardSnapshot({ force: true })
+  expect((await callTool('repodeck_overview', {})).repos).toEqual([])
+  expect((await callTool('repodeck_overview', { repo: 'app' })).repos).toMatchObject([
+    { ciState: 'FAILURE', local: null },
+  ])
+})
