@@ -40,9 +40,19 @@ export function getFocusedRepoKeys(
   return result
 }
 
+/** A dependency cycle among `keys` that needs nothing outside itself, sorted by key. */
+function findLeadingCycle(keys: string[], byKey: Map<string, RepoRecord>): string[] {
+  const left = new Set(keys)
+  const deps = new Map(keys.map((k) => [k, byKey.get(k)!.requiredDeps.filter((d) => left.has(d))]))
+  const needs = new Map(keys.map((k) => [k, getReachable(k, deps)]))
+  const start = [...keys].sort().find((k) => [...needs.get(k)!].every((d) => needs.get(d)!.has(k)))
+  return start === undefined ? [] : [start, ...needs.get(start)!].sort()
+}
+
 /**
  * Topological release order: leaves (libraries with fewest internal deps) first,
- * top-level applications (agentpool, contexter, etc.) last.
+ * top-level applications (agentpool, contexter, etc.) last. The members of a dependency cycle
+ * stand together, by key, between what they need and what needs them.
  */
 export function topologicalReleaseOrder(repos: RepoRecord[]): RepoRecord[] {
   const byKey = new Map(repos.map((r) => [r.key, r]))
@@ -67,9 +77,8 @@ export function topologicalReleaseOrder(repos: RepoRecord[]): RepoRecord[] {
   const ordered: RepoRecord[] = []
   const seen = new Set<string>()
 
-  while (queue.length > 0) {
-    const key = queue.shift()!
-    if (seen.has(key)) continue
+  const release = (key: string) => {
+    if (seen.has(key)) return
     seen.add(key)
     const rec = byKey.get(key)
     if (rec) ordered.push(rec)
@@ -84,9 +93,14 @@ export function topologicalReleaseOrder(repos: RepoRecord[]): RepoRecord[] {
     }
   }
 
-  // Append any cycle leftovers deterministically
-  for (const r of repos) {
-    if (!seen.has(r.key)) ordered.push(r)
+  while (seen.size < byKey.size) {
+    if (queue.length > 0) {
+      release(queue.shift()!)
+      continue
+    }
+    // Everything left is in a cycle or needs one: release the cycle the others wait for
+    const left = [...byKey.keys()].filter((k) => !seen.has(k))
+    for (const key of findLeadingCycle(left, byKey)) release(key)
   }
   return ordered
 }
