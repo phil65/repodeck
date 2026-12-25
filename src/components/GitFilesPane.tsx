@@ -30,6 +30,8 @@ function statusMeta(code: GitFileStatusCode): { label: string; badgeClass: strin
       return { label: 'Copied', badgeClass: 'text-cyan-300 bg-cyan-500/15' }
     case 'U':
       return { label: 'Conflict', badgeClass: 'text-rose-200 bg-rose-500/30' }
+    case 'T':
+      return { label: 'Type changed', badgeClass: 'text-amber-300 bg-amber-500/15' }
     case '?':
       return { label: 'Untracked', badgeClass: 'text-sky-300 bg-sky-500/15' }
   }

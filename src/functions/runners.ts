@@ -11,6 +11,7 @@ import {
 import { assertStdioRunnersAllowed, installAcpRegistryAgent, listAcpRegistryAgents } from '../server/acp-registry'
 import { probeStdioAcpRunner } from '../server/acp-stdio'
 import {
+  countSkippedRunners,
   createAgentRun,
   deleteAgentRun,
   getStoredRunner,
@@ -42,6 +43,10 @@ import { withFreshT3Session } from '../server/t3-session'
 
 export const getRunners = createServerFn({ method: 'GET' }).handler(async () => {
   return listRunnerSummaries()
+})
+
+export const getSkippedRunnersCountFn = createServerFn({ method: 'GET' }).handler(async () => {
+  return countSkippedRunners()
 })
 
 export const saveAcpRunnerFn = createServerFn({ method: 'POST' })

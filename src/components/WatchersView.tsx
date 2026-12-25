@@ -23,7 +23,7 @@ import {
   type AgentRunRecord,
   type DispatchDraft,
 } from '../lib/runner-types'
-import { cn, formatRelativeTime } from '../lib/utils'
+import { cn, formatRelativeTime, newerTaskRun } from '../lib/utils'
 import { RunStatusBadge } from './RunDrawer'
 import { TechBadge } from './StatusBadges'
 import type { ResolvedTask, TaskRunRecord, WatchCheckResult, WatchersSnapshot } from '../lib/manifest-schema'
@@ -113,6 +113,9 @@ export function WatchersView({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [taskOutputs, setTaskOutputs] = useState<Record<string, TaskRunRecord>>({})
   const [expandedTaskKey, setExpandedTaskKey] = useState<string | null>(null)
+  const [runningTasks, setRunningTasks] = useState<ReadonlySet<string>>(new Set())
+  const [taskErrors, setTaskErrors] = useState<Record<string, string>>({})
+  const [checkError, setCheckError] = useState<string | null>(null)
 
   const repoByKey = useMemo(() => new Map(repos.map((r) => [r.key, r])), [repos])
 
@@ -181,6 +184,19 @@ export function WatchersView({
 
   const runTaskMutation = useMutation({
     mutationFn: (vars: { repoKey: string; taskId: string }) => runRepoTask({ data: vars }),
+    onMutate: ({ repoKey, taskId }) => {
+      const k = `${repoKey}::${taskId}`
+      setRunningTasks((prev) => new Set(prev).add(k))
+      setTaskErrors(({ [k]: _old, ...others }) => others)
+    },
+    onError: (err, { repoKey, taskId }) =>
+      setTaskErrors((prev) => ({ ...prev, [`${repoKey}::${taskId}`]: err.message })),
+    onSettled: (_record, _err, { repoKey, taskId }) =>
+      setRunningTasks((prev) => {
+        const next = new Set(prev)
+        next.delete(`${repoKey}::${taskId}`)
+        return next
+      }),
     onSuccess: (record) => {
       const k = `${record.repoKey}::${record.taskId}`
       setTaskOutputs((prev) => ({ ...prev, [k]: record }))
@@ -191,9 +207,12 @@ export function WatchersView({
 
   const handleForceCheck = async () => {
     setIsChecking(true)
+    setCheckError(null)
     try {
       const fresh = await getWatchersSnapshot({ data: { force: true } })
       queryClient.setQueryData(['watchers-snapshot'], fresh)
+    } catch (err) {
+      setCheckError(err instanceof Error ? err.message : String(err))
     } finally {
       setIsChecking(false)
     }
@@ -266,6 +285,7 @@ export function WatchersView({
         </div>
 
         <div className="flex items-center gap-2 text-[11px]">
+          {checkError && <span className="text-rose-300">{checkError}</span>}
           {snapshot?.copierLatestTag && (
             <span className="rounded bg-white/6 px-2 py-1 font-mono text-slate-400">
               copier-phil65: <strong className="text-sky-300">{snapshot.copierLatestTag}</strong>
@@ -305,12 +325,9 @@ export function WatchersView({
           <div className="divide-y divide-white/6 overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
             {filteredTasks.map((task) => {
               const key = `${task.repoKey}::${task.id}`
-              const latestRun = taskOutputs[key] ?? task.lastRun
+              const latestRun = newerTaskRun(taskOutputs[key], task.lastRun)
               const isExpanded = expandedTaskKey === key
-              const isRunning =
-                runTaskMutation.isPending &&
-                runTaskMutation.variables?.repoKey === task.repoKey &&
-                runTaskMutation.variables?.taskId === task.id
+              const isRunning = runningTasks.has(key)
 
               return (
                 <div key={key} className="px-4 py-3">
@@ -340,6 +357,7 @@ export function WatchersView({
                         )}
                       </div>
                       {task.cmd && <p className="mt-1 truncate font-mono text-[11px] text-slate-500">$ {task.cmd}</p>}
+                      {taskErrors[key] && <p className="mt-1 text-[11px] text-rose-300">{taskErrors[key]}</p>}
                     </div>
 
                     <div className="flex items-center gap-2">

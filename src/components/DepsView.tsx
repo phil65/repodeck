@@ -78,6 +78,7 @@ interface DepsViewProps {
   repos: RepoRecord[]
   snapshot: OutdatedDepsSnapshot | undefined
   isLoading: boolean
+  error?: string | null
   isServerMirror?: boolean
   onSelectRepo: (repoKey: string) => void
   onDispatch?: (draft: DispatchDraft) => void
@@ -87,6 +88,7 @@ export function DepsView({
   repos,
   snapshot,
   isLoading,
+  error = null,
   isServerMirror = false,
   onSelectRepo,
   onDispatch,
@@ -97,6 +99,7 @@ export function DepsView({
   const [includeDev, setIncludeDev] = useState(false)
   const [groupMode, setGroupMode] = useState<GroupMode>('by-repo')
   const [isRefreshing, setIsRefreshing] = useState(false)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
   const [dryRuns, setDryRuns] = useState<Record<string, DryRunResult>>({})
   const [updateResults, setUpdateResults] = useState<Record<string, DepUpdateResult>>({})
 
@@ -225,9 +228,12 @@ export function DepsView({
 
   const handleForceRefresh = async () => {
     setIsRefreshing(true)
+    setRefreshError(null)
     try {
       const fresh = await getOutdatedDepsSnapshot({ data: { force: true } })
       queryClient.setQueryData(['outdated-deps-snapshot'], fresh)
+    } catch (err) {
+      setRefreshError(err instanceof Error ? err.message : String(err))
     } finally {
       setIsRefreshing(false)
     }
@@ -342,14 +348,21 @@ export function DepsView({
         </div>
       </div>
 
+      {(error || refreshError) && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          Dependency check failed: {refreshError ?? error}
+        </div>
+      )}
+
       {unchecked.size > 0 && (
         <div
           className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-2 text-xs text-amber-200"
-          title={[...unchecked].map(([pkg, error]) => `${pkg}: ${error}`).join('\n')}
+          title={[...unchecked].map(([pkg, reason]) => `${pkg}: ${reason}`).join('\n')}
         >
-          Registry lookup failed for {unchecked.size} package(s):{' '}
+          Could not check {unchecked.size} package(s):{' '}
           <span className="font-mono">{[...unchecked.keys()].slice(0, 6).join(', ')}</span>
-          {unchecked.size > 6 && ' and more'}. They may be outdated; use “Check registries” to try again.
+          {unchecked.size > 6 && ' and more'}. They may be outdated; check lockfiles or use “Check registries” to try
+          again.
         </div>
       )}
 
@@ -357,11 +370,17 @@ export function DepsView({
         <div className="rounded-xl border border-white/8 bg-[#111622] py-16 text-center text-xs text-slate-400">
           Checking lockfiles against PyPI, crates.io sparse index, and npm...
         </div>
+      ) : !snapshot ? (
+        <div className="rounded-xl border border-white/8 bg-[#111622] py-16 text-center text-xs text-slate-500">
+          {error || refreshError ? 'Dependency check did not complete.' : 'No dependency snapshot available yet.'}
+        </div>
       ) : filteredEntries.length === 0 ? (
         <div className="rounded-xl border border-white/8 bg-[#111622] py-16 text-center text-xs text-slate-500">
           {unchecked.size > 0
             ? 'No outdated dependencies among the packages that could be checked.'
-            : 'All direct dependencies in the current filter are up to date.'}
+            : snapshot.uniquePackagesChecked === 0
+              ? 'No locked direct dependencies were checked.'
+              : 'All direct dependencies in the current filter are up to date.'}
         </div>
       ) : groupMode === 'by-repo' ? (
         <div className="space-y-3">
@@ -549,7 +568,7 @@ export function DepsView({
                         <div className="border-b border-white/8 bg-[#0b0e14] px-4 py-2.5 text-[11px]">
                           <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-slate-400">
                             <span>
-                              $ {dry.cmd} ({dry.durationMs}ms · exit {dry.exitCode})
+                              $ {dry.cmd} ({dry.durationMs}ms · {dry.ok ? 'ok' : `exit ${dry.exitCode}`})
                             </span>
                             <button
                               type="button"

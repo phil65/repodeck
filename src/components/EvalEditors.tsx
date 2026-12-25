@@ -9,6 +9,7 @@ import {
   saveEvalExperimentFn,
   saveEvalOverridesFn,
 } from '../functions/evals'
+import { joinCommandLine, splitCommandLine } from '../lib/command-line'
 import { DEFAULT_WATCH, EVAL_METRICS } from '../lib/eval-metrics'
 import { JUDGE_BATCH_MAX, JUDGE_BATCH_MIN } from '../lib/eval-judge'
 import type { EvalAgentOptionsResult, EvalEditorData, EvalServerTexts } from '../lib/eval-results-types'
@@ -84,16 +85,6 @@ function Button({
       {children}
     </button>
   )
-}
-
-/** `npx -y "a b" c` -> ['npx', '-y', 'a b', 'c'] */
-function splitCommandLine(line: string): string[] {
-  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!)
-}
-
-/** Quotes what `splitCommandLine` would split: `'...'` around text with double quotes, else `"..."`. */
-function joinCommandLine(parts: string[]): string {
-  return parts.map((p) => (p === '' || /[\s"']/.test(p) ? (p.includes("'") ? `"${p}"` : `'${p}'`) : p)).join(' ')
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -660,7 +651,13 @@ function ExperimentForm({
   onClose: () => void
 }) {
   const [d, setD] = useState<Draft>(() => draftFrom(data))
+  const [initialSnapshot] = useState(() => JSON.stringify(draftFrom(data)))
   const [version, setVersion] = useState('')
+  const isDirty = JSON.stringify(d) !== initialSnapshot
+  const requestClose = () => {
+    if (isDirty && !window.confirm('Discard unsaved changes?')) return
+    onClose()
+  }
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }))
   const setServer = (i: number, patch: Partial<ServerRow>) =>
     set({ servers: d.servers.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
@@ -669,7 +666,7 @@ function ExperimentForm({
   const setJudge = (patch: Partial<JudgeRow>) =>
     setD((prev) => (prev.judge ? { ...prev, judge: { ...prev.judge, ...patch } } : prev))
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: async () =>
       saveEvalExperimentFn({ data: { repoKey: data.repoKey, previousFile, experiment: experimentOf(d) } }),
     onSuccess: (r) => onSaved(r.file),
   })
@@ -687,7 +684,7 @@ function ExperimentForm({
   return (
     <Modal
       title={previousFile ? `Edit ${previousFile}` : `New experiment in ${data.repoKey}`}
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
           {save.error && (
@@ -698,7 +695,7 @@ function ExperimentForm({
             {d.servers.length} servers × {d.variants.length} agents ×{' '}
             {d.maxRepeats > d.repeats ? `${d.repeats}–${d.maxRepeats}` : d.repeats}
           </span>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={requestClose}>Cancel</Button>
           <Button primary onClick={() => save.mutate()} disabled={save.isPending}>
             {save.isPending && <Loader2 className="h-3 w-3 animate-spin" />} Save
           </Button>
@@ -1021,8 +1018,9 @@ export function ExperimentEditor({
     queryKey: ['eval-editor', repo, file],
     queryFn: () => getEvalEditorDataFn({ data: { repoKey: repo!, file } }),
     enabled: Boolean(repo),
-    staleTime: 0,
+    staleTime: Infinity,
     gcTime: 0,
+    refetchOnWindowFocus: false,
   })
   if (!repo) {
     return (
@@ -1039,7 +1037,7 @@ export function ExperimentEditor({
       </Modal>
     )
   }
-  if (data.error) {
+  if (!data.data && data.error) {
     return (
       <Modal title="Experiment" onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}>
         <p className="text-xs text-rose-300">{data.error.message}</p>
@@ -1111,6 +1109,15 @@ function TextsForm({
     const parsed = JSON.parse(texts.overridesJson) as Overrides
     return { ...parsed, tools: parsed.tools ?? {} }
   })
+  const [initialSnapshot] = useState(() => {
+    const parsed = JSON.parse(texts.overridesJson) as Overrides
+    return JSON.stringify({ ...parsed, tools: parsed.tools ?? {} })
+  })
+  const isDirty = JSON.stringify(o) !== initialSnapshot
+  const requestClose = () => {
+    if (isDirty && !window.confirm('Discard unsaved changes?')) return
+    onClose()
+  }
   const [filter, setFilter] = useState('')
   const setTool = (name: string, patch: { description?: string | undefined; param?: [string, string | undefined] }) => {
     setO((prev) => {
@@ -1153,12 +1160,12 @@ function TextsForm({
   return (
     <Modal
       title={`Tool texts of ${texts.serverId}`}
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
           {save.error && <span className="mr-auto text-xs text-rose-300">{save.error.message}</span>}
           <span className="text-[11px] text-slate-500">{changes} texts changed</span>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={requestClose}>Cancel</Button>
           <Button primary onClick={() => save.mutate()} disabled={save.isPending}>
             Save to {texts.overridesFile}
           </Button>

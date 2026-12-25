@@ -1,5 +1,5 @@
 import type { AgentRunRecord } from './runner-types'
-import type { ActivityItem, LocalWorktreeInfo, RepoDetail, RepoRecord } from './types'
+import type { ActivityItem, LocalWorktreeInfo, MissingRuns, RepoDetail, RepoRecord } from './types'
 
 /**
  * Pure logic of the Activity tab's timeline: item times, lanes, quiet folding, window filtering,
@@ -131,7 +131,11 @@ export function buildSubLanes(
 ): SubLane[] {
   const map = new Map<string, SubLane>()
   const base = `br:${defaultBranch ?? 'main'}`
-  const worktreeBranch = new Map(worktrees.map((w) => [`wt:${w.name}`, w.branch]))
+  const worktreeBranch = new Map<string, string | null>()
+  for (const w of worktrees) {
+    worktreeBranch.set(`wt:${w.name}`, w.branch)
+    worktreeBranch.set(`wt:${w.path}`, w.branch)
+  }
   // Only sub-lanes with something in the window: a repo can have dozens of idle worktrees
   for (const e of entries) {
     const s = subLaneOf(e.item, defaultBranch)
@@ -615,4 +619,24 @@ export function mergeRepoActivityItems(
 
   out.sort((a, b) => b.timestamp.localeCompare(a.timestamp))
   return out
+}
+
+/** From when on each repo's CI runs are loaded; `now` for a repo without any. */
+export function runsLoadedSince(missing: readonly MissingRuns[], now: number): Map<string, number> {
+  return new Map(missing.map((m) => [m.repoKey, parse(m.before) ?? now]))
+}
+
+/** Says which CI runs the timeline doesn't have, or null when it has all. */
+export function missingRunsText(
+  missing: readonly MissingRuns[],
+  labelOf: (repoKey: string) => string = (key) => key,
+  formatTime: (iso: string) => string = (iso) =>
+    new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+): string | null {
+  if (missing.length === 0) return null
+  const parts = missing.map((m) =>
+    m.before ? `${labelOf(m.repoKey)} before ${formatTime(m.before)}` : `${labelOf(m.repoKey)} (none)`,
+  )
+  const shown = parts.slice(0, 5).join(', ')
+  return `CI runs not loaded: ${shown}${parts.length > 5 ? ` and ${parts.length - 5} more repos` : ''}`
 }

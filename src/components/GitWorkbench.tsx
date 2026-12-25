@@ -44,10 +44,12 @@ import {
   stageGitFilesFn,
   unstageGitFilesFn,
 } from '../functions/git'
+import { needsLocalCheck } from '../lib/local-git'
 import { cn, formatRelativeTime } from '../lib/utils'
 import { GitCommitGraph } from './GitCommitGraph'
 import { GitDiffPane } from './GitDiffPane'
 import { GitFilesPane } from './GitFilesPane'
+import { UpstreamGoneBadge } from './StatusBadges'
 import type { GitActionResult, GitChangedFile, GitDiffHunk } from '../lib/git-types'
 import type { RepoRecord } from '../lib/types'
 
@@ -102,7 +104,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
   const [stashMessage, setStashMessage] = useState('')
   const [stashIncludeUntracked, setStashIncludeUntracked] = useState(false)
   const [confirmStashAction, setConfirmStashAction] = useState<{
-    ref: string
+    oid: string
     action: 'pop' | 'drop'
   } | null>(null)
 
@@ -361,6 +363,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
       applyGitHunkFn({
         data: {
           repoKey: activeRepoKey!,
+          filePath: diffQuery.data?.path ?? '',
           patchHeader: diffQuery.data?.patchHeader ?? [],
           hunkRawLines: vars.hunk.rawLines,
           action: vars.action,
@@ -411,7 +414,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
   })
 
   const applyStashMutation = useMutation({
-    mutationFn: (vars: { stashRef: string; action: 'apply' | 'pop' | 'drop' }) =>
+    mutationFn: (vars: { stashRef: string; oid: string; action: 'apply' | 'pop' | 'drop' }) =>
       applyGitStashFn({ data: { repoKey: activeRepoKey!, ...vars } }),
     onSuccess: (res, vars) => {
       recordOutput(res)
@@ -600,7 +603,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
   const filteredSidebarRepos = useMemo(() => {
     const q = repoFilter.trim().toLowerCase()
     return sortedRepos.filter((r) => {
-      if (dirtyOnly && (r.local?.dirtyCount ?? 0) === 0) return false
+      if (dirtyOnly && !needsLocalCheck(r.local)) return false
       if (
         q &&
         !r.key.toLowerCase().includes(q) &&
@@ -708,8 +711,9 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                   <span
                     className={cn(
                       'h-1.5 w-1.5 shrink-0 rounded-full',
-                      dirty > 0 ? 'bg-amber-400' : 'bg-emerald-500/50',
+                      loc?.statusError ? 'bg-rose-400' : dirty > 0 ? 'bg-amber-400' : 'bg-emerald-500/50',
                     )}
+                    title={loc?.statusError && `git status failed: ${loc.statusError}`}
                   />
                   <span className="truncate font-medium" title={repo.key}>
                     {hasMultipleOwners && <span className="font-normal text-slate-500">{repo.owner}/</span>}
@@ -752,6 +756,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                 {repoState.branch}
               </span>
             )}
+            {repoState?.upstreamGone && <UpstreamGoneBadge ahead={repoState.ahead} />}
             {repoState && repoState.ahead > 0 && (
               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
                 ↑{repoState.ahead}
@@ -1055,8 +1060,20 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
           </div>
         )}
 
-        {/* Main Resizable 3-Pane SmartGit Layout */}
-        <div ref={mainAreaRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {repoStateQuery.error && (
+          <div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-200">
+            {repoStateQuery.error.message}
+          </div>
+        )}
+
+        {/* Main Resizable 3-Pane SmartGit Layout; without an answer its panes would say "clean" */}
+        <div
+          ref={mainAreaRef}
+          className={cn(
+            'relative flex min-h-0 flex-1 flex-col overflow-hidden',
+            repoStateQuery.error && !repoState && 'invisible',
+          )}
+        >
           {/* Top Half: Graph | Files */}
           <div ref={topRowRef} className="flex min-h-0 overflow-hidden" style={{ height: `${topHeightPct}%` }}>
             <div className="min-h-0 min-w-0 overflow-hidden" style={{ width: `${graphWidthPct}%` }}>
@@ -1237,8 +1254,9 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                                   )}
                                   <span className="truncate">{b.name}</span>
                                 </div>
-                                {(b.ahead > 0 || b.behind > 0) && (
+                                {(b.ahead > 0 || b.behind > 0 || b.upstreamGone) && (
                                   <div className="ml-4 text-[9.5px]">
+                                    {b.upstreamGone && <UpstreamGoneBadge ahead={b.ahead} />}{' '}
                                     {b.ahead > 0 && <span className="mr-1 text-emerald-400">↑{b.ahead}</span>}
                                     {b.behind > 0 && <span className="text-rose-400">↓{b.behind}</span>}
                                   </div>
@@ -1357,8 +1375,8 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                 ) : (
                   (stashesQuery.data ?? []).map((st) => {
                     const isSelected = activeStashRef === st.ref
-                    const isConfirmingPop = confirmStashAction?.ref === st.ref && confirmStashAction.action === 'pop'
-                    const isConfirmingDrop = confirmStashAction?.ref === st.ref && confirmStashAction.action === 'drop'
+                    const isConfirmingPop = confirmStashAction?.oid === st.oid && confirmStashAction.action === 'pop'
+                    const isConfirmingDrop = confirmStashAction?.oid === st.oid && confirmStashAction.action === 'drop'
                     return (
                       <div
                         key={st.ref}
@@ -1384,7 +1402,9 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                           <button
                             type="button"
                             disabled={applyStashMutation.isPending}
-                            onClick={() => applyStashMutation.mutate({ stashRef: st.ref, action: 'apply' })}
+                            onClick={() =>
+                              applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'apply' })
+                            }
                             className="rounded border border-emerald-500/30 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
                             title="Apply stash without removing it from stack"
                           >
@@ -1396,7 +1416,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                                 type="button"
                                 onClick={() => {
                                   setConfirmStashAction(null)
-                                  applyStashMutation.mutate({ stashRef: st.ref, action: 'pop' })
+                                  applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'pop' })
                                 }}
                                 className="font-semibold text-amber-200 hover:underline"
                               >
@@ -1414,7 +1434,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                             <button
                               type="button"
                               disabled={applyStashMutation.isPending}
-                              onClick={() => setConfirmStashAction({ ref: st.ref, action: 'pop' })}
+                              onClick={() => setConfirmStashAction({ oid: st.oid, action: 'pop' })}
                               className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10 disabled:opacity-50"
                             >
                               Pop
@@ -1426,7 +1446,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                                 type="button"
                                 onClick={() => {
                                   setConfirmStashAction(null)
-                                  applyStashMutation.mutate({ stashRef: st.ref, action: 'drop' })
+                                  applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'drop' })
                                 }}
                                 className="font-semibold text-rose-200 hover:underline"
                               >
@@ -1444,7 +1464,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                             <button
                               type="button"
                               disabled={applyStashMutation.isPending}
-                              onClick={() => setConfirmStashAction({ ref: st.ref, action: 'drop' })}
+                              onClick={() => setConfirmStashAction({ oid: st.oid, action: 'drop' })}
                               className="ml-auto rounded p-0.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-50"
                               title="Drop this stash permanently"
                             >

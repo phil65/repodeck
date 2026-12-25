@@ -91,6 +91,7 @@ export const applyGitHunkFn = createServerFn({ method: 'POST' })
   .validator(
     z.object({
       repoKey: z.string().min(1),
+      filePath: z.string().min(1),
       patchHeader: z.array(z.string()),
       hunkRawLines: z.array(z.string()),
       action: z.enum(['stage', 'unstage', 'discard']),
@@ -162,6 +163,7 @@ export const applyGitStashFn = createServerFn({ method: 'POST' })
     z.object({
       repoKey: z.string().min(1),
       stashRef: z.string().min(1),
+      oid: z.string().min(1),
       action: z.enum(['apply', 'pop', 'drop']),
     }),
   )

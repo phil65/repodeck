@@ -3,8 +3,10 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
+import { parse as parseYaml } from 'yaml'
 import { compareVersions, getReleaseTuple, satisfiesVersionSpec } from '../lib/versions'
 import { getAllowedHostOwners } from './accounts'
+import { tailOf } from './command-output'
 import { readCache, writeCache } from './cache'
 import { scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
@@ -79,6 +81,7 @@ export interface DryRunResult {
 
 const DEPS_SNAPSHOT_TTL_MS = 20 * 60 * 1000 // 20 min
 const REGISTRY_CACHE_TTL_MS = 30 * 60 * 1000 // 30 min
+const MAX_OUTPUT = 12_000
 
 type CargoDepLocation =
   | { kind: 'root' }
@@ -93,6 +96,145 @@ interface RawDirectDep {
   depGroupName?: string
   cargoLocation?: CargoDepLocation
   locked: string | null
+  /** Why there is no locked version */
+  unlockedReason?: string
+  /** Every manifest of the repo that declares it: an update has to run for each of them */
+  uses?: DepUse[]
+}
+
+interface DepUse {
+  /** Folder of the workspace member relative to the repo; '' for the root package */
+  dir: string
+  /** The member's own package name */
+  packageName?: string
+  group: DepGroup
+  depGroupName?: string
+  locked: string | null
+}
+
+/** One manifest of a repo: the root package or a workspace member */
+interface RepoManifest {
+  dir: string
+  data: Record<string, unknown>
+}
+
+const GROUP_ORDER: DepGroup[] = ['runtime', 'optional', 'peer', 'build', 'dev']
+
+/**
+ * Members can use a package in different versions and groups. It is listed once, with the oldest version
+ * and as a runtime dependency if it is one anywhere, so that no outdated use is hidden by another one.
+ */
+function addDepUse(seen: Map<string, RawDirectDep>, dep: RawDirectDep, use: DepUse): void {
+  const known = seen.get(dep.name)
+  if (!known) {
+    seen.set(dep.name, { ...dep, uses: [use] })
+    return
+  }
+  const uses = known.uses ?? []
+  // A package can be in several groups of one manifest: the first one counts
+  if (uses.some((u) => u.dir === use.dir)) return
+  uses.push(use)
+  const isOlder =
+    use.locked !== null && known.locked !== null && compareVersions(use.locked, known.locked, dep.ecosystem) < 0
+  if (known.locked === null || isOlder) {
+    known.locked = use.locked
+    known.spec = dep.spec
+  }
+  if (GROUP_ORDER.indexOf(use.group) < GROUP_ORDER.indexOf(known.group)) {
+    known.group = use.group
+    known.depGroupName = use.depGroupName
+  }
+}
+
+const WORKSPACE_SKIP_DIRS = new Set(['node_modules', '.git', '.venv', 'venv', 'target', 'dist', '__pycache__'])
+
+function globSegmentMatches(pattern: string, name: string): boolean {
+  if (pattern === '*') return true
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+  return new RegExp(`^${escaped}$`).test(name)
+}
+
+/** The folder and all folders below it, for `**` */
+async function foldersBelow(dir: string): Promise<string[]> {
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+  const below = await Promise.all(
+    entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !WORKSPACE_SKIP_DIRS.has(e.name))
+      .map((e) => foldersBelow(path.join(dir, e.name))),
+  )
+  return [dir, ...below.flat()]
+}
+
+async function expandGlobPattern(repoPath: string, rawPattern: string): Promise<string[]> {
+  const clean = rawPattern.trim().replace(/^\.\//, '').replace(/\/+$/, '')
+  if (!clean) return []
+  const segments = clean.split('/').filter(Boolean)
+  let current = [repoPath]
+
+  for (const seg of segments) {
+    const next: string[] = []
+    if (seg === '**') {
+      next.push(...new Set((await Promise.all(current.map(foldersBelow))).flat()))
+    } else if (!seg.includes('*')) {
+      for (const dir of current) {
+        const candidate = path.join(dir, seg)
+        try {
+          const st = await fs.stat(candidate)
+          if (st.isDirectory()) next.push(candidate)
+        } catch {
+          // ignore missing path
+        }
+      }
+    } else {
+      for (const dir of current) {
+        try {
+          const entries = await fs.readdir(dir, { withFileTypes: true })
+          for (const e of entries) {
+            if (!e.isDirectory() || WORKSPACE_SKIP_DIRS.has(e.name)) continue
+            if (globSegmentMatches(seg, e.name)) next.push(path.join(dir, e.name))
+          }
+        } catch {
+          // ignore unreadable dir
+        }
+      }
+    }
+    current = next
+    if (current.length === 0) break
+  }
+
+  return current
+}
+
+async function expandWorkspaceMembers(
+  repoPath: string,
+  patterns: readonly string[],
+  excludes: readonly string[] = [],
+): Promise<string[]> {
+  const positive: string[] = []
+  const negative: string[] = [...excludes]
+  for (const p of patterns) {
+    const trimmed = p.trim()
+    if (!trimmed) continue
+    if (trimmed.startsWith('!')) negative.push(trimmed.slice(1))
+    else positive.push(trimmed)
+  }
+
+  const included = new Set<string>()
+  for (const p of positive) {
+    for (const dir of await expandGlobPattern(repoPath, p)) {
+      included.add(path.resolve(dir))
+    }
+  }
+  if (included.size === 0) return []
+
+  const excluded = new Set<string>()
+  for (const p of negative) {
+    for (const dir of await expandGlobPattern(repoPath, p)) {
+      excluded.add(path.resolve(dir))
+    }
+  }
+
+  return [...included].filter((d) => !excluded.has(d) && d !== path.resolve(repoPath)).sort()
 }
 
 function normPyName(name: string): string {
@@ -131,10 +273,12 @@ function stripJsonTrailingCommas(input: string): string {
   return input.replace(/,\s*([}\]])/g, '$1')
 }
 
-async function parseUvLock(repoPath: string): Promise<Map<string, string>> {
+async function parseUvLock(repoPath: string): Promise<{ locked: Map<string, string>; hasLockfile: boolean }> {
   const locked = new Map<string, string>()
+  const lockPath = path.join(repoPath, 'uv.lock')
+  if (!(await fileExists(lockPath))) return { locked, hasLockfile: false }
   try {
-    const raw = await fs.readFile(path.join(repoPath, 'uv.lock'), 'utf8')
+    const raw = await fs.readFile(lockPath, 'utf8')
     const data = parseToml(raw) as { package?: Array<Record<string, any>> }
     for (const pkg of data.package ?? []) {
       if (typeof pkg.name !== 'string' || typeof pkg.version !== 'string') continue
@@ -149,9 +293,9 @@ async function parseUvLock(repoPath: string): Promise<Map<string, string>> {
       }
     }
   } catch {
-    // No uv.lock or unreadable
+    // Unreadable uv.lock
   }
-  return locked
+  return { locked, hasLockfile: true }
 }
 
 function parsePep508(req: string): { name: string; spec: string } | null {
@@ -162,45 +306,105 @@ function parsePep508(req: string): { name: string; spec: string } | null {
   return { name: normPyName(match[1]), spec: (match[2] ?? '').trim() }
 }
 
+function collectNonRegistryUvSources(data: Record<string, unknown>): Set<string> {
+  const skip = new Set<string>()
+  const tool = data.tool as Record<string, unknown> | undefined
+  const uv = tool?.uv as Record<string, unknown> | undefined
+  const sources = uv?.sources as Record<string, unknown> | undefined
+  if (!sources || typeof sources !== 'object') return skip
+  for (const [name, src] of Object.entries(sources)) {
+    const entries = Array.isArray(src) ? src : [src]
+    const nonRegistry = entries.some(
+      (s) => s && typeof s === 'object' && ('workspace' in s || 'path' in s || 'git' in s || 'url' in s),
+    )
+    if (nonRegistry) skip.add(normPyName(name))
+  }
+  return skip
+}
+
 async function extractPythonDeps(repoPath: string): Promise<RawDirectDep[]> {
   const tomlPath = path.join(repoPath, 'pyproject.toml')
   if (!(await fileExists(tomlPath))) return []
   try {
-    const [raw, uvLocked] = await Promise.all([fs.readFile(tomlPath, 'utf8'), parseUvLock(repoPath)])
-    const data = parseToml(raw) as Record<string, any>
-    const seen = new Map<string, RawDirectDep>()
+    const [raw, { locked: uvLocked, hasLockfile }] = await Promise.all([
+      fs.readFile(tomlPath, 'utf8'),
+      parseUvLock(repoPath),
+    ])
+    const rootData = parseToml(raw) as Record<string, unknown>
+    const manifests: RepoManifest[] = [{ dir: '', data: rootData }]
 
-    const add = (req: string, group: DepGroup, depGroupName?: string) => {
-      const parsed = parsePep508(req)
-      if (!parsed) return
-      if (seen.has(parsed.name)) return
-      seen.set(parsed.name, {
-        ecosystem: 'pypi',
-        name: parsed.name,
-        spec: parsed.spec,
-        group,
-        depGroupName,
-        locked: uvLocked.get(parsed.name) ?? null,
-      })
-    }
+    const rootTool = rootData.tool as Record<string, unknown> | undefined
+    const rootUv = rootTool?.uv as Record<string, unknown> | undefined
+    const rootWs = rootUv?.workspace as Record<string, unknown> | undefined
+    const memberPatterns: string[] = Array.isArray(rootWs?.members)
+      ? rootWs.members.filter((x: unknown): x is string => typeof x === 'string')
+      : []
+    const excludePatterns: string[] = Array.isArray(rootWs?.exclude)
+      ? rootWs.exclude.filter((x: unknown): x is string => typeof x === 'string')
+      : []
 
-    for (const r of (data.project?.dependencies ?? []) as unknown[]) {
-      if (typeof r === 'string') add(r, 'runtime')
-    }
-    if (data.project?.['optional-dependencies'] && typeof data.project['optional-dependencies'] === 'object') {
-      for (const [extraName, list] of Object.entries(data.project['optional-dependencies'])) {
-        if (Array.isArray(list)) {
-          for (const r of list) {
-            if (typeof r === 'string') add(r, 'optional', extraName)
-          }
+    if (memberPatterns.length > 0) {
+      const memberDirs = await expandWorkspaceMembers(repoPath, memberPatterns, excludePatterns)
+      for (const mDir of memberDirs) {
+        try {
+          const mRaw = await fs.readFile(path.join(mDir, 'pyproject.toml'), 'utf8')
+          manifests.push({ dir: path.relative(repoPath, mDir), data: parseToml(mRaw) as Record<string, unknown> })
+        } catch {
+          // ignore unreadable member manifest
         }
       }
     }
-    if (data['dependency-groups'] && typeof data['dependency-groups'] === 'object') {
-      for (const [groupName, list] of Object.entries(data['dependency-groups'])) {
-        if (Array.isArray(list)) {
-          for (const r of list) {
-            if (typeof r === 'string') add(r, 'dev', groupName)
+
+    const skipNames = new Set<string>()
+    for (const { data: m } of manifests) {
+      const proj = m.project as Record<string, unknown> | undefined
+      if (typeof proj?.name === 'string') skipNames.add(normPyName(proj.name))
+      for (const s of collectNonRegistryUvSources(m)) skipNames.add(s)
+    }
+
+    const seen = new Map<string, RawDirectDep>()
+
+    for (const { dir, data } of manifests) {
+      const proj = data.project as Record<string, unknown> | undefined
+      const packageName = dir && typeof proj?.name === 'string' ? proj.name : undefined
+      const add = (req: string, group: DepGroup, depGroupName?: string) => {
+        const parsed = parsePep508(req)
+        if (!parsed || skipNames.has(parsed.name)) return
+        const locked = uvLocked.get(parsed.name) ?? null
+        addDepUse(
+          seen,
+          {
+            ecosystem: 'pypi',
+            name: parsed.name,
+            spec: parsed.spec,
+            group,
+            depGroupName,
+            locked,
+            unlockedReason: hasLockfile ? 'not in lockfile' : 'no lockfile',
+          },
+          { dir, packageName, group, depGroupName, locked },
+        )
+      }
+      for (const r of (Array.isArray(proj?.dependencies) ? proj.dependencies : []) as unknown[]) {
+        if (typeof r === 'string') add(r, 'runtime')
+      }
+      const optDeps = proj?.['optional-dependencies']
+      if (optDeps && typeof optDeps === 'object') {
+        for (const [extraName, list] of Object.entries(optDeps as Record<string, unknown>)) {
+          if (Array.isArray(list)) {
+            for (const r of list) {
+              if (typeof r === 'string') add(r, 'optional', extraName)
+            }
+          }
+        }
+      }
+      const depGroups = data['dependency-groups']
+      if (depGroups && typeof depGroups === 'object') {
+        for (const [groupName, list] of Object.entries(depGroups as Record<string, unknown>)) {
+          if (Array.isArray(list)) {
+            for (const r of list) {
+              if (typeof r === 'string') add(r, 'dev', groupName)
+            }
           }
         }
       }
@@ -212,10 +416,12 @@ async function extractPythonDeps(repoPath: string): Promise<RawDirectDep[]> {
   }
 }
 
-async function parseCargoLock(repoPath: string): Promise<Map<string, string[]>> {
+async function parseCargoLock(repoPath: string): Promise<{ locked: Map<string, string[]>; hasLockfile: boolean }> {
   const locked = new Map<string, string[]>()
+  const lockPath = path.join(repoPath, 'Cargo.lock')
+  if (!(await fileExists(lockPath))) return { locked, hasLockfile: false }
   try {
-    const raw = await fs.readFile(path.join(repoPath, 'Cargo.lock'), 'utf8')
+    const raw = await fs.readFile(lockPath, 'utf8')
     const data = parseToml(raw) as { package?: Array<Record<string, any>> }
     for (const pkg of data.package ?? []) {
       if (typeof pkg.name !== 'string' || typeof pkg.version !== 'string') continue
@@ -226,16 +432,19 @@ async function parseCargoLock(repoPath: string): Promise<Map<string, string[]>> 
       locked.set(key, list)
     }
   } catch {
-    // No Cargo.lock
+    // Unreadable Cargo.lock
   }
-  return locked
+  return { locked, hasLockfile: true }
 }
 
 async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
   const tomlPath = path.join(repoPath, 'Cargo.toml')
   if (!(await fileExists(tomlPath))) return []
   try {
-    const [raw, cargoLocked] = await Promise.all([fs.readFile(tomlPath, 'utf8'), parseCargoLock(repoPath)])
+    const [raw, { locked: cargoLocked, hasLockfile }] = await Promise.all([
+      fs.readFile(tomlPath, 'utf8'),
+      parseCargoLock(repoPath),
+    ])
     const top = parseToml(raw) as Record<string, any>
     const seen = new Map<string, RawDirectDep>()
 
@@ -273,6 +482,7 @@ async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
           group,
           cargoLocation: locationFactory(depName),
           locked,
+          unlockedReason: hasLockfile ? 'not in lockfile' : 'no lockfile',
         })
       }
     }
@@ -333,62 +543,208 @@ async function extractRustDeps(repoPath: string): Promise<RawDirectDep[]> {
   }
 }
 
-async function parseBunOrNpmLock(repoPath: string): Promise<Map<string, string>> {
+function cleanPnpmLockedVersion(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.startsWith('link:') || trimmed.startsWith('file:') || trimmed.startsWith('workspace:')) {
+    return null
+  }
+  const paren = trimmed.indexOf('(')
+  const base = paren > 0 ? trimmed.slice(0, paren) : trimmed
+  return base || null
+}
+
+interface JsLock {
+  locked: Map<string, string>
+  /** Versions that only one workspace member has, by `<folder>:<package>` */
+  memberLocked: Map<string, string>
+  /** Why a package can have no locked version */
+  unlockedReason: string
+}
+
+/** Lockfiles of JavaScript package managers that are not read */
+const UNREAD_JS_LOCKFILES = ['yarn.lock', 'bun.lockb']
+
+async function parseJsLock(repoPath: string): Promise<JsLock> {
   const locked = new Map<string, string>()
+  const memberLocked = new Map<string, string>()
+  const found: JsLock = { locked, memberLocked, unlockedReason: 'not in lockfile' }
 
   // 1. Try bun.lock (JSONC)
-  try {
-    const raw = await fs.readFile(path.join(repoPath, 'bun.lock'), 'utf8')
-    const data = JSON.parse(stripJsonTrailingCommas(raw)) as {
-      packages?: Record<string, [string, ...unknown[]]>
-    }
-    for (const [key, tuple] of Object.entries(data.packages ?? {})) {
-      const ident = Array.isArray(tuple) ? tuple[0] : null
-      if (typeof ident !== 'string') continue
-      const atIdx = ident.lastIndexOf('@')
-      if (atIdx <= 0) continue
-      const pkgName = ident.slice(0, atIdx)
-      const version = ident.slice(atIdx + 1)
-      // Prefer top-level keys (no nested "/" path like "foo/bar" unless scoped "@scope/pkg")
-      const isTopLevel = key === pkgName
-      if (isTopLevel || !locked.has(pkgName)) {
-        locked.set(pkgName, version)
+  const bunLockPath = path.join(repoPath, 'bun.lock')
+  if (await fileExists(bunLockPath)) {
+    try {
+      const raw = await fs.readFile(bunLockPath, 'utf8')
+      const data = JSON.parse(stripJsonTrailingCommas(raw)) as {
+        packages?: Record<string, [string, ...unknown[]]>
+        workspaces?: Record<string, { name?: string }>
       }
+      const memberDirs = new Map(Object.entries(data.workspaces ?? {}).map(([dir, ws]) => [ws?.name, dir]))
+      for (const [key, tuple] of Object.entries(data.packages ?? {})) {
+        const ident = Array.isArray(tuple) ? tuple[0] : null
+        if (typeof ident !== 'string') continue
+        const atIdx = ident.lastIndexOf('@')
+        if (atIdx <= 0) continue
+        const pkgName = ident.slice(0, atIdx)
+        const version = ident.slice(atIdx + 1)
+        const isTopLevel = key === pkgName
+        const memberDir = key.endsWith(`/${pkgName}`) && memberDirs.get(key.slice(0, -pkgName.length - 1))
+        if (memberDir) memberLocked.set(`${memberDir}:${pkgName}`, version)
+        if (isTopLevel || !locked.has(pkgName)) {
+          locked.set(pkgName, version)
+        }
+      }
+    } catch {
+      // Unreadable bun.lock
     }
-    if (locked.size > 0) return locked
-  } catch {
-    // Fall through to package-lock.json
+    return found
   }
 
-  // 2. Fallback: package-lock.json
-  try {
-    const raw = await fs.readFile(path.join(repoPath, 'package-lock.json'), 'utf8')
-    const data = JSON.parse(raw) as { packages?: Record<string, { version?: string }> }
-    for (const [pkgPath, entry] of Object.entries(data.packages ?? {})) {
-      if (!pkgPath.startsWith('node_modules/') || typeof entry?.version !== 'string') continue
-      const rest = pkgPath.slice('node_modules/'.length)
-      if (rest.includes('node_modules/')) continue
-      locked.set(rest, entry.version)
+  // 2. Try package-lock.json
+  const npmLockPath = path.join(repoPath, 'package-lock.json')
+  if (await fileExists(npmLockPath)) {
+    try {
+      const raw = await fs.readFile(npmLockPath, 'utf8')
+      const data = JSON.parse(raw) as { packages?: Record<string, { version?: string }> }
+      const nestedFallback = new Map<string, string>()
+      for (const [pkgPath, entry] of Object.entries(data.packages ?? {})) {
+        if (typeof entry?.version !== 'string') continue
+        if (pkgPath.startsWith('node_modules/')) {
+          const rest = pkgPath.slice('node_modules/'.length)
+          if (!rest.includes('node_modules/')) {
+            locked.set(rest, entry.version)
+          }
+        } else {
+          const nmIdx = pkgPath.lastIndexOf('/node_modules/')
+          if (nmIdx >= 0) {
+            const rest = pkgPath.slice(nmIdx + '/node_modules/'.length)
+            memberLocked.set(`${pkgPath.slice(0, nmIdx)}:${rest}`, entry.version)
+            if (!nestedFallback.has(rest)) nestedFallback.set(rest, entry.version)
+          }
+        }
+      }
+      for (const [name, version] of nestedFallback) {
+        if (!locked.has(name)) locked.set(name, version)
+      }
+    } catch {
+      // Unreadable package-lock.json
     }
-  } catch {
-    // No lockfile
+    return found
   }
 
-  return locked
+  // 3. Try pnpm-lock.yaml
+  const pnpmLockPath = path.join(repoPath, 'pnpm-lock.yaml')
+  if (await fileExists(pnpmLockPath)) {
+    try {
+      const raw = await fs.readFile(pnpmLockPath, 'utf8')
+      const data = parseYaml(raw) as Record<string, unknown> | null
+      const collectDepMap = (depMap: unknown, dir = '.') => {
+        if (!depMap || typeof depMap !== 'object' || Array.isArray(depMap)) return
+        for (const [name, val] of Object.entries(depMap as Record<string, unknown>)) {
+          const rawVer =
+            typeof val === 'string'
+              ? val
+              : val && typeof val === 'object' && typeof (val as { version?: unknown }).version === 'string'
+                ? (val as { version: string }).version
+                : null
+          if (!rawVer) continue
+          const ver = cleanPnpmLockedVersion(rawVer)
+          if (!ver) continue
+          if (dir !== '.') memberLocked.set(`${dir}:${name}`, ver)
+          if (!locked.has(name)) locked.set(name, ver)
+        }
+      }
+      if (data?.importers && typeof data.importers === 'object' && !Array.isArray(data.importers)) {
+        for (const [dir, imp] of Object.entries(data.importers as Record<string, unknown>)) {
+          if (!imp || typeof imp !== 'object' || Array.isArray(imp)) continue
+          const obj = imp as Record<string, unknown>
+          collectDepMap(obj.dependencies, dir)
+          collectDepMap(obj.devDependencies, dir)
+          collectDepMap(obj.optionalDependencies, dir)
+        }
+      } else if (data && typeof data === 'object') {
+        collectDepMap(data.dependencies)
+        collectDepMap(data.devDependencies)
+        collectDepMap(data.optionalDependencies)
+      }
+    } catch {
+      // Unreadable pnpm-lock.yaml
+    }
+    return found
+  }
+
+  for (const file of UNREAD_JS_LOCKFILES) {
+    if (await fileExists(path.join(repoPath, file))) return { ...found, unlockedReason: `${file} is not read` }
+  }
+  return { ...found, unlockedReason: 'no lockfile' }
+}
+
+async function readJsWorkspacePatterns(repoPath: string, rootPkg: Record<string, unknown>): Promise<string[]> {
+  const patterns: string[] = []
+  const ws = rootPkg.workspaces
+  if (Array.isArray(ws)) {
+    for (const p of ws) {
+      if (typeof p === 'string') patterns.push(p)
+    }
+  } else if (ws && typeof ws === 'object' && Array.isArray((ws as { packages?: unknown }).packages)) {
+    for (const p of (ws as { packages: unknown[] }).packages) {
+      if (typeof p === 'string') patterns.push(p)
+    }
+  }
+
+  const pnpmWsPath = path.join(repoPath, 'pnpm-workspace.yaml')
+  if (await fileExists(pnpmWsPath)) {
+    try {
+      const parsed = parseYaml(await fs.readFile(pnpmWsPath, 'utf8')) as { packages?: unknown } | null
+      if (Array.isArray(parsed?.packages)) {
+        for (const p of parsed.packages) {
+          if (typeof p === 'string') patterns.push(p)
+        }
+      }
+    } catch {
+      // Ignore unreadable pnpm-workspace.yaml
+    }
+  }
+
+  return patterns
 }
 
 async function extractNpmDeps(repoPath: string): Promise<RawDirectDep[]> {
   const pkgPath = path.join(repoPath, 'package.json')
   if (!(await fileExists(pkgPath))) return []
   try {
-    const [raw, npmLocked] = await Promise.all([fs.readFile(pkgPath, 'utf8'), parseBunOrNpmLock(repoPath)])
-    const data = JSON.parse(raw) as Record<string, any>
+    const [raw, lock] = await Promise.all([fs.readFile(pkgPath, 'utf8'), parseJsLock(repoPath)])
+    const rootData = JSON.parse(raw) as Record<string, unknown>
+    const manifests: RepoManifest[] = [{ dir: '', data: rootData }]
+
+    const wsPatterns = await readJsWorkspacePatterns(repoPath, rootData)
+    if (wsPatterns.length > 0) {
+      const memberDirs = await expandWorkspaceMembers(repoPath, wsPatterns)
+      for (const mDir of memberDirs) {
+        try {
+          const mRaw = await fs.readFile(path.join(mDir, 'package.json'), 'utf8')
+          manifests.push({
+            dir: path.relative(repoPath, mDir).split(path.sep).join('/'),
+            data: JSON.parse(mRaw) as Record<string, unknown>,
+          })
+        } catch {
+          // ignore unreadable member package.json
+        }
+      }
+    }
+
+    const memberNames = new Set<string>()
+    for (const { data: m } of manifests) {
+      if (typeof m.name === 'string' && m.name.trim()) memberNames.add(m.name.trim())
+    }
+
     const seen = new Map<string, RawDirectDep>()
 
-    const collect = (obj: unknown, group: DepGroup) => {
+    type PeersMeta = Record<string, { optional?: boolean } | undefined>
+    const collect = (dir: string, obj: unknown, group: DepGroup, optionalPeers?: PeersMeta) => {
       if (!obj || typeof obj !== 'object') return
       for (const [name, specRaw] of Object.entries(obj as Record<string, unknown>)) {
         if (typeof specRaw !== 'string') continue
+        if (memberNames.has(name)) continue
         if (
           specRaw.startsWith('workspace:') ||
           specRaw.startsWith('file:') ||
@@ -398,20 +754,22 @@ async function extractNpmDeps(repoPath: string): Promise<RawDirectDep[]> {
         ) {
           continue
         }
-        if (seen.has(name)) continue
-        seen.set(name, {
-          ecosystem: 'npm',
-          name,
-          spec: specRaw,
-          group,
-          locked: npmLocked.get(name) ?? null,
-        })
+        const locked = lock.memberLocked.get(`${dir}:${name}`) ?? lock.locked.get(name) ?? null
+        // An optional peer that nobody installed
+        if (!locked && optionalPeers?.[name]?.optional && group === 'peer') continue
+        addDepUse(
+          seen,
+          { ecosystem: 'npm', name, spec: specRaw, group, locked, unlockedReason: lock.unlockedReason },
+          { dir, group, locked },
+        )
       }
     }
 
-    collect(data.dependencies, 'runtime')
-    collect(data.devDependencies, 'dev')
-    collect(data.peerDependencies, 'peer')
+    for (const { dir, data } of manifests) {
+      collect(dir, data.dependencies, 'runtime')
+      collect(dir, data.devDependencies, 'dev')
+      collect(dir, data.peerDependencies, 'peer', data.peerDependenciesMeta as PeersMeta | undefined)
+    }
 
     return [...seen.values()]
   } catch {
@@ -644,7 +1002,17 @@ async function computeOutdatedDepsSnapshot(options?: {
     const unchecked: UncheckedDepEntry[] = []
 
     for (const d of deps) {
-      if (!d.locked) continue
+      if (!d.locked) {
+        unchecked.push({
+          repoKey,
+          ecosystem: d.ecosystem,
+          name: d.name,
+          group: d.group,
+          locked: '',
+          error: d.unlockedReason ?? 'not in lockfile',
+        })
+        continue
+      }
       const regKey = `${d.ecosystem}:${d.name.toLowerCase()}`
       const latest = regMap[regKey]?.version
       if (!latest || compareVersions(latest, d.locked, d.ecosystem) <= 0) {
@@ -727,12 +1095,14 @@ async function computeOutdatedDepsSnapshot(options?: {
   return snapshot
 }
 
-async function usesNpmInsteadOfBun(repoPath: string): Promise<boolean> {
-  const hasBun =
-    (await fileExists(path.join(repoPath, 'bun.lock'))) || (await fileExists(path.join(repoPath, 'bun.lockb')))
-  if (hasBun) return false
-  return fileExists(path.join(repoPath, 'package-lock.json'))
+async function jsPackageManager(repoPath: string): Promise<'bun' | 'npm' | 'pnpm'> {
+  const has = (file: string) => fileExists(path.join(repoPath, file))
+  if ((await has('bun.lock')) || (await has('bun.lockb'))) return 'bun'
+  if (await has('package-lock.json')) return 'npm'
+  return (await has('pnpm-lock.yaml')) ? 'pnpm' : 'bun'
 }
+
+const inMembers = (deps: RawDirectDep[]): boolean => deps.some((d) => d.uses?.some((u) => u.dir))
 
 async function updateCargoWorkspaceDepVersion(repoPath: string, depKey: string, newVersion: string): Promise<boolean> {
   const cargoPath = path.join(repoPath, 'Cargo.toml')
@@ -770,6 +1140,49 @@ async function updateCargoWorkspaceDepVersion(repoPath: string, depKey: string, 
   return updated
 }
 
+export function interpretNpmOutdatedResult(
+  exitCode: number,
+  stdout: string,
+  stderr: string,
+  errMessage?: string,
+): { ok: boolean; output: string } {
+  const trimmedOut = stdout.trim()
+  if (exitCode === 0) {
+    if (!trimmedOut || trimmedOut === '{}') {
+      return { ok: true, output: 'All packages are up to date.' }
+    }
+    return { ok: true, output: [trimmedOut, stderr.trim()].filter(Boolean).join('\n') }
+  }
+
+  if (exitCode === 1 && trimmedOut.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmedOut) as Record<string, unknown>
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !('error' in parsed)) {
+        // A package that several workspace members use has a list of entries
+        const entries = Object.entries(parsed).flatMap(([name, info]) =>
+          (Array.isArray(info) ? info : [info]).map((entry: unknown) => [name, entry] as const),
+        )
+        const lines = entries.map(([name, info]) => {
+          const rec = (info && typeof info === 'object' ? info : {}) as Record<string, unknown>
+          const current = typeof rec.current === 'string' ? rec.current : '?'
+          const wanted = typeof rec.wanted === 'string' ? rec.wanted : '?'
+          const latest = typeof rec.latest === 'string' ? rec.latest : '?'
+          const usedIn = entries.filter(([other]) => other === name).length > 1 ? ` (${String(rec.dependent)})` : ''
+          return `${name}${usedIn}: ${current} → wanted ${wanted}, latest ${latest}`
+        })
+        return { ok: true, output: lines.join('\n') || trimmedOut }
+      }
+    } catch {
+      // Fall through to error handling
+    }
+  }
+
+  return {
+    ok: false,
+    output: [stdout, stderr, errMessage].filter(Boolean).join('\n').trim(),
+  }
+}
+
 export async function runSolverDryRun(params: { repoKey: string; ecosystem: DepEcosystem }): Promise<DryRunResult> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
   if (!repoPath) {
@@ -779,6 +1192,7 @@ export async function runSolverDryRun(params: { repoKey: string; ecosystem: DepE
   let bin: string
   let args: string[]
   let cmd: string
+  let isNpmOutdated = false
 
   if (params.ecosystem === 'pypi') {
     bin = 'uv'
@@ -788,39 +1202,51 @@ export async function runSolverDryRun(params: { repoKey: string; ecosystem: DepE
     bin = 'cargo'
     args = ['update', '--dry-run']
     cmd = 'cargo update --dry-run'
-  } else if (await usesNpmInsteadOfBun(repoPath)) {
-    bin = 'npm'
-    args = ['outdated']
-    cmd = 'npm outdated'
   } else {
-    bin = 'bun'
-    args = ['outdated']
-    cmd = 'bun outdated'
+    bin = await jsPackageManager(repoPath)
+    // npm covers the workspace members anyway, `pnpm outdated -r --json` answers like npm
+    if (bin === 'npm') args = ['outdated', '--json']
+    else if (bin === 'pnpm') args = ['outdated', '-r', '--json']
+    else args = ['outdated', ...(inMembers(await extractNpmDeps(repoPath)) ? ['-r'] : [])]
+    cmd = [bin, ...args].join(' ')
+    isNpmOutdated = bin !== 'bun'
   }
 
   const t0 = Date.now()
   let exitCode = 0
-  let output: string
+  let stdout = ''
+  let stderr = ''
+  let errMessage: string | undefined
   try {
-    const { stdout, stderr } = await execFileAsync(bin, args, {
+    const res = await execFileAsync(bin, args, {
       cwd: repoPath,
       timeout: 60_000,
       maxBuffer: 4 * 1024 * 1024,
     })
-    output = [stdout, stderr].filter(Boolean).join('\n').trim()
+    stdout = res.stdout
+    stderr = res.stderr
   } catch (err: any) {
     exitCode = typeof err?.code === 'number' ? err.code : 1
-    output = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join('\n').trim()
+    stdout = typeof err?.stdout === 'string' ? err.stdout : ''
+    stderr = typeof err?.stderr === 'string' ? err.stderr : ''
+    errMessage = typeof err?.message === 'string' ? err.message : undefined
   }
+
+  const interpreted = isNpmOutdated
+    ? interpretNpmOutdatedResult(exitCode, stdout, stderr, errMessage)
+    : {
+        ok: exitCode === 0,
+        output: [stdout, stderr, exitCode === 0 ? undefined : errMessage].filter(Boolean).join('\n').trim(),
+      }
 
   return {
     repoKey: params.repoKey,
     ecosystem: params.ecosystem,
     cmd,
-    ok: exitCode === 0,
+    ok: interpreted.ok,
     exitCode,
     durationMs: Date.now() - t0,
-    output: output.slice(-12_000),
+    output: tailOf(interpreted.output, MAX_OUTPUT),
     ranAt: new Date().toISOString(),
   }
 }
@@ -869,28 +1295,27 @@ export async function runDepUpdate(params: {
   }
 
   let bin: string
-  let args: string[]
+  let args: string[] = []
+  // One command per workspace member, where one can't do them all
+  let runs: string[][] | null = null
   let cmdPrefixNote = ''
 
   if (params.ecosystem === 'pypi') {
     bin = 'uv'
     if (pkg && mode === 'latest' && ver && params.group !== 'optional') {
-      args = ['add']
-      if (params.group === 'dev') {
-        // Resolve the real `[dependency-groups]` group name so e.g. `docs` doesn't get duplicated into `dev`
-        let realGroup = params.depGroupName?.trim()
-        if (!realGroup) {
-          const pyDeps = await extractPythonDeps(repoPath)
-          const match = pyDeps.find((d) => normPyName(d.name) === normPyName(pkg))
-          realGroup = match?.depGroupName
+      const match = (await extractPythonDeps(repoPath)).find((d) => d.name === normPyName(pkg))
+      const add = (group?: DepGroup, depGroupName?: string, member?: string) => {
+        const target = member ? [`--package=${member}`] : []
+        // The real `[dependency-groups]` name, so e.g. `docs` doesn't get duplicated into `dev`
+        if (group === 'dev') {
+          target.push(...(depGroupName && depGroupName !== 'dev' ? ['--group', depGroupName] : ['--dev']))
         }
-        if (realGroup && realGroup !== 'dev') {
-          args.push('--group', realGroup)
-        } else {
-          args.push('--dev')
-        }
+        return ['add', ...target, `${pkg}>=${ver}`]
       }
-      args.push(`${pkg}>=${ver}`)
+      const uses = (match?.uses ?? []).filter((u) => u.group !== 'optional')
+      runs = uses.some((u) => u.dir)
+        ? uses.map((u) => add(u.group, u.depGroupName, u.packageName))
+        : [add(params.group, params.depGroupName?.trim() || match?.depGroupName)]
     } else if (pkg) {
       args = ['lock', '--refresh-package', pkg, '--upgrade-package', pkg]
     } else {
@@ -925,36 +1350,50 @@ export async function runDepUpdate(params: {
     } else {
       args = ['update']
     }
-  } else if (await usesNpmInsteadOfBun(repoPath)) {
-    bin = 'npm'
+  } else {
+    bin = await jsPackageManager(repoPath)
+  }
+
+  if (bin === 'npm') {
     if (pkg && mode === 'latest' && ver) {
+      const uses = (await extractNpmDeps(repoPath)).find((d) => d.name === pkg)?.uses ?? []
+      const members = uses.filter((u) => u.dir)
       args = ['install']
-      if (params.group === 'dev') args.push('--save-dev')
+      // Each manifest that has it, else npm adds it to the root's. It stays in the group it has there
+      for (const { dir } of members) args.push(`--workspace=${dir}`)
+      if (members.length > 0 && members.length < uses.length) args.push('--include-workspace-root')
+      if (members.length === 0 && params.group === 'dev') args.push('--save-dev')
       args.push(`${pkg}@${ver}`)
     } else if (pkg) {
       args = ['update', pkg]
     } else {
       args = ['update']
     }
-  } else {
-    bin = 'bun'
+  } else if (bin === 'bun' || bin === 'pnpm') {
+    const deps = (await extractNpmDeps(repoPath)).filter((d) => !pkg || d.name === pkg)
     args = ['update']
+    if (inMembers(deps)) args.push('-r')
     if (mode === 'latest') args.push('--latest')
     if (pkg) args.push(pkg)
   }
 
-  const cmd = `${cmdPrefixNote}${[bin, ...args].join(' ')}`
+  runs ??= [args]
+  const cmd = `${cmdPrefixNote}${runs.map((run) => [bin, ...run].join(' ')).join(' && ')}`
   const t0 = Date.now()
   let exitCode = 0
   let output: string
 
   try {
-    const { stdout, stderr } = await execFileAsync(bin, args, {
-      cwd: repoPath,
-      timeout: 120_000,
-      maxBuffer: 8 * 1024 * 1024,
-    })
-    output = [stdout, stderr].filter(Boolean).join('\n').trim()
+    const outputs: string[] = []
+    for (const run of runs) {
+      const { stdout, stderr } = await execFileAsync(bin, run, {
+        cwd: repoPath,
+        timeout: 120_000,
+        maxBuffer: 8 * 1024 * 1024,
+      })
+      outputs.push(stdout, stderr)
+    }
+    output = outputs.filter(Boolean).join('\n').trim()
   } catch (err: any) {
     exitCode = typeof err?.code === 'number' ? err.code : 1
     output = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join('\n').trim()
@@ -983,7 +1422,7 @@ export async function runDepUpdate(params: {
     ok: exitCode === 0,
     exitCode,
     durationMs: Date.now() - t0,
-    output: output.slice(-12_000),
+    output: tailOf(output, MAX_OUTPUT),
     changedFiles,
     ranAt: new Date().toISOString(),
   }

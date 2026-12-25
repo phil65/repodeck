@@ -27,10 +27,12 @@ import { findRepo, listOpenItems } from './open-items'
 import { getQuotaOverview } from './quota'
 import { enqueueWorkItem, getWorkQueueOverview } from './queue'
 import { createAgentRun, getStoredRunner, listRunnerSummaries, loadAgentRuns } from './runners'
-import { discoverT3Environments, launchT3Thread } from './t3-client'
+import { discoverT3Environments, launchT3Thread, matchT3Project } from './t3-client'
 import { withFreshT3Session } from './t3-session'
 import { collectWatchersSnapshot, executeDeclaredTask } from './watchers'
-import type { RepoRecord } from '../lib/types'
+import { hasForgeData } from '../lib/forge-data'
+import { needsLocalCheck } from '../lib/local-git'
+import type { DashboardSnapshot, RepoRecord } from '../lib/types'
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18'
 
@@ -87,10 +89,19 @@ async function repoKeyArg(args: Record<string, unknown>): Promise<string | undef
   return repo.key
 }
 
+/** The `stack` argument; throws when there is no such stack. */
+function stackArg(args: Record<string, unknown>, dashboard: DashboardSnapshot): string | undefined {
+  const stack = strArg(args, 'stack')
+  if (!stack || dashboard.stacks.some((s) => s.id === stack)) return stack
+  const known = dashboard.stacks.map((s) => s.id).join(', ')
+  throw new Error(`Stack "${stack}" not found${known ? `, use one of: ${known}` : ''}`)
+}
+
 function filterRepos(
   repos: RepoRecord[],
   opts: {
-    repo?: string
+    /** The repo was asked for by name: also when it is not cloned, archived or hidden */
+    named?: boolean
     stack?: string
     tech?: string
     attention?: string
@@ -98,15 +109,9 @@ function filterRepos(
   },
 ): RepoRecord[] {
   return repos.filter((r) => {
-    if (opts.workspaceOnly !== false && !r.local) return false
-    if (r.isArchived) return false
-    if (r.isHidden && !opts.repo) return false
-    if (opts.repo) {
-      const q = opts.repo.toLowerCase()
-      const matches =
-        r.key.toLowerCase() === q ||
-        (!q.includes('/') && (r.name.toLowerCase() === q || r.local?.folderName.toLowerCase() === q))
-      if (!matches) return false
+    if (!opts.named) {
+      if (opts.workspaceOnly !== false && !r.local) return false
+      if (r.isArchived || r.isHidden) return false
     }
     if (opts.stack && !r.stacks.includes(opts.stack)) return false
     if (opts.tech && r.tech !== opts.tech) return false
@@ -115,7 +120,7 @@ function filterRepos(
       if (opts.attention === 'unreleased' && (r.unreleasedCommits ?? 0) <= 0) return false
       if (opts.attention === 'prs' && r.openPrCount <= 0) return false
       if (opts.attention === 'issues' && r.openIssueCount <= 0) return false
-      if (opts.attention === 'dirty' && (r.local?.dirtyCount ?? 0) <= 0) return false
+      if (opts.attention === 'dirty' && !needsLocalCheck(r.local)) return false
       if (opts.attention === 'behind' && (r.local?.behind ?? 0) <= 0) return false
       if (opts.attention === 'agents' && !r.agentSetup?.warnings.length) return false
       if (opts.attention === 'mcp' && !r.publishedMcp) return false
@@ -168,9 +173,12 @@ const TOOLS: McpToolDefinition[] = [
         collectOutdatedDepsSnapshot({ force: false }),
       ])
 
-      const repos = filterRepos(dashboard.repos, {
-        repo: strArg(args, 'repo'),
-        stack: strArg(args, 'stack'),
+      const query = strArg(args, 'repo')
+      const named = query ? findRepo(dashboard.repos, query) : undefined
+      if (query && !named) throw new Error(`Repo "${query}" not found`)
+      const repos = filterRepos(named ? [named] : dashboard.repos, {
+        named: Boolean(named),
+        stack: stackArg(args, dashboard),
         tech: strArg(args, 'tech'),
         attention: strArg(args, 'attention'),
         workspaceOnly: args.workspaceOnly === false ? false : true,
@@ -192,17 +200,19 @@ const TOOLS: McpToolDefinition[] = [
           fullName: r.fullName,
           tech: r.tech,
           stacks: r.stacks,
-          ciState: r.ciState,
+          ...(hasForgeData(r)
+            ? { ciState: r.ciState, openPrCount: r.openPrCount, openIssueCount: r.openIssueCount }
+            : { ciState: null, openPrCount: null, openIssueCount: null }),
           latestRelease: r.latestRelease?.tagName ?? null,
           unreleasedCommits: r.unreleasedCommits,
-          openPrCount: r.openPrCount,
-          openIssueCount: r.openIssueCount,
           local: r.local
             ? {
                 branch: r.local.branch,
                 dirtyCount: r.local.dirtyCount,
-                ahead: r.local.ahead,
-                behind: r.local.behind,
+                ahead: r.local.dirtyCount === null ? null : r.local.ahead,
+                behind: r.local.dirtyCount === null ? null : r.local.behind,
+                ...(r.local.upstreamGone ? { upstreamGone: true } : {}),
+                ...(r.local.statusError ? { statusError: r.local.statusError } : {}),
                 path: r.local.localPath,
               }
             : null,
@@ -219,12 +229,18 @@ const TOOLS: McpToolDefinition[] = [
         generatedAt: dashboard.generatedAt,
         fromCache: dashboard.fromCache,
         workspaceRoot: dashboard.workspaceRoot,
+        // Repos of these accounts are shown as of their last sync
+        forgeErrors: dashboard.githubError,
         totals: {
           repos: items.length,
           failingCi: items.filter((i) => i.ciState === 'FAILURE' || i.ciState === 'ERROR').length,
+          // No forge answered for these: their CI state, PRs and issues are not known
+          noForgeData: items.filter((i) => i.ciState === null).length,
           unreleasedRepos: items.filter((i) => (i.unreleasedCommits ?? 0) > 0).length,
-          openPrs: items.reduce((s, i) => s + i.openPrCount, 0),
+          openPrs: items.reduce((s, i) => s + (i.openPrCount ?? 0), 0),
           dirtyRepos: items.filter((i) => (i.local?.dirtyCount ?? 0) > 0).length,
+          // `git status` failed in these: whether they have changes is not known
+          gitStatusFailed: items.filter((i) => i.local?.statusError).length,
           driftedWatchers: items.reduce((s, i) => s + i.driftedWatchers, 0),
           outdatedOwnStackDeps: items.reduce((s, i) => s + i.ownStackOutdatedDeps, 0),
         },
@@ -525,7 +541,7 @@ const TOOLS: McpToolDefinition[] = [
       const query = strArg(args, 'repo')
       const named = query ? findRepo(dashboard.repos, query) : undefined
       if (query && !named) throw new Error(`Repo "${query}" not found`)
-      const stack = strArg(args, 'stack')
+      const stack = stackArg(args, dashboard)
       const repos = (
         named ? [named] : filterRepos(dashboard.repos, { workspaceOnly: args.workspaceOnly !== false })
       ).filter((r) => !stack || r.stacks.includes(stack))
@@ -718,7 +734,10 @@ const TOOLS: McpToolDefinition[] = [
           enum: ['worktree', 'default', 'scratch'],
           description: 'Defaults to "worktree" when a matching project exists.',
         },
-        baseRef: { type: 'string', description: 'Base git ref for worktree (default "origin/main").' },
+        baseRef: {
+          type: 'string',
+          description: 'Base git ref for worktree (default: the repo’s default branch on origin, else "origin/main").',
+        },
         watcherId: { type: 'string', description: 'Optional watcher id to link this run to.' },
       },
     },
@@ -741,6 +760,10 @@ const TOOLS: McpToolDefinition[] = [
         throw new Error(`T3 runner "${runnerId}" not found`)
       }
 
+      const requestedStrategy = strArg(args, 'workspaceStrategy') as 'worktree' | 'default' | 'scratch' | undefined
+      const repos = requestedStrategy === 'scratch' ? [] : (await collectDashboardSnapshot({ force: false })).repos
+      const repo = findRepo(repos, repoKey)
+
       return withFreshT3Session(runner, async (session, activeRunner) => {
         const discovery = await discoverT3Environments(session, activeRunner.environmentId, activeRunner.label)
         const requestedEnvId = strArg(args, 'environmentId')
@@ -754,15 +777,17 @@ const TOOLS: McpToolDefinition[] = [
         }
         const isHub = targetEnv.isHub
         const projects = discovery.projectsByEnv[targetEnv.environmentId] ?? []
-        const repoBase = repoKey.split('/').pop()?.toLowerCase() ?? repoKey.toLowerCase()
-        const matchedProject = projects.find(
-          (p) =>
-            p.name.toLowerCase() === repoKey.toLowerCase() ||
-            p.name.toLowerCase() === repoBase ||
-            p.workspaceRoot?.toLowerCase().endsWith(`/${repoBase}`),
-        )
+        const matchedProject =
+          requestedStrategy === 'scratch'
+            ? undefined
+            : matchT3Project(
+                projects,
+                { key: repo?.key ?? repoKey, localPath: repo?.local?.localPath },
+                repos.flatMap((r) => (r.local && r !== repo ? [r.local.localPath] : [])),
+              )
 
-        const requestedStrategy = strArg(args, 'workspaceStrategy') as 'worktree' | 'default' | 'scratch' | undefined
+        // Without an answer from the forge, `defaultBranch` is only the branch checked out here
+        const defaultBaseRef = `origin/${(repo?.pushedAt && repo.defaultBranch) || 'main'}`
         const strategy: 'worktree' | 'default' | 'scratch' =
           requestedStrategy ?? (matchedProject ? 'worktree' : 'scratch')
 
@@ -778,7 +803,7 @@ const TOOLS: McpToolDefinition[] = [
           projectId: strategy === 'scratch' ? null : (matchedProject?.id ?? null),
           scratch: strategy === 'scratch',
           workspaceStrategy: strategy,
-          baseRef: strategy === 'worktree' ? (strArg(args, 'baseRef') ?? 'origin/main') : null,
+          baseRef: strategy === 'worktree' ? (strArg(args, 'baseRef') ?? defaultBaseRef) : null,
           title,
           message: prompt,
         })
@@ -787,7 +812,7 @@ const TOOLS: McpToolDefinition[] = [
           runnerId: activeRunner.id,
           runnerKind: 't3',
           runnerLabel: activeRunner.label,
-          repoKey,
+          repoKey: repo?.key ?? repoKey,
           watcherId: strArg(args, 'watcherId') ?? null,
           title,
           prompt,

@@ -87,10 +87,14 @@ export interface LocalGitInfo {
   localPath: string
   branch: string
   isDetached: boolean
-  dirtyCount: number
+  /** Null when `git status` failed: `statusError` says why, and branch, ahead and behind are not known */
+  dirtyCount: number | null
+  statusError?: string
   ahead: number
   behind: number
   hasUpstream: boolean
+  /** The upstream was deleted on the server; `ahead` counts the commits that are on no remote branch then */
+  upstreamGone?: boolean
   isRetired: boolean
 }
 
@@ -267,8 +271,11 @@ export interface RepoDetail {
   fullName: string
   workflowRuns: WorkflowRunDetail[]
   unreleasedCommits: CommitSummary[]
-  unreleasedTotal: number
+  /** Null when the comparison failed */
+  unreleasedTotal: number | null
   recentReleases: ReleaseInfo[]
+  /** Why a part could not be read; its list is empty then */
+  errors: { workflowRuns?: string; unreleased?: string; releases?: string }
   fetchedAt: string
 }
 
@@ -367,6 +374,14 @@ export interface ActivitySnapshot {
   events: ActivityItem[]
   githubEventsCount: number
   githubError: string | null
+  /** Repos whose CI runs of the last 7 days are not all in `events` */
+  missingRuns: MissingRuns[]
+}
+
+export interface MissingRuns {
+  repoKey: string
+  /** Runs created before this time are missing; null when none could be loaded */
+  before: string | null
 }
 
 export const focusDirectionSchema = z.enum(['both', 'upstream', 'downstream'])

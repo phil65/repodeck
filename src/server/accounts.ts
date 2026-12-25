@@ -82,7 +82,18 @@ async function detectDefaultGithubOwner(): Promise<string | null> {
   return null
 }
 
-async function loadOptionalTomlAccounts(): Promise<ForgeAccountConfig[] | null> {
+interface TomlAccounts {
+  /** Null when there is no config file with accounts */
+  accounts: ForgeAccountConfig[] | null
+  /** What could not be read, with the file */
+  errors: string[]
+}
+
+async function loadOptionalTomlAccounts(): Promise<TomlAccounts> {
+  const failed = (msg: string): TomlAccounts => {
+    console.warn(`[repodeck:accounts] ${msg}`)
+    return { accounts: [], errors: [msg] }
+  }
   const candidates = [
     process.env.REPODECK_CONFIG,
     path.join(process.cwd(), 'repodeck.config.toml'),
@@ -90,44 +101,88 @@ async function loadOptionalTomlAccounts(): Promise<ForgeAccountConfig[] | null> 
   ].filter((x): x is string => Boolean(x))
 
   for (const file of candidates) {
+    let raw: string
     try {
-      const raw = await fs.readFile(file, 'utf8')
-      const parsed = accountsFileSchema.safeParse(parseToml(raw))
-      if (parsed.success && parsed.data.accounts.length > 0) {
-        return parsed.data.accounts
+      raw = await fs.readFile(file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      return failed(`${file}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+
+    let tomlData: unknown
+    try {
+      tomlData = parseToml(raw)
+    } catch (err) {
+      // Only the reason: the other lines quote the file
+      const reason = (err instanceof Error ? err.message : String(err)).split('\n')[0]
+      return failed(`${file}: invalid TOML (${reason})`)
+    }
+
+    if (!tomlData || typeof tomlData !== 'object' || Array.isArray(tomlData)) {
+      return failed(`${file}: expected TOML table with [[accounts]]`)
+    }
+
+    const rawAccounts = (tomlData as Record<string, unknown>).accounts
+    if (rawAccounts === undefined) continue
+    if (!Array.isArray(rawAccounts)) {
+      return failed(`${file}: "accounts" must be a list of [[accounts]] tables`)
+    }
+
+    const valid: ForgeAccountConfig[] = []
+    const errors: string[] = []
+    for (let i = 0; i < rawAccounts.length; i++) {
+      const entry = rawAccounts[i]
+      const res = forgeAccountConfigSchema.safeParse(entry)
+      if (res.success) {
+        valid.push(res.data)
+      } else {
+        const entryId =
+          entry && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string'
+            ? (entry as { id: string }).id
+            : `#${i + 1}`
+        const detail = res.error.issues.map((iss) => `${iss.path.join('.') || 'account'}: ${iss.message}`).join('; ')
+        const msg = `${file}: skipped invalid account ${entryId} (${detail})`
+        errors.push(msg)
+        console.warn(`[repodeck:accounts] ${msg}`)
       }
-    } catch {
-      // ignore missing/unreadable
+    }
+
+    if (valid.length > 0 || errors.length > 0) {
+      return { accounts: valid, errors }
     }
   }
-  return null
+  return { accounts: null, errors: [] }
 }
 
 export async function loadAccounts(): Promise<ForgeAccountConfig[]> {
+  return (await loadAccountsWithErrors()).accounts
+}
+
+/** The accounts, and what is wrong with `repodeck.config.toml` if they come from there. */
+export async function loadAccountsWithErrors(): Promise<{ accounts: ForgeAccountConfig[]; errors: string[] }> {
   // 1. Persisted UI-managed accounts in .repodeck-cache/accounts.json (empty list stays empty)
   const stored = await readValidatedListStore(getAccountsJsonPath(), 'accounts', forgeAccountConfigSchema)
   if (stored.exists && !stored.parseError) {
-    return stored.items
+    return { accounts: stored.items, errors: [] }
   }
 
   // 2. Optional declarative repodeck.config.toml
   const fromToml = await loadOptionalTomlAccounts()
-  if (fromToml) {
-    return fromToml
+  if (fromToml.accounts) {
+    return { accounts: fromToml.accounts, errors: fromToml.errors }
   }
 
   // 3. Zero-config default: detected GitHub user (if REPODECK_OWNER or `gh` is configured)
   const login = await detectDefaultGithubOwner()
-  if (!login) return []
-  return [
-    {
-      id: `github:github.com/${login.toLowerCase()}`,
-      label: `GitHub (@${login})`,
-      url: `https://github.com/${login}`,
-      forge: 'github',
-      enabled: true,
-    },
-  ]
+  if (!login) return { accounts: [], errors: [] }
+  const account: ForgeAccountConfig = {
+    id: `github:github.com/${login.toLowerCase()}`,
+    label: `GitHub (@${login})`,
+    url: `https://github.com/${login}`,
+    forge: 'github',
+    enabled: true,
+  }
+  return { accounts: [account], errors: [] }
 }
 
 /**

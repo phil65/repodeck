@@ -724,6 +724,44 @@ export async function discoverT3Environments(
   return { environments, projectsByEnv, providersByEnv }
 }
 
+/**
+ * The T3 project of a repo: by its full key, by the folder it is cloned to here, by a folder that
+ * ends in `owner/repo`, or else by the repo's bare name. A bare name is no match for a project in
+ * the folder of another known repo. Throws when several projects fit.
+ */
+export function matchT3Project(
+  projects: T3ProjectInfo[],
+  repo: { key: string; localPath?: string | null },
+  otherRepoPaths: string[],
+): T3ProjectInfo | undefined {
+  const folderOf = (p: T3ProjectInfo) => p.workspaceRoot?.replace(/\/+$/, '').toLowerCase() ?? ''
+  const key = repo.key.toLowerCase()
+  // Without the host that a key can start with
+  const fullName = key.split('/').slice(-2).join('/')
+  const bareName = fullName.split('/').pop()!
+  const localPath = repo.localPath?.toLowerCase()
+  const otherPaths = new Set(otherRepoPaths.map((p) => p.toLowerCase()))
+
+  const rules: Array<(p: T3ProjectInfo) => boolean> = [
+    (p) => fullName !== bareName && [key, fullName].includes(p.name.toLowerCase()),
+    (p) => Boolean(localPath) && folderOf(p) === localPath,
+    (p) => fullName !== bareName && folderOf(p).endsWith(`/${fullName}`),
+    (p) => (p.name.toLowerCase() === bareName || folderOf(p).endsWith(`/${bareName}`)) && !otherPaths.has(folderOf(p)),
+  ]
+  for (const rule of rules) {
+    const matches = projects.filter(rule)
+    const folders = new Set(matches.map((p) => folderOf(p) || p.id))
+    if (folders.size === 1) return matches[0]
+    if (folders.size > 1) {
+      const list = matches.map((p) => `"${p.name}" (${p.workspaceRoot ?? p.id})`).join(', ')
+      throw new Error(
+        `Several T3 projects match "${repo.key}": ${list}. Name the right one "${key}" in T3, or pass workspaceStrategy: "scratch".`,
+      )
+    }
+  }
+  return undefined
+}
+
 export async function launchT3Thread(
   session: T3McpSession,
   opts: {

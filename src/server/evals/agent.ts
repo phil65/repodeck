@@ -424,8 +424,8 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
           ...(locations.has(call.toolCallId) ? { locations: [...(locations.get(call.toolCallId) ?? [])] } : {}),
         })
       }
-      if (summary.usage && !usageUnknown) {
-        const u = evalUsage(summary.usage, perSpec)
+      if (!usageUnknown) {
+        const u = summary.usage ? evalUsage(summary.usage, perSpec) : null
         const sum: EvalUsage = out.usage ?? {
           input_tokens: 0,
           output_tokens: 0,
@@ -469,13 +469,27 @@ export async function runAgent(job: AgentJob): Promise<AgentOutcome> {
     if (startedAt !== undefined) out.duration_ms = Math.round(performance.now() - startedAt)
     closed = undefined
     client.dispose()
-    await Promise.race([
-      transport.exited,
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, 5000)
+    const exited = await Promise.race([
+      transport.exited.then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), 5000)
       }),
     ])
     clearTimeout(timer)
+    if (!exited && transport.pid) {
+      try {
+        process.kill(transport.pid, 'SIGKILL')
+      } catch {
+        // Process already exited
+      }
+      await Promise.race([
+        transport.exited,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, 1000)
+        }),
+      ])
+      clearTimeout(timer)
+    }
   }
   return out
 }

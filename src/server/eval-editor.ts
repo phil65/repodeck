@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parse as parseYaml, stringify } from 'yaml'
+import { splitCommandLine } from '../lib/command-line'
 import type { EvalAgentOptionsResult, EvalEditorData, EvalJobStatus, EvalServerTexts } from '../lib/eval-results-types'
 import { evalExperimentSchema, evalOverridesSchema, evalTaskSchema } from '../lib/eval-schema'
 import { probeStdioAcpConfigOptions } from './acp-stdio'
@@ -464,10 +465,6 @@ interface CachedAgentOptions {
 const agentOptionsCache: Map<string, CachedAgentOptions> = ((
   globalThis as { __repodeckEvalAgentOptionsCache?: Map<string, CachedAgentOptions> }
 ).__repodeckEvalAgentOptionsCache ??= new Map())
-
-function splitCommandLine(line: string): string[] {
-  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!)
-}
 
 export async function probeEvalAgentOptions(input: EvalAgentOptionsProbeInput): Promise<EvalAgentOptionsResult> {
   assertLocal()

@@ -95,6 +95,7 @@ export async function atomicWriteJson(filePath: string, payload: unknown, opts?:
 export interface ReadListStoreResult<T> {
   exists: boolean
   items: T[]
+  invalidItems: unknown[]
   parseError: boolean
   droppedCount: number
 }
@@ -123,7 +124,7 @@ export async function readValidatedListStore<T>(
     raw = await fs.readFile(filePath, 'utf8')
   } catch (err: any) {
     if (err?.code === 'ENOENT') {
-      return { exists: false, items: [], parseError: false, droppedCount: 0 }
+      return { exists: false, items: [], invalidItems: [], parseError: false, droppedCount: 0 }
     }
     throw err
   }
@@ -133,33 +134,35 @@ export async function readValidatedListStore<T>(
     parsed = JSON.parse(raw)
   } catch {
     if (opts?.backupOnCorrupt) await backupCorruptFile(filePath)
-    return { exists: true, items: [], parseError: true, droppedCount: 0 }
+    return { exists: true, items: [], invalidItems: [], parseError: true, droppedCount: 0 }
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     if (opts?.backupOnCorrupt) await backupCorruptFile(filePath)
-    return { exists: true, items: [], parseError: true, droppedCount: 0 }
+    return { exists: true, items: [], invalidItems: [], parseError: true, droppedCount: 0 }
   }
 
   const rawList = (parsed as Record<string, unknown>)[wrapperKey]
   if (!Array.isArray(rawList)) {
     if (opts?.backupOnCorrupt) await backupCorruptFile(filePath)
-    return { exists: true, items: [], parseError: true, droppedCount: 0 }
+    return { exists: true, items: [], invalidItems: [], parseError: true, droppedCount: 0 }
   }
 
   const items: T[] = []
-  let droppedCount = 0
+  const invalidItems: unknown[] = []
   for (const entry of rawList) {
     const res = itemSchema.safeParse(entry)
     if (res.success) {
       items.push(res.data)
     } else {
-      droppedCount++
+      invalidItems.push(entry)
     }
   }
 
-  return { exists: true, items, parseError: false, droppedCount }
+  return { exists: true, items, invalidItems, parseError: false, droppedCount: invalidItems.length }
 }
+
+const idOf = (entry: unknown): unknown => (entry as { id?: unknown } | null)?.id
 
 /**
  * Locked, atomic read-modify-write for a list JSON store `{ [wrapperKey]: T[] }`.
@@ -178,7 +181,10 @@ export async function updateValidatedListStore<T, R>(
     })
     const { next, result, skipWrite } = mutator([...loaded.items])
     if (!skipWrite) {
-      await atomicWriteJson(filePath, { [wrapperKey]: next }, { mode: opts?.mode })
+      // An entry that was saved again under its id replaces the unreadable one
+      const ids = new Set(next.map(idOf))
+      const kept = loaded.invalidItems.filter((entry) => idOf(entry) === undefined || !ids.has(idOf(entry)))
+      await atomicWriteJson(filePath, { [wrapperKey]: [...next, ...kept] }, { mode: opts?.mode })
     }
     return result
   })

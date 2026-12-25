@@ -115,6 +115,30 @@ export function compareVersions(a: string, b: string, ecosystem?: VersionEcosyst
   return a.localeCompare(b)
 }
 
+/**
+ * How two versions are ordered (below 0: `a` is older), or null when that can't be told: one of them
+ * is no version, they are builds of the same version (`1.35.0+k3s1`), or pre-releases of the same
+ * version whose names have no order (`19.3.0-canary-ab12`).
+ */
+export function versionOrder(a: string, b: string, ecosystem?: VersionEcosystem): number | null {
+  if (!getReleaseTuple(a) || !getReleaseTuple(b)) return null
+  const sa = semver.parse(a.trim().replace(/^v/i, ''))
+  const sb = semver.parse(b.trim().replace(/^v/i, ''))
+  if (sa && sb && sa.compareMain(sb) === 0) {
+    const at = [...sa.prerelease, ...sb.prerelease].findIndex((_, i) => sa.prerelease[i] !== sb.prerelease[i])
+    if (at === -1 && sa.build.length > 0 && sb.build.length > 0 && sa.build.join('.') !== sb.build.join('.'))
+      return null
+    if (at !== -1 && [sa.prerelease[at], sb.prerelease[at]].some((id) => typeof id === 'string')) {
+      // `rc9` and `rc10` are numbered for PEP 440 only, for semver they are text
+      if (sa.prerelease.length > 0 && sb.prerelease.length > 0) {
+        const [pa, pb] = [parsePep440(a), parsePep440(b)]
+        return pa?.isPre && pb?.isPre ? comparePep440(pa, pb) : null
+      }
+    }
+  }
+  return compareVersions(a, b, ecosystem)
+}
+
 export function getReleaseTuple(raw: string): { nums: number[]; isPre: boolean } | null {
   const pep = parsePep440(raw)
   if (pep) return { nums: pep.release, isPre: pep.isPre }

@@ -216,13 +216,15 @@ describe('Git stashes & conventional commit auto-draft', () => {
     expect(diff.additions).toBe(1)
     expect(diff.deletions).toBe(1)
 
-    await expect(applyGitStash({ repoKey: 'acme/sample-repo', stashRef: 'HEAD~1', action: 'drop' })).rejects.toThrow(
-      /Invalid stash ref/,
-    )
+    const { oid } = stashes[0]
+    await expect(
+      applyGitStash({ repoKey: 'acme/sample-repo', stashRef: 'HEAD~1', oid, action: 'drop' }),
+    ).rejects.toThrow(/Invalid stash ref/)
 
     const popped = await applyGitStash({
       repoKey: 'acme/sample-repo',
       stashRef: 'stash@{0}',
+      oid,
       action: 'pop',
     })
     expect(popped.ok).toBe(true)

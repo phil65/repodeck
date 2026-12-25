@@ -1,13 +1,13 @@
 import { getReachable } from '../lib/graph'
-import { loadAccounts, parseOwnerUrlMeta } from './accounts'
+import { loadAccountsWithErrors, parseOwnerUrlMeta } from './accounts'
 import { scanAgentSetup } from './agent-setup'
 import { scanPublishedMcpServer } from './published-mcp'
 import { readCache, writeCache } from './cache'
 import { getWorkspaceRoot, SNAPSHOT_TTL_MS } from './config'
-import { syncForgeAccount } from './forges'
+import { currentFullName, syncForgeAccount } from './forges'
 import { markHiddenRepos } from './hidden-repos'
 import { readRepoManifest } from './watchers'
-import { countLocalCommitsBetween, scanWorkspace } from './workspace'
+import { countLocalCommitsBetween, runPool, scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, isServerMirrorMode, listWorkspaceFolderStatuses } from './workspaces'
 import type { DashboardSnapshot, ForgeAccountStatus, ForgeKind, RepoRecord, StackSummary, TechTag } from '../lib/types'
 import type { NormalizedForgeRepo } from './forges'
@@ -202,10 +202,10 @@ async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<
   const cacheKey = DASHBOARD_CACHE_KEY
   const isServerMirror = isServerMirrorMode()
 
-  const [workspaceRoots, workspaceFolders, configuredAccounts] = await Promise.all([
+  const [workspaceRoots, workspaceFolders, { accounts: configuredAccounts, errors: configErrors }] = await Promise.all([
     getEnabledWorkspaceRoots(),
     listWorkspaceFolderStatuses(),
-    loadAccounts(),
+    loadAccountsWithErrors(),
   ])
   const workspaceRoot = workspaceRoots[0] ?? getWorkspaceRoot()
 
@@ -252,6 +252,23 @@ async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<
     }
   }
 
+  // The remote of each checkout. One that is not listed may have been renamed since it was cloned
+  const remoteOfLocal = new Map<string, NormalizedForgeRepo>()
+  await runPool(wsData.repos, 6, async (local) => {
+    let remote = remoteByCanonical.get(local.canonicalKey)
+    if (!remote) {
+      const idx = accountStatuses.findIndex(
+        (a) =>
+          a.enabled &&
+          !a.error &&
+          `${a.host}/${a.owner}`.toLowerCase() === `${local.host}/${local.owner}`.toLowerCase(),
+      )
+      const fullName = idx >= 0 ? await currentFullName(configuredAccounts[idx]!, local.remoteFullName) : null
+      remote = remoteByCanonical.get(`${local.host}/${fullName}`.toLowerCase())
+    }
+    if (remote) remoteOfLocal.set(local.localPath, remote)
+  })
+
   const records: RepoRecord[] = []
   const seenCanonical = new Set<string>()
   const usedKeys = new Set<string>()
@@ -260,7 +277,8 @@ async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<
   const localRecords = await Promise.all(
     wsData.repos.map(async (local): Promise<RepoRecord> => {
       seenCanonical.add(local.canonicalKey)
-      const remote = remoteByCanonical.get(local.canonicalKey)
+      const remote = remoteOfLocal.get(local.localPath)
+      if (remote) seenCanonical.add(remote.canonicalKey)
       const key = local.repoKey
       usedKeys.add(key)
 
@@ -405,7 +423,7 @@ async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<
     workspaceFolders,
     isServerMirror,
     githubUser: primaryOwner,
-    githubError: errors.length > 0 ? errors.join(' | ') : null,
+    githubError: [...configErrors, ...errors].join(' | ') || null,
     accounts: accountStatuses,
     rateLimit: null,
     fromCache: false,
@@ -413,9 +431,8 @@ async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<
     repos: records,
   }
 
-  if (errors.length === 0) {
-    await writeCache(cacheKey, snapshot)
-  }
+  // Also with a failed account: its repos are the ones of its last sync, and `githubError` says so
+  await writeCache(cacheKey, snapshot)
 
   return snapshot
 }

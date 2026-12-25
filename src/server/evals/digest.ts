@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parse as parseShell, type Step as ShellStep, type Target } from 'shlens'
 import { artifactType, isArtifactName } from '../../lib/eval-artifacts'
-import { toolName } from '../../lib/eval-metrics'
+import { toolName, toolOutputCharCount } from '../../lib/eval-metrics'
 import {
   type EvalArtifact,
   type EvalDelegate,
@@ -284,7 +284,7 @@ function stepOf(call: EvalRun['tool_calls'][number], workDir: string | null): Ev
     tool: toolName(call.name),
     ok,
     ...(ok ? {} : errorOf(call.output)),
-    output_chars: call.output.length,
+    output_chars: toolOutputCharCount(call.output),
     ...(call.duration_ms !== undefined ? { duration_ms: call.duration_ms } : {}),
     ...describeCall(call, workDir),
   }

@@ -1,6 +1,7 @@
 import { clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import type { ClassValue } from 'clsx'
+import type { TaskRunRecord } from './manifest-schema'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -46,4 +47,10 @@ export function parseCsvParam(value: string | undefined): string[] {
 export function toCsvParam(values: string[]): string | undefined {
   const unique = [...new Set(values.filter(Boolean))]
   return unique.length > 0 ? unique.join(',') : undefined
+}
+
+/** The later of two results of a task: one can come from this tab, the other from MCP or another tab. */
+export function newerTaskRun(a: TaskRunRecord | null | undefined, b: TaskRunRecord | null | undefined) {
+  if (!a || !b) return a ?? b ?? null
+  return Date.parse(a.ranAt) >= Date.parse(b.ranAt) ? a : b
 }

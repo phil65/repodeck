@@ -11,8 +11,10 @@ import {
   filterItemsInWindow,
   followWindow,
   formatDuration,
+  missingRunsText,
   padFor,
   runningNow,
+  runsLoadedSince,
   toEntries,
 } from '../lib/timeline'
 import { cn, formatRelativeTime } from '../lib/utils'
@@ -224,11 +226,18 @@ export function ActivityTimelineView({
     }
     return map
   }, [local?.worktrees])
+  const missingRuns = useMemo(
+    () => (snapshot?.missingRuns ?? []).filter((m) => filteredRepoKeySet.has(m.repoKey)),
+    [snapshot?.missingRuns, filteredRepoKeySet],
+  )
+  const runsSince = useMemo(() => runsLoadedSince(missingRuns, now), [missingRuns, now])
+
   const labelOf = (key: string) => {
     if (key === OTHER_LANE) return 'other'
     if (key.startsWith('ext:')) return key.slice(4)
     return allRepoByKey.get(key)?.name ?? key.split('/').pop() ?? key
   }
+  const missingRunsNote = missingRunsText(missingRuns, labelOf)
   const { lanes, quiet } = useMemo(
     () =>
       buildLanes(entries, win, {
@@ -504,6 +513,14 @@ export function ActivityTimelineView({
           <span className="truncate">GitHub feed warning (showing cached data): {snapshot.githubError}</span>
         </div>
       )}
+      {missingRunsNote && (
+        <div className="flex shrink-0 items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-200">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <span className="truncate" title={missingRunsNote}>
+            {missingRunsNote}
+          </span>
+        </div>
+      )}
       {localQuery.error && mirrorKnown && !isServerMirror && (
         <div className="flex shrink-0 items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1 text-[11px] text-amber-200">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
@@ -595,6 +612,7 @@ export function ActivityTimelineView({
             highlightIds={highlightIds}
             focus={focus}
             labelOf={labelOf}
+            runsSince={runsSince}
             onToggleLane={(key) =>
               setExpanded((prev) => {
                 const next = new Set(prev)

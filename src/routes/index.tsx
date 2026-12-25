@@ -41,13 +41,20 @@ import { RunDrawer } from '../components/RunDrawer'
 import { RunnersModal } from '../components/RunnersModal'
 import { WatchersView } from '../components/WatchersView'
 import { WorkspacesModal } from '../components/WorkspacesModal'
-import { getActivitySnapshot, getCachedDashboardSnapshot, getDashboardSnapshot } from '../functions/dashboard'
+import {
+  getActivitySnapshot,
+  getCachedDashboardSnapshot,
+  getDashboardSnapshot,
+  getRepoDetail,
+} from '../functions/dashboard'
+import { repoDetailQuery } from '../lib/forge-data'
 import { getOutdatedDepsSnapshot } from '../functions/deps'
 import { getQuotaOverviewFn, getWorkQueueFn, markQueueItemStatusFn } from '../functions/quota'
 import { getAgentRunsFn, getRunners } from '../functions/runners'
 import { getWatchersSnapshot } from '../functions/watchers'
 import { getFocusedRepoKeys } from '../lib/graph'
 import { formatDurationCompact } from '../lib/quota-policy'
+import { needsLocalCheck } from '../lib/local-git'
 import { dashboardSearchSchema } from '../lib/types'
 import { cn, formatRelativeTime, parseCsvParam, toCsvParam } from '../lib/utils'
 import type { DispatchDraft } from '../lib/runner-types'
@@ -249,7 +256,7 @@ function DashboardPage() {
           case 'issues':
             return r.openIssueCount > 0
           case 'dirty':
-            return (r.local?.dirtyCount ?? 0) > 0
+            return needsLocalCheck(r.local)
           case 'behind':
             return (r.local?.behind ?? 0) > 0
           case 'agents':
@@ -289,7 +296,11 @@ function DashboardPage() {
         queryClient.setQueryData(['activity-snapshot'], freshActivity)
       }
       if (selectedRepo) {
-        await queryClient.invalidateQueries({ queryKey: ['repo-detail', selectedRepo.url] })
+        const { queryKey, data } = repoDetailQuery(fresh.repos.find((r) => r.key === selectedRepo.key) ?? selectedRepo)
+        // The page shows the error of a failed request
+        await queryClient
+          .fetchQuery({ queryKey, queryFn: () => getRepoDetail({ data: { ...data, force: true } }) })
+          .catch(() => {})
       }
     } finally {
       setIsForceRefreshing(false)
@@ -824,6 +835,13 @@ function DashboardPage() {
               repos={filteredRepos}
               snapshot={depsSnapshot}
               isLoading={depsQuery.isLoading}
+              error={
+                depsQuery.error
+                  ? depsQuery.error instanceof Error
+                    ? depsQuery.error.message
+                    : String(depsQuery.error)
+                  : null
+              }
               isServerMirror={isServerMirror}
               onSelectRepo={openRepo}
               onDispatch={(draft) => setDispatchDraft(draft)}

@@ -8,9 +8,10 @@ import {
 } from '@tanstack/react-table/legacy'
 import type { LegacyColumnDef } from '@tanstack/react-table/legacy'
 import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, GitPullRequest, Lock, Network } from 'lucide-react'
+import { hasForgeData } from '../lib/forge-data'
 import { cn, formatRelativeTime } from '../lib/utils'
 import { McpBadge } from './PublishedMcp'
-import { CiStatusBadge, ForgeBadge, StackBadge, TechBadge } from './StatusBadges'
+import { CiStatusBadge, ForgeBadge, NoForgeDataBadge, StackBadge, TechBadge, UpstreamGoneBadge } from './StatusBadges'
 import type { SortingState } from '@tanstack/table-core'
 import type { RepoRecord } from '../lib/types'
 import type { RepoDepsSummary } from '../server/deps'
@@ -124,7 +125,7 @@ export function RepoTable({
           const r = info.row.original
           return (
             <div className="flex flex-col gap-1">
-              <CiStatusBadge state={r.ciState} />
+              {hasForgeData(r) ? <CiStatusBadge state={r.ciState} /> : <NoForgeDataBadge />}
               {r.workflows.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {r.workflows.slice(0, 3).map((wf) => {
@@ -219,7 +220,7 @@ export function RepoTable({
           }
           const unchecked = summary.unchecked.length > 0 && (
             <span
-              title={`Registry lookup failed for ${summary.unchecked.map((u) => u.name).join(', ')}`}
+              title={`Not checked: ${summary.unchecked.map((u) => `${u.name} (${u.error})`).join(', ')}`}
               className="text-amber-300"
             >
               {summary.unchecked.length}?
@@ -256,7 +257,7 @@ export function RepoTable({
         cell: (info) => {
           const r = info.row.original
           if (r.openPrCount === 0) {
-            return <span className="font-mono text-xs text-slate-600">0</span>
+            return <span className="font-mono text-xs text-slate-600">{hasForgeData(r) ? '0' : '—'}</span>
           }
           const hasFailingPr = r.openPrs.some((p) => p.ciState === 'FAILURE' || p.ciState === 'ERROR')
           return (
@@ -277,7 +278,9 @@ export function RepoTable({
         cell: (info) => {
           const n = info.getValue()
           return (
-            <span className={cn('font-mono text-xs', n > 0 ? 'font-medium text-cyan-300' : 'text-slate-600')}>{n}</span>
+            <span className={cn('font-mono text-xs', n > 0 ? 'font-medium text-cyan-300' : 'text-slate-600')}>
+              {hasForgeData(info.row.original) ? n : '—'}
+            </span>
           )
         },
       }),
@@ -337,9 +340,15 @@ export function RepoTable({
                     >
                       {loc.branch}
                     </span>
-                    {loc.dirtyCount > 0 && (
+                    {loc.statusError && (
+                      <span className="rounded bg-rose-500/20 px-1 text-rose-300" title={loc.statusError}>
+                        git status failed
+                      </span>
+                    )}
+                    {(loc.dirtyCount ?? 0) > 0 && (
                       <span className="rounded bg-amber-500/20 px-1 text-amber-300">*{loc.dirtyCount}</span>
                     )}
+                    {loc.upstreamGone && <UpstreamGoneBadge ahead={loc.ahead} />}
                     {loc.ahead > 0 && <span className="text-emerald-400">↑{loc.ahead}</span>}
                     {loc.behind > 0 && <span className="text-rose-400">↓{loc.behind}</span>}
                   </div>

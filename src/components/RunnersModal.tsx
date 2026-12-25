@@ -25,6 +25,7 @@ import {
   detectLocalRunnersFn,
   discoverT3HubFn,
   getRunners,
+  getSkippedRunnersCountFn,
   installAcpRegistryAgentFn,
   listAcpRegistryFn,
   pairT3NativeQuotaFn,
@@ -207,6 +208,12 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
   const runnersQuery = useQuery({
     queryKey: ['runners-list'],
     queryFn: () => getRunners(),
+    enabled: open,
+  })
+
+  const skippedRunnersQuery = useQuery({
+    queryKey: ['runners-skipped-count'],
+    queryFn: () => getSkippedRunnersCountFn(),
     enabled: open,
   })
 
@@ -411,6 +418,13 @@ export function RunnersModal({ open, isServerMirror = false, onClose }: RunnersM
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {(skippedRunnersQuery.data ?? 0) > 0 && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+              {skippedRunnersQuery.data === 1
+                ? '1 runner entry in runners.json could not be read and was left untouched on disk.'
+                : `${skippedRunnersQuery.data} runner entries in runners.json could not be read and were left untouched on disk.`}
+            </div>
+          )}
           {/* Auto-detected local loopback runners */}
           {!isServerMirror && (detectedQuery.data ?? []).filter((d) => !d.alreadyConfigured).length > 0 && (
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.07] p-3.5">
