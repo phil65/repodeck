@@ -4,12 +4,18 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { saveAccounts } from '../src/server/accounts'
-import { collectOutdatedDepsSnapshot, interpretNpmOutdatedResult } from '../src/server/deps'
+import {
+  collectOutdatedDepsSnapshot,
+  interpretNpmOutdatedResult,
+  runDepUpdate,
+  runSolverDryRun,
+} from '../src/server/deps'
 
 const tempDirs: string[] = []
 const origRoot = process.env.REPODECK_ROOT
 const origCache = process.env.REPODECK_CACHE_DIR
 const origFetch = globalThis.fetch
+const origPath = process.env.PATH
 
 async function makeTempDir(): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'repodeck-deps-fixes-'))
@@ -25,6 +31,7 @@ async function initGitRepo(dir: string, slug: string): Promise<void> {
 
 afterEach(async () => {
   globalThis.fetch = origFetch
+  process.env.PATH = origPath
   if (origRoot === undefined) delete process.env.REPODECK_ROOT
   else process.env.REPODECK_ROOT = origRoot
   if (origCache === undefined) delete process.env.REPODECK_CACHE_DIR
@@ -260,5 +267,138 @@ describe('#69: npm outdated --json exit code 1 with outdated packages is ok', ()
 
     const crash = interpretNpmOutdatedResult(1, '', 'npm ERR! something broke', 'Command failed')
     expect(crash.ok).toBe(false)
+  })
+})
+
+describe('workspace members that differ from each other', () => {
+  /** A workspace folder with the given files, `latest` for every package, and package managers that only print */
+  async function setup(files: Record<string, unknown>) {
+    const tmp = await makeTempDir()
+    process.env.REPODECK_CACHE_DIR = path.join(tmp, 'cache')
+    process.env.REPODECK_ROOT = path.join(tmp, 'ws')
+    await saveAccounts([])
+    for (const [file, content] of Object.entries(files)) {
+      const full = path.join(tmp, 'ws', file)
+      await fs.mkdir(path.dirname(full), { recursive: true })
+      await fs.writeFile(full, typeof content === 'string' ? content : JSON.stringify(content))
+    }
+    for (const repo of await fs.readdir(path.join(tmp, 'ws'))) {
+      await initGitRepo(path.join(tmp, 'ws', repo), `acme/${repo}`)
+    }
+    await fs.mkdir(path.join(tmp, 'bin'))
+    for (const bin of ['npm', 'bun', 'pnpm', 'uv']) {
+      await fs.writeFile(path.join(tmp, 'bin', bin), '#!/bin/sh\necho "$@"\n', { mode: 0o755 })
+    }
+    process.env.PATH = `${path.join(tmp, 'bin')}:${origPath}`
+    globalThis.fetch = (async (input: string | URL | Request) =>
+      String(input).includes('pypi.org')
+        ? Response.json({ info: { version: '3.0.0' } })
+        : Response.json({ version: '3.0.0' })) as unknown as typeof fetch
+    return (await collectOutdatedDepsSnapshot({ force: true })).byRepo
+  }
+
+  const member = (name: string, more: object) => ({ name, ...more })
+  const dep = { dependencies: { lib: '*' } }
+  const bump = async (repo: string, ecosystem: 'npm' | 'pypi', group?: 'runtime' | 'dev') =>
+    (
+      await runDepUpdate({
+        repoKey: `acme/${repo}`,
+        ecosystem,
+        mode: 'latest',
+        packageName: 'lib',
+        targetVersion: '3.0.0',
+        group,
+      })
+    ).cmd
+
+  test('`**` finds members at every depth, and excludes too', async () => {
+    const byRepo = await setup({
+      'deep/package.json': { name: 'deep', workspaces: ['apps/**', '!**/test'] },
+      'deep/apps/web/package.json': member('web', { dependencies: { shallow: '1' } }),
+      'deep/apps/web/plugins/x/package.json': member('x', { dependencies: { nested: '1' } }),
+      'deep/apps/web/node_modules/y/package.json': member('y', { dependencies: { installed: '1' } }),
+      'deep/apps/web/test/package.json': member('t', { dependencies: { excluded: '1' } }),
+      'deep/yarn.lock': '',
+    })
+    const unchecked = byRepo['acme/deep']!.unchecked
+    expect(unchecked.map((u) => u.name).sort()).toEqual(['nested', 'shallow'])
+    expect(unchecked[0]!.error).toBe('yarn.lock is not read')
+  })
+
+  test('the oldest version of the members is compared, as runtime dependency if it is one anywhere', async () => {
+    const files = (repo: string) => ({
+      [`${repo}/package.json`]: { name: repo, workspaces: ['packages/*'], devDependencies: { lib: '*' } },
+      [`${repo}/packages/a/package.json`]: member('@x/a', dep),
+      [`${repo}/packages/b/package.json`]: member('@x/b', dep),
+    })
+    const byRepo = await setup({
+      ...files('npm-ws'),
+      'npm-ws/package-lock.json': {
+        packages: { 'node_modules/lib': { version: '3.0.0' }, 'packages/b/node_modules/lib': { version: '1.0.0' } },
+      },
+      ...files('bun-ws'),
+      'bun-ws/bun.lock': {
+        workspaces: { '': { name: 'bun-ws' }, 'packages/a': { name: '@x/a' }, 'packages/b': { name: '@x/b' } },
+        packages: { lib: ['lib@3.0.0'], '@x/b/lib': ['lib@1.0.0'] },
+      },
+      ...files('pnpm-ws'),
+      'pnpm-ws/pnpm-lock.yaml': `importers:
+  .: { devDependencies: { lib: { version: 3.0.0 } } }
+  packages/a: { dependencies: { lib: { version: 3.0.0 } } }
+  packages/b: { dependencies: { lib: { version: 1.0.0(react@18.0.0) } } }
+`,
+    })
+    for (const repo of ['npm-ws', 'bun-ws', 'pnpm-ws']) {
+      const outdated = byRepo[`acme/${repo}`]!.outdated
+      expect(outdated.map((d) => [repo, d.name, d.locked, d.group])).toEqual([[repo, 'lib', '1.0.0', 'runtime']])
+    }
+  })
+
+  test('an update changes the manifests that have the package, not the one of the root', async () => {
+    await setup({
+      'npm-ws/package.json': { name: 'npm-ws', workspaces: ['packages/*'] },
+      'npm-ws/packages/a/package.json': member('@x/a', dep),
+      'npm-ws/packages/b/package.json': member('@x/b', { devDependencies: { lib: '*' } }),
+      'npm-ws/packages/c/package.json': member('@x/c', {}),
+      'npm-ws/package-lock.json': { packages: { 'node_modules/lib': { version: '1.0.0' } } },
+      'bun-ws/package.json': { name: 'bun-ws', workspaces: ['packages/*'] },
+      'bun-ws/packages/a/package.json': member('@x/a', dep),
+      'bun-ws/bun.lock': { packages: { lib: ['lib@1.0.0'] } },
+      'pnpm-ws/package.json': { name: 'pnpm-ws' },
+      'pnpm-ws/pnpm-workspace.yaml': 'packages: ["packages/*"]',
+      'pnpm-ws/packages/a/package.json': member('@x/a', dep),
+      'pnpm-ws/pnpm-lock.yaml': 'importers: { packages/a: { dependencies: { lib: { version: 1.0.0 } } } }',
+      'uv-ws/pyproject.toml': '[project]\nname = "uv-ws"\n[tool.uv.workspace]\nmembers = ["packages/*"]\n',
+      'uv-ws/packages/a/pyproject.toml': '[project]\nname = "a"\ndependencies = ["lib"]\n',
+      'uv-ws/packages/b/pyproject.toml': '[project]\nname = "b"\n[dependency-groups]\ndocs = ["lib"]\n',
+      'uv-ws/uv.lock': '[[package]]\nname = "lib"\nversion = "1.0.0"\n',
+      'single/package.json': { name: 'single', devDependencies: { lib: '*' } },
+      'single/package-lock.json': { packages: { 'node_modules/lib': { version: '1.0.0' } } },
+    })
+    expect(await bump('npm-ws', 'npm', 'runtime')).toBe(
+      'npm install --workspace=packages/a --workspace=packages/b lib@3.0.0',
+    )
+    expect(await bump('bun-ws', 'npm', 'runtime')).toBe('bun update -r --latest lib')
+    expect(await bump('pnpm-ws', 'npm', 'runtime')).toBe('pnpm update -r --latest lib')
+    expect(await bump('uv-ws', 'pypi', 'runtime')).toBe(
+      'uv add --package=a lib>=3.0.0 && uv add --package=b --group docs lib>=3.0.0',
+    )
+    expect(await bump('single', 'npm', 'dev')).toBe('npm install --save-dev lib@3.0.0')
+    expect((await runSolverDryRun({ repoKey: 'acme/pnpm-ws', ecosystem: 'npm' })).cmd).toBe('pnpm outdated -r --json')
+    expect((await runSolverDryRun({ repoKey: 'acme/bun-ws', ecosystem: 'npm' })).cmd).toBe('bun outdated -r')
+  })
+
+  test('npm lists a package once for each member that has it', () => {
+    const entry = (dependent: string, current: string) => ({ current, wanted: current, latest: '7.0.0', dependent })
+    const res = interpretNpmOutdatedResult(
+      1,
+      JSON.stringify({ 'is-number': [entry('core', '6.0.0'), entry('ui', '5.0.0')] }),
+      '',
+    )
+    expect(res).toEqual({
+      ok: true,
+      output:
+        'is-number (core): 6.0.0 → wanted 6.0.0, latest 7.0.0\nis-number (ui): 5.0.0 → wanted 5.0.0, latest 7.0.0',
+    })
   })
 })

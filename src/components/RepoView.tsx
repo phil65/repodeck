@@ -1316,7 +1316,8 @@ export function RepoView({
                   <div className="border-b border-white/8 bg-[#0b0e14] p-3">
                     <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-slate-400">
                       <span>
-                        $ {dryRunResult.cmd} ({dryRunResult.durationMs}ms · exit {dryRunResult.exitCode})
+                        $ {dryRunResult.cmd} ({dryRunResult.durationMs}ms ·{' '}
+                        {dryRunResult.ok ? 'ok' : `exit ${dryRunResult.exitCode}`})
                       </span>
                       <button
                         type="button"
