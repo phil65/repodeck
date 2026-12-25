@@ -32,7 +32,7 @@ beforeEach(async () => {
   delete process.env.REPODECK_MIRROR
   repo = path.join(tmp, 'ws', 'app')
   await fs.mkdir(repo, { recursive: true })
-  git('init', '-q')
+  git('init', '-q', '-b', 'main')
   git('config', 'user.email', 'test@example.com')
   git('config', 'user.name', 'Test Dev')
   git('config', 'core.autocrlf', 'false')
