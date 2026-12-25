@@ -293,6 +293,21 @@ function SubLaneIcon({ sub }: { sub: SubLane }) {
 // ---------------------------------------------------------------------------------------------
 // Lanes
 
+/** Hatches the part of a lane whose CI runs are not loaded: an empty stretch there means nothing. */
+function NotLoaded({ until, win, labelWidth }: { until: number | undefined; win: TimeWindow; labelWidth: number }) {
+  if (until === undefined || until <= win.start) return null
+  const width = Math.min(1, (until - win.start) / (win.end - win.start)) * 100
+  return (
+    <div className="absolute inset-y-0 right-0" style={{ left: labelWidth }}>
+      <div
+        title="CI runs of this time are not loaded"
+        className="h-full bg-[repeating-linear-gradient(135deg,rgba(251,191,36,0.10)_0_4px,transparent_4px_9px)]"
+        style={{ width: `${width}%` }}
+      />
+    </div>
+  )
+}
+
 export interface TimelineLanesProps {
   lanes?: Lane[]
   /** Single-repo mode: render branches / worktrees / PRs directly as top-level swimlanes. */
@@ -309,6 +324,8 @@ export interface TimelineLanesProps {
   /** Scroll this item's mark into view; a new `seq` asks again */
   focus: { id: string; seq: number } | null
   labelOf?: (repoKey: string) => string
+  /** From when on a repo's CI runs are loaded, for repos where older ones are missing */
+  runsSince?: ReadonlyMap<string, number>
   onToggleLane?: (key: string) => void
   onWindowChange: (win: TimeWindow) => void
   onHoverItem: (item: ActivityItem | null) => void
@@ -333,6 +350,7 @@ export function TimelineLanes(props: TimelineLanesProps) {
     highlightIds,
     focus,
     labelOf = (k) => k,
+    runsSince,
     onToggleLane,
     onWindowChange,
     onHoverItem,
@@ -586,6 +604,7 @@ export function TimelineLanes(props: TimelineLanesProps) {
                       <span className="truncate">{lane.label}</span>
                       <span className="ml-auto shrink-0 text-[9px] text-slate-600">{lane.entries.length}</span>
                     </button>
+                    <NotLoaded until={runsSince?.get(lane.key)} win={win} labelWidth={labelWidth} />
                     <MarkRow
                       entries={lane.entries}
                       win={win}

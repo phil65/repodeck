@@ -46,6 +46,7 @@ import {
   followWindow,
   formatDuration,
   mergeRepoActivityItems,
+  missingRunsText,
   overlaps,
   padFor,
   runningNow,
@@ -203,6 +204,8 @@ function RepoActivityTimeline({
     const combined = [...(activitySnapshot?.events ?? []), ...(local?.items ?? [])]
     return mergeRepoActivityItems(repo, combined, detail, runs)
   }, [repo, activitySnapshot?.events, local?.items, detail, runs])
+
+  const missingRunsNote = missingRunsText((activitySnapshot?.missingRuns ?? []).filter((m) => m.repoKey === repo.key))
 
   const repoWorktrees = useMemo(
     () => (local?.worktrees ?? []).filter((w) => w.repoKey === repo.key),
@@ -406,6 +409,13 @@ function RepoActivityTimeline({
           </button>
         </div>
       </div>
+
+      {missingRunsNote && (
+        <p className="flex items-center gap-1.5 px-3.5 pb-1.5 text-[11px] text-amber-200">
+          <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+          {missingRunsNote}
+        </p>
+      )}
 
       {/* 7-day density overview + brush */}
       <TimelineOverview

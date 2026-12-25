@@ -370,6 +370,14 @@ export interface ActivitySnapshot {
   events: ActivityItem[]
   githubEventsCount: number
   githubError: string | null
+  /** Repos whose CI runs of the last 7 days are not all in `events` */
+  missingRuns: MissingRuns[]
+}
+
+export interface MissingRuns {
+  repoKey: string
+  /** Runs created before this time are missing; null when none could be loaded */
+  before: string | null
 }
 
 export const focusDirectionSchema = z.enum(['both', 'upstream', 'downstream'])

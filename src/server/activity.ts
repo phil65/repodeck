@@ -4,7 +4,7 @@ import { collectDashboardSnapshot } from './collector'
 import { getGithubToken } from './github'
 import { loadAgentRuns } from './runners'
 import { runPool } from './workspace'
-import type { ActivityCommitItem, ActivityItem, ActivitySnapshot, RepoRecord } from '../lib/types'
+import type { ActivityCommitItem, ActivityItem, ActivitySnapshot, MissingRuns, RepoRecord } from '../lib/types'
 
 const EVENTS_TTL_MS = 3 * 60 * 1000 // 3 minutes
 const ZERO_SHA = '0000000000000000000000000000000000000000'
@@ -99,6 +99,18 @@ const RUNS_RANGE_MS = 7 * 24 * 60 * 60 * 1000
 /** Repos whose recent workflow runs are fetched (most recently pushed first) */
 const MAX_RUN_REPOS = 30
 
+/** Pages of 100 runs read per repo; a repo with more is listed in `missingRuns` */
+const MAX_RUN_PAGES = 5
+const RUNS_PER_PAGE = 100
+/** Events of the last 7 days are all kept, older ones (open issues, releases) up to this number */
+const MAX_EVENTS = 1200
+
+interface RunList {
+  runs: RawWorkflowRun[]
+  /** Whether these are all runs of the last 7 days */
+  complete: boolean
+}
+
 interface RawWorkflowRun {
   id: number
   name?: string | null
@@ -115,47 +127,71 @@ interface RawWorkflowRun {
 }
 
 /**
- * The last 7 days of a GitHub repo's workflow runs (one page). Cached like the events feed, with
- * the ETag: an unchanged list costs a 304.
+ * The last 7 days of a GitHub repo's workflow runs, newest first, up to `MAX_RUN_PAGES` pages.
+ * Cached like the events feed, with the ETag of the first page: an unchanged list costs a 304.
  */
 async function fetchGithubWorkflowRuns(
   fullName: string,
   token: string | null,
   force: boolean,
-): Promise<{ runs: RawWorkflowRun[] | null; error: string | null }> {
-  const cacheKey = `github_runs_v1_${fullName.toLowerCase().replace(/[^a-z0-9._-]+/g, '_')}`
-  const cached = await readCache<RawWorkflowRun[]>(cacheKey, RUNS_TTL_MS)
-  if (!force && cached?.isFresh) return { runs: cached.data, error: null }
+): Promise<{ list: RunList | null; error: string | null }> {
+  const cacheKey = `github_runs_v2_${fullName.toLowerCase().replace(/[^a-z0-9._-]+/g, '_')}`
+  const cached = await readCache<RunList>(cacheKey, RUNS_TTL_MS)
+  if (!force && cached?.isFresh) return { list: cached.data, error: null }
 
-  const headers: Record<string, string> = {
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'repodeck',
-    'X-GitHub-Api-Version': '2022-11-28',
-  }
-  if (token) headers.Authorization = `Bearer ${token}`
-  if (cached?.etag) headers['If-None-Match'] = cached.etag
   const since = new Date(Date.now() - RUNS_RANGE_MS).toISOString().slice(0, 10)
-  try {
+  const readPage = async (page: number, etag?: string) => {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'repodeck',
+      'X-GitHub-Api-Version': '2022-11-28',
+    }
+    if (token) headers.Authorization = `Bearer ${token}`
+    if (etag) headers['If-None-Match'] = etag
     const res = await fetch(
-      `https://api.github.com/repos/${fullName}/actions/runs?per_page=50&created=%3E%3D${since}`,
+      `https://api.github.com/repos/${fullName}/actions/runs?per_page=${RUNS_PER_PAGE}&page=${page}&created=%3E%3D${since}`,
       { headers, signal: AbortSignal.timeout(12_000) },
     )
-    if (res.status === 304 && cached) {
-      await writeCache(cacheKey, cached.data, cached.etag)
-      return { runs: cached.data, error: null }
-    }
-    if (!res.ok) {
-      const msg = `GitHub workflow runs HTTP ${res.status} for ${fullName}`
-      return { runs: cached?.data ?? null, error: msg }
-    }
-    const body = (await res.json()) as { workflow_runs?: RawWorkflowRun[] }
+    if (res.status === 304) return null
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const body = (await res.json()) as { total_count?: number; workflow_runs?: RawWorkflowRun[] }
     const runs = Array.isArray(body.workflow_runs) ? body.workflow_runs : []
-    await writeCache(cacheKey, runs, res.headers.get('etag') ?? undefined)
-    return { runs, error: null }
+    return { runs, total: body.total_count ?? runs.length, etag: res.headers.get('etag') ?? undefined }
+  }
+
+  let list: RunList | null = null
+  try {
+    // The ETag is for the first page only: later ones are read again while a run on them goes on
+    const settled = !cached?.data.runs.slice(RUNS_PER_PAGE).some((r) => r.status !== 'completed')
+    const first = await readPage(1, settled ? cached?.etag : undefined)
+    if (!first) {
+      if (!cached) throw new Error('HTTP 304')
+      await writeCache(cacheKey, cached.data, cached.etag)
+      return { list: cached.data, error: null }
+    }
+    list = { runs: first.runs, complete: false }
+    const pages = Math.ceil(first.total / RUNS_PER_PAGE)
+    const known = new Set(list.runs.map((r) => r.id))
+    for (let page = 2; page <= Math.min(MAX_RUN_PAGES, pages); page++) {
+      const next = (await readPage(page))?.runs ?? []
+      // A run that started meanwhile moves the last one of a page to the next page
+      list.runs.push(...next.filter((r) => !known.has(r.id)))
+      for (const r of next) known.add(r.id)
+    }
+    list.complete = pages <= MAX_RUN_PAGES
+    await writeCache(cacheKey, list, first.etag)
+    return { list, error: null }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return { runs: cached?.data ?? null, error: `GitHub workflow runs for ${fullName}: ${msg}` }
+    return { list: list ?? cached?.data ?? null, error: `GitHub workflow runs for ${fullName}: ${msg}` }
   }
+}
+
+/** What is missing in `list`: the runs before the oldest one it has. Null when it has all. */
+function missingRunsOf(repoKey: string, list: RunList | null): MissingRuns | null {
+  if (!list) return { repoKey, before: null }
+  if (list.complete) return null
+  return { repoKey, before: list.runs.at(-1)?.created_at ?? null }
 }
 
 /** Statuses of a run that is not finished: GitHub Actions, GitLab, Gitea / Forgejo */
@@ -624,16 +660,18 @@ export async function collectActivitySnapshot(opts?: { force?: boolean }): Promi
         Date.now() - Date.parse(r.pushedAt) <= RUNS_RANGE_MS,
     )
     .sort((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''))
-    .slice(0, MAX_RUN_REPOS)
+  const missingRuns: MissingRuns[] = runRepos.slice(MAX_RUN_REPOS).map((r) => ({ repoKey: r.key, before: null }))
   // A few at a time: many parallel requests time out on a busy machine
-  const runResults = await runPool(runRepos, 6, async (r) => {
+  const runResults = await runPool(runRepos.slice(0, MAX_RUN_REPOS), 6, async (r) => {
     const acc = accounts.find((a) => a.id === r.accountId)
     const token = resolveAccountToken(acc?.tokenEnv) ?? defaultGithubToken
     return { r, ...(await fetchGithubWorkflowRuns(r.fullName, token, force)) }
   })
-  for (const { r, runs, error } of runResults) {
+  for (const { r, list, error } of runResults) {
     if (error) errors.push(error)
-    for (const run of runs ?? []) {
+    const missing = missingRunsOf(r.key, list)
+    if (missing) missingRuns.push(missing)
+    for (const run of list?.runs ?? []) {
       if (!run?.id || !run.updated_at) continue
       const id = `ci:${r.fullName}:${run.id}`
       runIds.add(id)
@@ -835,12 +873,14 @@ export async function collectActivitySnapshot(opts?: { force?: boolean }): Promi
   }
 
   events.sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+  const rangeStart = new Date(Date.now() - RUNS_RANGE_MS).toISOString()
 
   return {
     generatedAt: new Date().toISOString(),
     fromCache: !anyLive,
-    events: events.slice(0, 1200),
+    events: events.filter((ev, i) => i < MAX_EVENTS || ev.timestamp >= rangeStart),
     githubEventsCount,
     githubError: errors.length > 0 ? errors[0] : null,
+    missingRuns,
   }
 }

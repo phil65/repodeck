@@ -6,7 +6,10 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { hasForgeData } from '../src/lib/forge-data'
+import { missingRunsText, runsLoadedSince } from '../src/lib/timeline'
 import { saveAccounts } from '../src/server/accounts'
+import { collectActivitySnapshot } from '../src/server/activity'
+import { writeCache } from '../src/server/cache'
 import { collectDashboardSnapshot } from '../src/server/collector'
 import { fetchForgeRepoDetail } from '../src/server/forges'
 import { handleMcpJsonRpc } from '../src/server/mcp-server'
@@ -164,4 +167,97 @@ test('the parts of the repo page that failed have an error, and are read again',
   // A complete answer is kept for a minute
   answer = () => 403
   expect(await detail()).toEqual(full)
+})
+
+const HOUR = 3600_000
+
+/** `count` runs, newest first and `everyHours` apart, the oldest one failed. */
+const workflowRuns = (count: number, everyHours: number) =>
+  Array.from({ length: count }, (_, i) => {
+    const at = new Date(Date.now() - (i + 1) * everyHours * HOUR).toISOString()
+    const conclusion = i === count - 1 ? 'failure' : 'success'
+    return { id: i + 1, status: 'completed', conclusion, created_at: at, run_started_at: at, updated_at: at }
+  })
+
+/** The activity of repos in the dashboard snapshot, with these runs on GitHub (null: HTTP 500). */
+async function activityOf(runs: Record<string, ReturnType<typeof workflowRuns> | null>, failPage?: number) {
+  const repos = Object.keys(runs).map((name, i) => ({
+    key: `acme/${name}`,
+    forge: 'github',
+    accountId: 'gh',
+    host: 'github.com',
+    owner: 'acme',
+    name,
+    fullName: `acme/${name}`,
+    url: `https://github.com/acme/${name}`,
+    isArchived: false,
+    pushedAt: new Date(Date.now() - i * 1000).toISOString(),
+    defaultBranch: 'main',
+    workflows: [],
+    openPrs: [],
+    openIssues: [],
+    latestRelease: null,
+    headCommit: null,
+    local: null,
+  }))
+  await saveAccounts([{ id: 'gh', label: 'gh', url: 'https://github.com/acme', forge: 'github', enabled: true }])
+  await writeCache('dashboard_snapshot_v7', { repos, workspaceFolders: [], accounts: [], stacks: [] })
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input))
+    const name = /^\/repos\/acme\/(.+)\/actions\/runs$/.exec(url.pathname)?.[1]
+    if (!name) return Response.json([])
+    const size = Number(url.searchParams.get('per_page'))
+    const page = Number(url.searchParams.get('page') ?? 1)
+    const all = runs[name]
+    if (!all || page === failPage) return new Response('', { status: 500 })
+    return Response.json({ total_count: all.length, workflow_runs: all.slice((page - 1) * size, page * size) })
+  }) as typeof fetch
+  const snap = await collectActivitySnapshot({ force: true })
+  return { ...snap, ci: snap.events.filter((e) => e.kind === 'ci') }
+}
+
+test('the activity has all CI runs of the last 7 days, also of busy repos', async () => {
+  const { ci, missingRuns } = await activityOf({
+    app: workflowRuns(270, 0.5),
+    ...Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`r${i}`, workflowRuns(49, 3)])),
+  })
+  expect(ci).toHaveLength(270 + 24 * 49)
+  expect(ci.filter((e) => e.tone === 'danger')).toHaveLength(25)
+  expect(missingRuns).toEqual([])
+})
+
+test('the activity says which CI runs it does not have', async () => {
+  const busy = workflowRuns(520, 0.25)
+  const capped = await activityOf({ busy, broken: null })
+  expect(capped.ci).toHaveLength(500)
+  expect(capped.githubError).toContain('acme/broken')
+  expect(capped.missingRuns).toEqual([
+    { repoKey: 'acme/busy', before: busy[499]!.created_at },
+    { repoKey: 'acme/broken', before: null },
+  ])
+
+  const half = workflowRuns(150, 0.5)
+  const partial = await activityOf({ half }, 2)
+  expect(partial.missingRuns).toEqual([{ repoKey: 'acme/half', before: half[99]!.created_at }])
+
+  const many = await activityOf(Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`r${i}`, []])))
+  expect(many.missingRuns).toEqual([{ repoKey: 'acme/r30', before: null }])
+})
+
+test('missing CI runs are named', () => {
+  const missing = [
+    { repoKey: 'acme/busy', before: AT },
+    { repoKey: 'acme/broken', before: null },
+  ]
+  const text = missingRunsText(
+    missing,
+    (key) => key.slice(5),
+    (iso) => iso.slice(0, 10),
+  )
+  expect(text).toBe('CI runs not loaded: busy before 2026-01-01, broken (none)')
+  expect(missingRunsText([])).toBeNull()
+  expect([...runsLoadedSince(missing, 5)]).toEqual([
+    ['acme/busy', Date.parse(AT)],
+    ['acme/broken', 5],
+  ])
 })
