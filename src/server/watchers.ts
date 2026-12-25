@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
-import { repodeckManifestSchema } from '../lib/manifest-schema'
+import { parseRepodeckManifest } from '../lib/manifest-schema'
 import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
 import { getCacheDir, getWorkspaceRoot } from './config'
@@ -156,12 +156,8 @@ export async function readRepoManifest(
     try {
       const raw = await fs.readFile(filePath, 'utf8')
       const tomlObj = parseToml(raw)
-      const parsed = repodeckManifestSchema.safeParse(tomlObj)
-      if (!parsed.success) {
-        const msg = parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join('; ')
-        return { manifest: null, filePath, error: msg }
-      }
-      return { manifest: parsed.data, filePath, error: null }
+      const { manifest, error } = parseRepodeckManifest(tomlObj)
+      return { manifest, filePath, error }
     } catch (err: any) {
       if (err?.code === 'ENOENT') continue
       return {

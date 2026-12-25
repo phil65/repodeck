@@ -82,7 +82,14 @@ async function detectDefaultGithubOwner(): Promise<string | null> {
   return null
 }
 
+let lastTomlAccountErrors: string[] = []
+
+export function getAccountsConfigErrors(): string[] {
+  return [...lastTomlAccountErrors]
+}
+
 async function loadOptionalTomlAccounts(): Promise<ForgeAccountConfig[] | null> {
+  lastTomlAccountErrors = []
   const candidates = [
     process.env.REPODECK_CONFIG,
     path.join(process.cwd(), 'repodeck.config.toml'),
@@ -90,14 +97,63 @@ async function loadOptionalTomlAccounts(): Promise<ForgeAccountConfig[] | null> 
   ].filter((x): x is string => Boolean(x))
 
   for (const file of candidates) {
+    let raw: string
     try {
-      const raw = await fs.readFile(file, 'utf8')
-      const parsed = accountsFileSchema.safeParse(parseToml(raw))
-      if (parsed.success && parsed.data.accounts.length > 0) {
-        return parsed.data.accounts
+      raw = await fs.readFile(file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      const msg = `${file}: ${err instanceof Error ? err.message : String(err)}`
+      lastTomlAccountErrors.push(msg)
+      console.warn(`[repodeck:accounts] ${msg}`)
+      return []
+    }
+
+    let tomlData: unknown
+    try {
+      tomlData = parseToml(raw)
+    } catch (err) {
+      const msg = `${file}: invalid TOML (${err instanceof Error ? err.message : String(err)})`
+      lastTomlAccountErrors.push(msg)
+      console.warn(`[repodeck:accounts] ${msg}`)
+      return []
+    }
+
+    if (!tomlData || typeof tomlData !== 'object' || Array.isArray(tomlData)) {
+      const msg = `${file}: expected TOML table with [[accounts]]`
+      lastTomlAccountErrors.push(msg)
+      console.warn(`[repodeck:accounts] ${msg}`)
+      return []
+    }
+
+    const rawAccounts = (tomlData as Record<string, unknown>).accounts
+    if (rawAccounts === undefined) continue
+    if (!Array.isArray(rawAccounts)) {
+      const msg = `${file}: "accounts" must be a list of [[accounts]] tables`
+      lastTomlAccountErrors.push(msg)
+      console.warn(`[repodeck:accounts] ${msg}`)
+      return []
+    }
+
+    const valid: ForgeAccountConfig[] = []
+    for (let i = 0; i < rawAccounts.length; i++) {
+      const entry = rawAccounts[i]
+      const res = forgeAccountConfigSchema.safeParse(entry)
+      if (res.success) {
+        valid.push(res.data)
+      } else {
+        const entryId =
+          entry && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string'
+            ? (entry as { id: string }).id
+            : `#${i + 1}`
+        const detail = res.error.issues.map((iss) => `${iss.path.join('.') || 'account'}: ${iss.message}`).join('; ')
+        const msg = `${file}: skipped invalid account ${entryId} (${detail})`
+        lastTomlAccountErrors.push(msg)
+        console.warn(`[repodeck:accounts] ${msg}`)
       }
-    } catch {
-      // ignore missing/unreadable
+    }
+
+    if (valid.length > 0 || lastTomlAccountErrors.length > 0) {
+      return valid
     }
   }
   return null

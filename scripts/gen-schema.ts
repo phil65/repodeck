@@ -19,7 +19,7 @@ const SCHEMAS = [
     description:
       'Formal manifest for declaring upstream spec/dependency watchers and recurring maintenance tasks in a repository.',
     schema: repodeckManifestSchema,
-    io: 'output',
+    io: 'input',
   },
   {
     file: 'eval-task.schema.json',

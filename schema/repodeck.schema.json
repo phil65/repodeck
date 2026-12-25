@@ -114,8 +114,7 @@
             "required": [
               "name",
               "type",
-              "repo",
-              "include_prereleases"
+              "repo"
             ],
             "additionalProperties": false
           },
@@ -500,9 +499,7 @@
             "required": [
               "name",
               "url",
-              "type",
-              "format",
-              "normalize_json"
+              "type"
             ],
             "additionalProperties": false
           },
@@ -593,8 +590,7 @@
             "required": [
               "name",
               "type",
-              "package",
-              "dist_tag"
+              "package"
             ],
             "additionalProperties": false
           },
@@ -859,8 +855,7 @@
             },
             "required": [
               "name",
-              "type",
-              "cadence"
+              "type"
             ],
             "additionalProperties": false
           }
@@ -923,17 +918,11 @@
         },
         "required": [
           "id",
-          "name",
-          "kind"
+          "name"
         ],
         "additionalProperties": false
       }
     }
   },
-  "required": [
-    "schema_version",
-    "watch",
-    "tasks"
-  ],
   "additionalProperties": false
 }

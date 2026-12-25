@@ -15,6 +15,7 @@ import { getCacheDir } from './config'
 import type { OutdatedDepsSnapshot } from './deps'
 import { getHiddenRepoKeys } from './hidden-repos'
 import { readValidatedListStore, updateValidatedListStore } from './json-store'
+import { loadAgentRuns } from './runners'
 import { readCachedOutdatedDepsSnapshot } from './deps'
 import { readCachedWatchersSnapshot } from './watchers'
 import { resolveRepoLocalPath } from './workspaces'
@@ -179,9 +180,18 @@ export async function removeWorkQueueItem(id: string): Promise<boolean> {
  * so the user can enqueue any of them in one click. Never triggers runs automatically.
  */
 export async function buildSuggestedCandidates(existingItems: WorkQueueItem[]): Promise<SuggestedQueueCandidate[]> {
+  const runs = await loadAgentRuns()
+  const runStatusById = new Map(runs.map((r) => [r.id, r.status]))
+  const activeRunStatuses = new Set(['starting', 'running', 'waiting'])
   const activeKeys = new Set(
     existingItems
-      .filter((i) => i.status === 'queued' || i.status === 'dispatched')
+      .filter((i) => {
+        if (i.status === 'queued') return true
+        if (i.status !== 'dispatched') return false
+        if (!i.lastRunId) return true
+        const runStatus = runStatusById.get(i.lastRunId)
+        return Boolean(runStatus && activeRunStatuses.has(runStatus))
+      })
       .map((i) => i.dedupeKey)
       .filter((k): k is string => Boolean(k)),
   )
