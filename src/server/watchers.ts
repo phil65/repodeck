@@ -294,6 +294,31 @@ async function githubRestEtag<T>(
   }
 }
 
+const MAX_PAGES = 5
+
+/** The first entry of a GitHub list that matches; reads further pages while there is none. */
+async function findInGithubList<T>(
+  endpoint: string,
+  cacheKey: string,
+  onFailure: (reason: string) => void,
+  matches: (entry: T) => boolean,
+): Promise<{ match: T | null; read: number; complete: boolean } | null> {
+  let read = 0
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const list = await githubRestEtag<T[]>(
+      `${endpoint}?per_page=100&page=${page}`,
+      page === 1 ? cacheKey : `${cacheKey}_p${page}`,
+      onFailure,
+    )
+    if (!list) return null
+    read += list.length
+    const match = list.find(matches)
+    if (match) return { match, read, complete: true }
+    if (list.length < 100) return { match: null, read, complete: true }
+  }
+  return { match: null, read, complete: false }
+}
+
 async function checkHttpSchema(
   item: Extract<WatchItem, { type: 'http-schema' }>,
   pinned: string | null,
@@ -392,7 +417,7 @@ async function checkWatchItem(
     failure = reason
   })
   if (!failure) return result
-  if (result.latest === null) return { ...result, summary: `${result.summary} (${failure})` }
+  if (result.latest === null) return { ...result, status: 'error', summary: `${result.summary} (${failure})` }
   // Cached data can still show drift, but it can't vouch for "up to date".
   return {
     ...result,
@@ -434,26 +459,29 @@ async function runWatchCheck(
 
   switch (item.type) {
     case 'github-release': {
-      const releases = await githubRestEtag<
-        Array<{ tag_name: string; prerelease: boolean; draft: boolean; html_url: string }>
-      >(`/repos/${item.repo}/releases?per_page=30`, `watch_gh_rel_${item.repo}`, onGithubFailure)
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/releases`
-      if (!releases) {
-        return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch releases' }
-      }
-      const match = releases.find((r) => {
+      const found = await findInGithubList<{
+        tag_name: string
+        prerelease: boolean
+        draft: boolean
+        html_url: string
+      }>(`/repos/${item.repo}/releases`, `watch_gh_rel_${item.repo}`, onGithubFailure, (r) => {
         if (r.draft) return false
         if (!item.include_prereleases && r.prerelease) return false
-        if (item.prefix && !r.tag_name.startsWith(item.prefix)) return false
-        return true
+        return !item.prefix || r.tag_name.startsWith(item.prefix)
       })
+      if (!found) {
+        return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch releases' }
+      }
+      const { match } = found
       if (!match) {
+        const what = item.prefix ? `No release matching prefix "${item.prefix}"` : 'No releases found'
         return {
           ...base,
           upstreamUrl,
-          status: 'unknown',
+          status: found.complete ? 'unknown' : 'error',
           latest: null,
-          summary: item.prefix ? `No release matching prefix "${item.prefix}"` : 'No releases found',
+          summary: found.complete ? what : `${what} in the newest ${found.read}`,
         }
       }
       const latest = match.tag_name
@@ -479,18 +507,25 @@ async function runWatchCheck(
     }
 
     case 'github-tag': {
-      const tags = await githubRestEtag<Array<{ name: string }>>(
-        `/repos/${item.repo}/tags?per_page=50`,
+      const upstreamUrl = item.url ?? `https://github.com/${item.repo}/tags`
+      const found = await findInGithubList<{ name: string }>(
+        `/repos/${item.repo}/tags`,
         `watch_gh_tags_${item.repo}`,
         onGithubFailure,
+        (t) => !item.prefix || t.name.startsWith(item.prefix),
       )
-      const upstreamUrl = item.url ?? `https://github.com/${item.repo}/tags`
-      if (!tags) {
+      if (!found) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch tags' }
       }
-      const match = item.prefix ? tags.find((t) => t.name.startsWith(item.prefix!)) : tags[0]
+      const { match } = found
       if (!match) {
-        return { ...base, upstreamUrl, status: 'unknown', latest: null, summary: 'No matching tags' }
+        return {
+          ...base,
+          upstreamUrl,
+          status: found.complete ? 'unknown' : 'error',
+          latest: null,
+          summary: found.complete ? 'No matching tags' : `No matching tag in the first ${found.read}`,
+        }
       }
       const latest = match.name
       const drifted = Boolean(pinned && pinned !== latest)
