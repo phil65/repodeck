@@ -8,6 +8,7 @@ import path from 'node:path'
 import { hasForgeData } from '../src/lib/forge-data'
 import { saveAccounts } from '../src/server/accounts'
 import { collectDashboardSnapshot } from '../src/server/collector'
+import { fetchForgeRepoDetail } from '../src/server/forges'
 import { handleMcpJsonRpc } from '../src/server/mcp-server'
 import { findRepo } from '../src/server/open-items'
 
@@ -110,4 +111,57 @@ test('a repo that no forge answers for has no CI state and no counts', async () 
   const overview = await callTool('repodeck_overview', {})
   expect(overview.totals).toMatchObject({ repos: 1, failingCi: 0, noForgeData: 1 })
   expect(overview.repos).toMatchObject([{ ciState: null, openPrCount: null, openIssueCount: null }])
+})
+
+test('the parts of the repo page that failed have an error, and are read again', async () => {
+  const run = { id: 7, name: 'ci', head_branch: 'main', head_sha: 'a'.repeat(40), run_number: 12, event: 'push' }
+  const release = { id: 1, tag_name: 'v1.0.0', name: 'v1.0.0', target_commitish: 'main', draft: false }
+  const commit = { message: 'fix x', author: { name: 'u', email: 'e', date: AT } }
+  const url = 'https://forge.test/x'
+  const github = (pathname: string) => {
+    if (pathname.endsWith('/actions/runs')) {
+      const times = { created_at: AT, updated_at: AT, status: 'completed', conclusion: 'failure' }
+      return { total_count: 1, workflow_runs: [{ ...run, ...times, workflow_id: 1, html_url: url, url }] }
+    }
+    if (pathname.endsWith('/releases')) {
+      const links = { html_url: url, url, upload_url: url, assets: [], author: { login: 'u', id: 1 }, body: '' }
+      return [{ ...release, ...links, prerelease: false, created_at: AT, published_at: AT }]
+    }
+    if (pathname.includes('/compare/')) {
+      const commits = [
+        { sha: 'b'.repeat(40), html_url: url, parents: [], commit: { ...commit, committer: commit.author } },
+      ]
+      return { status: 'ahead', ahead_by: 3, behind_by: 0, total_commits: 3, html_url: url, files: [], commits }
+    }
+    return null
+  }
+  const detail = () =>
+    fetchForgeRepoDetail({
+      repoUrl: 'https://github.com/acme/app',
+      fullName: 'acme/app',
+      defaultBranch: 'main',
+      latestReleaseTag: 'v1.0.0',
+      account: {
+        id: 'g',
+        label: 'g',
+        url: 'https://github.com/acme',
+        forge: 'github',
+        baseUrl: base,
+        tokenEnv: 'GITHUB_TOKEN',
+        enabled: true,
+      },
+    })
+
+  answer = (pathname) => (pathname.endsWith('/releases') ? github(pathname) : 403)
+  const partial = await detail()
+  expect(partial).toMatchObject({ workflowRuns: [], unreleasedTotal: null, recentReleases: [{ tagName: 'v1.0.0' }] })
+  expect(Object.keys(partial.errors).sort()).toEqual(['unreleased', 'workflowRuns'])
+  expect(partial.errors.workflowRuns).toContain('answer 403')
+
+  answer = github
+  const full = await detail()
+  expect(full).toMatchObject({ workflowRuns: [{ runNumber: 12 }], unreleasedTotal: 3, errors: {} })
+  // A complete answer is kept for a minute
+  answer = () => 403
+  expect(await detail()).toEqual(full)
 })

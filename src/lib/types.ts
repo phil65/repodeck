@@ -267,8 +267,11 @@ export interface RepoDetail {
   fullName: string
   workflowRuns: WorkflowRunDetail[]
   unreleasedCommits: CommitSummary[]
-  unreleasedTotal: number
+  /** Null when the comparison failed */
+  unreleasedTotal: number | null
   recentReleases: ReleaseInfo[]
+  /** Why a part could not be read; its list is empty then */
+  errors: { workflowRuns?: string; unreleased?: string; releases?: string }
   fetchedAt: string
 }
 
