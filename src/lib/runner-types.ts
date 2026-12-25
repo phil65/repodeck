@@ -331,13 +331,47 @@ export function buildDeliverySection(
   ].join('\n')
 }
 
-const STRATEGY_SECTION_RE = /\n*## Sync Strategy \([^)]+\)\n[\s\S]*?(?=\n\n## |\s*$)/g
-const DELIVERY_SECTION_RE = /\n*## Delivery\n[\s\S]*?(?=\n\n## |\s*$)/g
+const ALL_GENERATED_DISPATCH_BLOCKS: string[] = Array.from(
+  new Set([
+    ...(['triage', 'implement-all', 'issue-only'] as const).flatMap((strategy) =>
+      (['sync', 'deps'] as const).map((kind) => buildSyncStrategySection(strategy, kind)),
+    ),
+    ...(['local', 'draft-pr', 'pr'] as const)
+      .map((delivery) => buildDeliverySection(delivery))
+      .filter((b): b is string => b !== null),
+  ]),
+)
+
+function stripExactBlock(text: string, block: string): string {
+  let out = text
+  let idx = out.indexOf(block)
+  while (idx !== -1) {
+    const beforeChar = idx > 0 ? out[idx - 1] : ''
+    const afterIdx = idx + block.length
+    const afterChar = afterIdx < out.length ? out[afterIdx] : ''
+    const atLineStart = idx === 0 || beforeChar === '\n'
+    const atLineEnd = afterIdx === out.length || afterChar === '\n'
+    if (!atLineStart || !atLineEnd) {
+      idx = out.indexOf(block, idx + 1)
+      continue
+    }
+
+    let start = idx
+    while (start > 0 && out[start - 1] === '\n') start--
+    let end = afterIdx
+    while (end < out.length && out[end] === '\n') end++
+
+    const sep = start > 0 && end < out.length ? '\n\n' : ''
+    out = out.slice(0, start) + sep + out.slice(end)
+    idx = out.indexOf(block, start)
+  }
+  return out
+}
 
 /**
  * Strips any previously generated `## Sync Strategy (...)` and `## Delivery` blocks
- * from a prompt while preserving all user edits to the rest of the prompt, then
- * appends the active strategy and delivery instructions.
+ * from a prompt while preserving all user edits (above, between, below, or edited inline),
+ * then appends the active strategy and delivery instructions.
  */
 export function applyDispatchOptionsToPrompt(
   prompt: string,
@@ -347,7 +381,11 @@ export function applyDispatchOptionsToPrompt(
     delivery?: DispatchDeliveryMode | null
   },
 ): string {
-  const base = prompt.replace(STRATEGY_SECTION_RE, '').replace(DELIVERY_SECTION_RE, '').trimEnd()
+  let stripped = prompt.replace(/\r\n/g, '\n')
+  for (const block of ALL_GENERATED_DISPATCH_BLOCKS) {
+    stripped = stripExactBlock(stripped, block)
+  }
+  const base = stripped.trimEnd()
 
   const parts = [base]
   if (options.strategy) {

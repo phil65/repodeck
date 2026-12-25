@@ -1,6 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { withSseKeepAlive } from '../lib/acp-sse'
 import { closeStdioBridge, handleStdioAcpProxyPost } from '../server/acp-stdio'
 import { getStoredRunner, resolveAcpBearerToken, type StoredAcpRunner } from '../server/runners'
+
+type BunFetchInit = RequestInit & { timeout?: false }
 
 const FORWARDED_ACP_HEADERS = ['acp-connection-id', 'acp-session-id', 'mcp-session-id', 'x-acp-session-id'] as const
 
@@ -68,7 +71,8 @@ function toProxyResponse(upstream: Response): Response {
       headers: responseHeaders,
     })
   }
-  return new Response(upstream.body, {
+  const body = ct?.includes('text/event-stream') && upstream.body ? withSseKeepAlive(upstream.body) : upstream.body
+  return new Response(body, {
     status: upstream.status,
     statusText: upstream.statusText,
     headers: responseHeaders,
@@ -92,11 +96,13 @@ export const Route = createFileRoute('/api/acp-proxy')({
         })
 
         try {
-          const upstream = await fetch(runner.url, {
+          const init: BunFetchInit = {
             method: 'GET',
             headers: upstreamHeaders,
             signal: request.signal,
-          })
+            timeout: false,
+          }
+          const upstream = await fetch(runner.url, init)
           return toProxyResponse(upstream)
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
@@ -152,12 +158,14 @@ export const Route = createFileRoute('/api/acp-proxy')({
         const bodyText = await request.text()
 
         try {
-          const upstream = await fetch(runner.url, {
+          const init: BunFetchInit = {
             method: 'POST',
             headers: upstreamHeaders,
             body: bodyText,
             signal: request.signal,
-          })
+            timeout: false,
+          }
+          const upstream = await fetch(runner.url, init)
           return toProxyResponse(upstream)
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)

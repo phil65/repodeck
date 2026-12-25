@@ -10,6 +10,7 @@ import {
   type SessionConfigOption,
 } from 'acp-web'
 import { createStdioTransport, type StdioTransport } from 'acp-web/stdio'
+import { SSE_KEEPALIVE_COMMENT, SSE_KEEPALIVE_INTERVAL_MS } from '../lib/acp-sse'
 import type { EvalAgentConfigOption, EvalAgentOptionsResult } from '../lib/eval-results-types'
 import { assertStdioRunnersAllowed } from './acp-registry'
 import { getWorkspaceRoot } from './config'
@@ -37,7 +38,7 @@ function ensureReaper() {
   reaperTimer = setInterval(() => {
     const now = Date.now()
     for (const [id, session] of bridges) {
-      if (session.closed || now - session.lastActivityAt > BRIDGE_IDLE_TTL_MS) {
+      if (session.closed || (session.listeners.size === 0 && now - session.lastActivityAt > BRIDGE_IDLE_TTL_MS)) {
         closeStdioBridge(id)
       }
     }
@@ -250,15 +251,27 @@ export async function handleStdioAcpProxyPost(runner: StoredAcpRunner, request: 
   const activeSession = session
   const encoder = new TextEncoder()
 
+  let cancelFinish: (() => void) | null = null
+
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let finished = false
+      let keepAliveTimer: ReturnType<typeof setTimeout> | null = null
+
+      const clearKeepAlive = () => {
+        if (keepAliveTimer !== null) {
+          clearTimeout(keepAliveTimer)
+          keepAliveTimer = null
+        }
+      }
 
       const finish = () => {
         if (finished) return
         finished = true
+        clearKeepAlive()
         activeSession.listeners.delete(onMessage)
         activeSession.closeListeners.delete(onClose)
+        activeSession.lastActivityAt = Date.now()
         request.signal.removeEventListener('abort', onAbort)
         try {
           controller.close()
@@ -266,9 +279,30 @@ export async function handleStdioAcpProxyPost(runner: StoredAcpRunner, request: 
           // Already closed
         }
       }
+      cancelFinish = finish
+
+      const scheduleKeepAlive = () => {
+        clearKeepAlive()
+        if (finished) return
+        keepAliveTimer = setTimeout(() => {
+          keepAliveTimer = null
+          if (finished) return
+          try {
+            controller.enqueue(encoder.encode(SSE_KEEPALIVE_COMMENT))
+          } catch {
+            finish()
+            return
+          }
+          scheduleKeepAlive()
+        }, SSE_KEEPALIVE_INTERVAL_MS)
+        if (typeof keepAliveTimer.unref === 'function') {
+          keepAliveTimer.unref()
+        }
+      }
 
       const pushSse = (payload: JsonRpcMessage) => {
         if (finished) return
+        scheduleKeepAlive()
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`))
         } catch {
@@ -315,6 +349,7 @@ export async function handleStdioAcpProxyPost(runner: StoredAcpRunner, request: 
       activeSession.listeners.add(onMessage)
       activeSession.closeListeners.add(onClose)
       request.signal.addEventListener('abort', onAbort, { once: true })
+      scheduleKeepAlive()
 
       void Promise.resolve()
         .then(() => activeSession.transport.send(msg))
@@ -329,6 +364,9 @@ export async function handleStdioAcpProxyPost(runner: StoredAcpRunner, request: 
           })
           finish()
         })
+    },
+    cancel() {
+      cancelFinish?.()
     },
   })
 
