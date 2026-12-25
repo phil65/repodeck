@@ -1053,6 +1053,9 @@ function runShellCommandInProcessGroup(
   })
 }
 
+/** The tasks this process runs right now, by checkout and task id. */
+const runningTasks = new Set<string>()
+
 export async function executeDeclaredTask(params: { repoKey: string; taskId: string }): Promise<TaskRunRecord> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
   if (!repoPath) {
@@ -1068,8 +1071,13 @@ export async function executeDeclaredTask(params: { repoKey: string; taskId: str
   }
 
   const timeoutMs = (task.timeout ?? 300) * 1000
+  const runningKey = `${repoPath}::${task.id}`
+  if (runningTasks.has(runningKey)) throw new Error(`Task "${task.id}" is already running in ${params.repoKey}`)
+  runningTasks.add(runningKey)
   const t0 = Date.now()
-  const { exitCode, output } = await runShellCommandInProcessGroup(task.cmd, repoPath, timeoutMs)
+  const { exitCode, output } = await runShellCommandInProcessGroup(task.cmd, repoPath, timeoutMs).finally(() =>
+    runningTasks.delete(runningKey),
+  )
 
   const record: TaskRunRecord = {
     repoKey: params.repoKey,
