@@ -139,6 +139,19 @@ export function StackBadge({
   )
 }
 
+/** Instead of a CI state when no forge answered for the repo */
+export function NoForgeDataBadge() {
+  return (
+    <span
+      title="The forge doesn't list this repo (a fork, or renamed), or its account could not be read"
+      className="inline-flex items-center gap-1 rounded-full bg-slate-500/10 px-2 py-0.5 text-[11px] text-slate-400"
+    >
+      <CircleDashed className="h-3.5 w-3.5 shrink-0" />
+      No forge data
+    </span>
+  )
+}
+
 export function CiStatusBadge({ state, compact = false }: { state: CiState; compact?: boolean }) {
   if (state === 'SUCCESS') {
     return (

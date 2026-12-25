@@ -240,6 +240,20 @@ export async function withAllIssues(
   return { ...repo, openIssues }
 }
 
+/**
+ * The name a repo has on the forge now: its old URL still works after a rename or a transfer.
+ * Null when the forge doesn't answer for it.
+ */
+export async function currentFullName(account: ForgeAccountConfig, fullName: string): Promise<string | null> {
+  try {
+    const { origin } = new URL(account.url)
+    const info = await githarborOpen(`${origin}/${fullName}`, buildClientOpts(account)).getInfo()
+    return info.fullName
+  } catch {
+    return null
+  }
+}
+
 const REST_FULL_REFRESH_MS = 30 * 60 * 1000
 
 export async function syncForgeAccount(
@@ -342,7 +356,7 @@ export async function fetchForgeRepoDetail(params: {
   account?: ForgeAccountConfig
   force?: boolean
 }): Promise<RepoDetail> {
-  const detailKey = `forge_detail_${params.repoUrl}`
+  const detailKey = `forge_detail_v2_${params.repoUrl}`
   if (!params.force) {
     const cached = await readCache<RepoDetail>(detailKey, DETAIL_TTL_MS)
     if (cached?.isFresh) return cached.data
@@ -350,15 +364,24 @@ export async function fetchForgeRepoDetail(params: {
 
   const repo = githarborOpen(params.repoUrl, buildClientOpts(params.account))
 
+  const errors: RepoDetail['errors'] = {}
+  const failed = (part: keyof RepoDetail['errors']) => (err: unknown) => {
+    errors[part] = err instanceof Error ? err.message : String(err)
+    return null
+  }
+  // A forge without workflows or releases has none, which is no error
+  const { workflows: hasWorkflows, releases: hasReleases } = repo.capabilities
   const [runsRaw, releasesRaw, compareRaw] = await Promise.all([
-    repo.listWorkflowRuns({ limit: 15 }).catch(() => []),
-    repo.listReleases({ limit: 8, includePrereleases: true, includeDrafts: false }).catch(() => []),
+    hasWorkflows ? repo.listWorkflowRuns({ limit: 15 }).catch(failed('workflowRuns')) : null,
+    hasReleases
+      ? repo.listReleases({ limit: 8, includePrereleases: true, includeDrafts: false }).catch(failed('releases'))
+      : null,
     params.latestReleaseTag && params.defaultBranch
-      ? repo.compareBranches(params.latestReleaseTag, params.defaultBranch).catch(() => null)
-      : Promise.resolve(null),
+      ? repo.compareBranches(params.latestReleaseTag, params.defaultBranch).catch(failed('unreleased'))
+      : null,
   ])
 
-  const workflowRuns: WorkflowRunDetail[] = runsRaw.map((r) => ({
+  const workflowRuns: WorkflowRunDetail[] = (runsRaw ?? []).map((r) => ({
     id: Number.parseInt(r.id, 10) || 0,
     name: r.name,
     runNumber: r.runNumber ?? 0,
@@ -373,7 +396,7 @@ export async function fetchForgeRepoDetail(params: {
     displayTitle: r.name,
   }))
 
-  const recentReleases: ReleaseInfo[] = releasesRaw.map((rel) => ({
+  const recentReleases: ReleaseInfo[] = (releasesRaw ?? []).map((rel) => ({
     tagName: rel.tagName,
     name: rel.name || null,
     publishedAt: rel.publishedAt ?? rel.createdAt ?? '',
@@ -400,12 +423,14 @@ export async function fetchForgeRepoDetail(params: {
     fullName: params.fullName,
     workflowRuns,
     unreleasedCommits,
-    unreleasedTotal: compareRaw?.aheadBy ?? unreleasedCommits.length,
+    unreleasedTotal: errors.unreleased ? null : (compareRaw?.aheadBy ?? unreleasedCommits.length),
     recentReleases,
+    errors,
     fetchedAt: new Date().toISOString(),
   }
 
-  await writeCache(detailKey, detail)
+  // What could not be read is asked for again next time
+  if (Object.keys(errors).length === 0) await writeCache(detailKey, detail)
   return detail
 }
 

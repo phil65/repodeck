@@ -46,11 +46,13 @@ import {
   followWindow,
   formatDuration,
   mergeRepoActivityItems,
+  missingRunsText,
   overlaps,
   padFor,
   runningNow,
   toEntries,
 } from '../lib/timeline'
+import { hasForgeData, repoDetailQuery } from '../lib/forge-data'
 import { cn, formatRelativeTime, formatShortDate } from '../lib/utils'
 import { ALL_KINDS, ActivityItemPopover, ActivityRow, KIND_META } from './ActivityRow'
 import { TIMELINE_PRESETS, TimelineLanes, TimelineOverview, kindLabel, markColor } from './ActivityTimeline'
@@ -59,7 +61,7 @@ import { SeverityBadge } from './DepsView'
 import { useSetReposHidden } from './HiddenReposModal'
 import { PublishedMcpSection } from './PublishedMcp'
 import { RunStatusBadge } from './RunDrawer'
-import { CiStatusBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
+import { CiStatusBadge, NoForgeDataBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
 import { WatchStatusPill } from './WatchersView'
 import type { WatchCheckResult } from '../lib/manifest-schema'
 import type { TimeWindow } from '../lib/timeline'
@@ -202,6 +204,8 @@ function RepoActivityTimeline({
     const combined = [...(activitySnapshot?.events ?? []), ...(local?.items ?? [])]
     return mergeRepoActivityItems(repo, combined, detail, runs)
   }, [repo, activitySnapshot?.events, local?.items, detail, runs])
+
+  const missingRunsNote = missingRunsText((activitySnapshot?.missingRuns ?? []).filter((m) => m.repoKey === repo.key))
 
   const repoWorktrees = useMemo(
     () => (local?.worktrees ?? []).filter((w) => w.repoKey === repo.key),
@@ -406,6 +410,13 @@ function RepoActivityTimeline({
         </div>
       </div>
 
+      {missingRunsNote && (
+        <p className="flex items-center gap-1.5 px-3.5 pb-1.5 text-[11px] text-amber-200">
+          <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+          {missingRunsNote}
+        </p>
+      )}
+
       {/* 7-day density overview + brush */}
       <TimelineOverview
         entries={entries}
@@ -484,6 +495,18 @@ function RepoActivityTimeline({
 // ---------------------------------------------------------------------------------------------
 // Fullscreen Repo View
 
+/** In place of a list that could not be read */
+function DetailError({ what, error }: { what?: string; error: string }) {
+  return (
+    <p className="flex items-center gap-2 px-3.5 py-3 text-rose-200">
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+      <span className="min-w-0 break-words">
+        {what ? `${what} could` : 'Could'} not be loaded: {error}
+      </span>
+    </p>
+  )
+}
+
 export function RepoView({
   repo,
   backLabel,
@@ -554,19 +577,11 @@ export function RepoView({
     return () => window.removeEventListener('keydown', onKey)
   }, [disableEscape, onClose])
 
+  const { queryKey: detailKey, data: detailRequest } = repoDetailQuery(repo)
   const detailQuery = useQuery({
-    queryKey: ['repo-detail', repo.url, repo.latestRelease?.tagName],
+    queryKey: detailKey,
     staleTime: 60_000,
-    queryFn: () =>
-      getRepoDetail({
-        data: {
-          repoUrl: repo.url,
-          fullName: repo.fullName,
-          accountId: repo.accountId,
-          defaultBranch: repo.defaultBranch,
-          latestReleaseTag: repo.latestRelease?.tagName ?? null,
-        },
-      }),
+    queryFn: () => getRepoDetail({ data: detailRequest }),
   })
 
   const rerunMutation = useMutation({
@@ -735,7 +750,7 @@ export function RepoView({
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg font-bold tracking-tight text-white">{repo.key}</h1>
                 <TechBadge tech={repo.tech} />
-                <CiStatusBadge state={repo.ciState} />
+                {hasForgeData(repo) ? <CiStatusBadge state={repo.ciState} /> : <NoForgeDataBadge />}
                 {repo.isArchived && (
                   <span className="rounded border border-amber-500/30 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
                     archived
@@ -1005,10 +1020,12 @@ export function RepoView({
               <section className="overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
                 <div className="flex items-center justify-between border-b border-white/8 px-3.5 py-2.5">
                   <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                    Recent Workflow Runs ({detail.workflowRuns.length})
+                    Recent Workflow Runs{!detail.errors.workflowRuns && ` (${detail.workflowRuns.length})`}
                   </h3>
                 </div>
-                {detail.workflowRuns.length === 0 ? (
+                {detail.errors.workflowRuns ? (
+                  <DetailError error={detail.errors.workflowRuns} />
+                ) : detail.workflowRuns.length === 0 ? (
                   <p className="px-3.5 py-4 text-slate-500">No recent workflow runs.</p>
                 ) : (
                   <div className="divide-y divide-white/6">
@@ -1065,6 +1082,12 @@ export function RepoView({
                 )}
               </section>
 
+              {repo.latestRelease && detail.errors.unreleased && (
+                <section className="rounded-xl border border-white/8 bg-[#111622]">
+                  <DetailError what={`Commits since ${repo.latestRelease.tagName}`} error={detail.errors.unreleased} />
+                </section>
+              )}
+
               {/* Unreleased commits since latest release */}
               {repo.latestRelease && detail.unreleasedCommits.length > 0 && (
                 <section className="overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
@@ -1108,6 +1131,11 @@ export function RepoView({
               )}
 
               {/* Recent Releases */}
+              {detail.errors.releases && (
+                <section className="rounded-xl border border-white/8 bg-[#111622]">
+                  <DetailError what="Recent releases" error={detail.errors.releases} />
+                </section>
+              )}
               {detail.recentReleases.length > 0 && (
                 <section className="overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
                   <div className="flex items-center justify-between border-b border-white/8 px-3.5 py-2.5">

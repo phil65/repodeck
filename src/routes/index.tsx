@@ -41,7 +41,13 @@ import { RunDrawer } from '../components/RunDrawer'
 import { RunnersModal } from '../components/RunnersModal'
 import { WatchersView } from '../components/WatchersView'
 import { WorkspacesModal } from '../components/WorkspacesModal'
-import { getActivitySnapshot, getCachedDashboardSnapshot, getDashboardSnapshot } from '../functions/dashboard'
+import {
+  getActivitySnapshot,
+  getCachedDashboardSnapshot,
+  getDashboardSnapshot,
+  getRepoDetail,
+} from '../functions/dashboard'
+import { repoDetailQuery } from '../lib/forge-data'
 import { getOutdatedDepsSnapshot } from '../functions/deps'
 import { getQuotaOverviewFn, getWorkQueueFn, markQueueItemStatusFn } from '../functions/quota'
 import { getAgentRunsFn, getRunners } from '../functions/runners'
@@ -289,7 +295,11 @@ function DashboardPage() {
         queryClient.setQueryData(['activity-snapshot'], freshActivity)
       }
       if (selectedRepo) {
-        await queryClient.invalidateQueries({ queryKey: ['repo-detail', selectedRepo.url] })
+        const { queryKey, data } = repoDetailQuery(fresh.repos.find((r) => r.key === selectedRepo.key) ?? selectedRepo)
+        // The page shows the error of a failed request
+        await queryClient
+          .fetchQuery({ queryKey, queryFn: () => getRepoDetail({ data: { ...data, force: true } }) })
+          .catch(() => {})
       }
     } finally {
       setIsForceRefreshing(false)

@@ -536,6 +536,7 @@ describe('mergeRepoActivityItems', () => {
       fullName: 'u/app',
       fetchedAt: '2026-12-15T12:00:00Z',
       unreleasedTotal: 1,
+      errors: {},
       workflowRuns: [
         {
           id: 101, // already present in existing
