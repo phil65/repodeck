@@ -110,8 +110,11 @@ export function WatchersView({
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [isChecking, setIsChecking] = useState(false)
+  const [checkError, setCheckError] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [taskOutputs, setTaskOutputs] = useState<Record<string, TaskRunRecord>>({})
+  const [runningTasks, setRunningTasks] = useState<Set<string>>(() => new Set())
+  const [taskErrors, setTaskErrors] = useState<Record<string, string>>({})
   const [expandedTaskKey, setExpandedTaskKey] = useState<string | null>(null)
 
   const repoByKey = useMemo(() => new Map(repos.map((r) => [r.key, r])), [repos])
@@ -181,19 +184,48 @@ export function WatchersView({
 
   const runTaskMutation = useMutation({
     mutationFn: (vars: { repoKey: string; taskId: string }) => runRepoTask({ data: vars }),
-    onSuccess: (record) => {
-      const k = `${record.repoKey}::${record.taskId}`
+    onMutate: (vars) => {
+      const k = `${vars.repoKey}::${vars.taskId}`
+      setRunningTasks((prev) => new Set(prev).add(k))
+      setTaskErrors((prev) => {
+        if (!(k in prev)) return prev
+        const next = { ...prev }
+        delete next[k]
+        return next
+      })
+    },
+    onSuccess: (record, vars) => {
+      const k = `${vars.repoKey}::${vars.taskId}`
       setTaskOutputs((prev) => ({ ...prev, [k]: record }))
       setExpandedTaskKey(k)
       queryClient.invalidateQueries({ queryKey: ['watchers-snapshot'] })
+    },
+    onError: (err, vars) => {
+      const k = `${vars.repoKey}::${vars.taskId}`
+      setTaskErrors((prev) => ({
+        ...prev,
+        [k]: err instanceof Error ? err.message : String(err),
+      }))
+    },
+    onSettled: (_data, _err, vars) => {
+      const k = `${vars.repoKey}::${vars.taskId}`
+      setRunningTasks((prev) => {
+        if (!prev.has(k)) return prev
+        const next = new Set(prev)
+        next.delete(k)
+        return next
+      })
     },
   })
 
   const handleForceCheck = async () => {
     setIsChecking(true)
+    setCheckError(null)
     try {
       const fresh = await getWatchersSnapshot({ data: { force: true } })
       queryClient.setQueryData(['watchers-snapshot'], fresh)
+    } catch (err) {
+      setCheckError(err instanceof Error ? err.message : String(err))
     } finally {
       setIsChecking(false)
     }
@@ -283,6 +315,12 @@ export function WatchersView({
         </div>
       </div>
 
+      {checkError && (
+        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+          Upstream check failed: {checkError}
+        </div>
+      )}
+
       {/* Manifest validation errors */}
       {(snapshot?.manifestErrors.length ?? 0) > 0 && (
         <div className="space-y-1 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
@@ -305,12 +343,17 @@ export function WatchersView({
           <div className="divide-y divide-white/6 overflow-hidden rounded-xl border border-white/8 bg-[#111622]">
             {filteredTasks.map((task) => {
               const key = `${task.repoKey}::${task.id}`
-              const latestRun = taskOutputs[key] ?? task.lastRun
+              const localRun = taskOutputs[key]
+              const storedRun = task.lastRun
+              const latestRun =
+                localRun && storedRun
+                  ? Date.parse(storedRun.ranAt) > Date.parse(localRun.ranAt)
+                    ? storedRun
+                    : localRun
+                  : (localRun ?? storedRun)
               const isExpanded = expandedTaskKey === key
-              const isRunning =
-                runTaskMutation.isPending &&
-                runTaskMutation.variables?.repoKey === task.repoKey &&
-                runTaskMutation.variables?.taskId === task.id
+              const isRunning = runningTasks.has(key)
+              const taskError = taskErrors[key]
 
               return (
                 <div key={key} className="px-4 py-3">
@@ -340,6 +383,7 @@ export function WatchersView({
                         )}
                       </div>
                       {task.cmd && <p className="mt-1 truncate font-mono text-[11px] text-slate-500">$ {task.cmd}</p>}
+                      {taskError && <p className="mt-1 text-[11px] text-rose-300">{taskError}</p>}
                     </div>
 
                     <div className="flex items-center gap-2">
