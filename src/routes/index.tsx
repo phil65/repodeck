@@ -824,6 +824,13 @@ function DashboardPage() {
               repos={filteredRepos}
               snapshot={depsSnapshot}
               isLoading={depsQuery.isLoading}
+              error={
+                depsQuery.error
+                  ? depsQuery.error instanceof Error
+                    ? depsQuery.error.message
+                    : String(depsQuery.error)
+                  : null
+              }
               isServerMirror={isServerMirror}
               onSelectRepo={openRepo}
               onDispatch={(draft) => setDispatchDraft(draft)}
