@@ -934,6 +934,10 @@ async function saveTaskRun(record: TaskRunRecord): Promise<void> {
 
 const WATCHERS_CACHE_KEY = 'watchers_snapshot_v3'
 let inFlightWatchers: Promise<WatchersSnapshot> | null = null
+/** Checks are numbered as they start, so that a slow one doesn't replace the result of a later one. */
+let lastStartedCheck = 0
+let lastSavedCheck = 0
+let saving = Promise.resolve()
 
 async function withLatestTaskRuns(snapshot: WatchersSnapshot): Promise<WatchersSnapshot> {
   const runs = await readTaskRuns()
@@ -992,7 +996,7 @@ async function computeWatchersSnapshot(options?: {
   force?: boolean
   githubOwner?: string | null
 }): Promise<WatchersSnapshot> {
-  const cacheKey = WATCHERS_CACHE_KEY
+  const check = ++lastStartedCheck
 
   const [workspaceRoots, allowedHostOwners] = await Promise.all([getEnabledWorkspaceRoots(), getAllowedHostOwners()])
   const ownerFilter = options?.githubOwner ? options.githubOwner : allowedHostOwners.size > 0 ? allowedHostOwners : null
@@ -1118,8 +1122,14 @@ async function computeWatchersSnapshot(options?: {
     copierLatestTag: ownTemplate?.failure ? null : (ownTemplate?.latest ?? null),
   }
 
-  await writeCache(cacheKey, snapshot)
-  return snapshot
+  // One write after the other, or the older one could still end last
+  saving = saving.then(async () => {
+    if (check < lastSavedCheck) return
+    lastSavedCheck = check
+    await writeCache(WATCHERS_CACHE_KEY, snapshot)
+  })
+  await saving
+  return check < lastSavedCheck ? ((await readCachedWatchersSnapshot()) ?? snapshot) : snapshot
 }
 
 function runShellCommandInProcessGroup(

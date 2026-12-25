@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { saveAccounts } from '../src/server/accounts'
 import { versionOrder } from '../src/lib/versions'
-import { collectWatchersSnapshot } from '../src/server/watchers'
+import { collectWatchersSnapshot, readCachedWatchersSnapshot } from '../src/server/watchers'
 
 const KEYS = ['REPODECK_CACHE_DIR', 'REPODECK_ROOT', 'GITHUB_TOKEN']
 const origFetch = globalThis.fetch
@@ -293,4 +293,24 @@ test('a watched file that was renamed upstream is a change', async () => {
     folder: ['drifted', ['schema/a.json → v2/a.json']],
     other: ['ok', undefined],
   })
+})
+
+test('a slow check does not overwrite the result of one that started later', async () => {
+  const pin = (version: string) => declare({ x: `type = "npm"\npackage = "x"\npin = "${version}"` })
+  await pin('1.0.0')
+  const slow = Promise.withResolvers<void>()
+  const asked = Promise.withResolvers<void>()
+  answerWith(async () => {
+    asked.resolve()
+    await slow.promise
+    return Response.json({ version: '2.0.0' })
+  })
+  const older = collectWatchersSnapshot({ force: true })
+  await asked.promise
+
+  await pin('2.0.0')
+  expect(await check(() => Response.json({ version: '2.0.0' }))).toEqual({ x: ['ok', 'npm 2.0.0'] })
+  slow.resolve()
+  expect((await older).watchers[0]?.status).toBe('ok')
+  expect((await readCachedWatchersSnapshot())?.watchers[0]?.status).toBe('ok')
 })
