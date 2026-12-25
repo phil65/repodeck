@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { compareVersions, getReleaseTuple, satisfiesVersionSpec } from '../lib/versions'
 import { getAllowedHostOwners } from './accounts'
+import { tailOf } from './command-output'
 import { readCache, writeCache } from './cache'
 import { scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
@@ -79,6 +80,7 @@ export interface DryRunResult {
 
 const DEPS_SNAPSHOT_TTL_MS = 20 * 60 * 1000 // 20 min
 const REGISTRY_CACHE_TTL_MS = 30 * 60 * 1000 // 30 min
+const MAX_OUTPUT = 12_000
 
 type CargoDepLocation =
   | { kind: 'root' }
@@ -820,7 +822,7 @@ export async function runSolverDryRun(params: { repoKey: string; ecosystem: DepE
     ok: exitCode === 0,
     exitCode,
     durationMs: Date.now() - t0,
-    output: output.slice(-12_000),
+    output: tailOf(output, MAX_OUTPUT),
     ranAt: new Date().toISOString(),
   }
 }
@@ -983,7 +985,7 @@ export async function runDepUpdate(params: {
     ok: exitCode === 0,
     exitCode,
     durationMs: Date.now() - t0,
-    output: output.slice(-12_000),
+    output: tailOf(output, MAX_OUTPUT),
     changedFiles,
     ranAt: new Date().toISOString(),
   }

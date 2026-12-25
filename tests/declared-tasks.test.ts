@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { TaskRunRecord } from '../src/lib/manifest-schema'
 import { newerTaskRun } from '../src/lib/utils'
 import { saveAccounts } from '../src/server/accounts'
+import { tailOf } from '../src/server/command-output'
 import { runShell } from '../src/server/evals/check'
 import { executeDeclaredTask } from '../src/server/watchers'
 
@@ -94,4 +95,15 @@ test('a check of the evals ends with its command, also when it leaves a process 
   const result = await runShell(LEAVES_PROCESS, { cwd: tmp, env: {}, timeoutS: 20 })
   await endLeftover(tmp).catch(() => {})
   expect(result).toMatchObject({ code: 0, stdout: 'done\n', timedOut: false })
+})
+
+test('long output keeps its end and says how much is missing', async () => {
+  await declare('yes | head -c 5000000; echo; echo "3 tests failed"')
+  const { output } = await run()
+  // `yes` prints two characters per line, 8,000 characters are kept
+  expect(output.split('\n')[0]).toBe('[... 4,992,016 characters of output left out]')
+  expect(output.endsWith('y\n\n3 tests failed')).toBe(true)
+
+  expect(tailOf('short\n', 10)).toBe('short')
+  expect(tailOf('0123456789abc', 10)).toBe('[... 3 characters of output left out]\n3456789abc')
 })

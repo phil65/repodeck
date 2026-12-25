@@ -7,7 +7,7 @@ import { parse as parseToml } from 'smol-toml'
 import { repodeckManifestSchema } from '../lib/manifest-schema'
 import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
-import { onCommandEnd } from './command-output'
+import { onCommandEnd, outputTail } from './command-output'
 import { getCacheDir, getWorkspaceRoot } from './config'
 import { getGithubToken } from './github'
 import { withFileLock } from './json-store'
@@ -28,6 +28,7 @@ const execFileAsync = promisify(execFile)
 
 const WATCHERS_TTL_MS = 10 * 60 * 1000 // 10 minutes
 const TASK_RUNS_CACHE_KEY = 'task_runs_v1'
+const MAX_TASK_OUTPUT = 8000
 
 function parseCadenceMs(cadence: string | null | undefined): number | null {
   if (!cadence) return null
@@ -994,21 +995,12 @@ function runShellCommandInProcessGroup(
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
-    const MAX_CAPTURE = 4 * 1024 * 1024
-    let out = ''
+    const out = outputTail(MAX_TASK_OUTPUT)
     let timedOut = false
     let settled = false
 
-    const append = (chunk: Buffer) => {
-      if (out.length >= MAX_CAPTURE) return
-      out += chunk.toString('utf8')
-      if (out.length > MAX_CAPTURE) {
-        out = out.slice(-MAX_CAPTURE)
-      }
-    }
-
-    child.stdout?.on('data', append)
-    child.stderr?.on('data', append)
+    child.stdout?.on('data', (chunk: Buffer) => out.append(chunk.toString('utf8')))
+    child.stderr?.on('data', (chunk: Buffer) => out.append(chunk.toString('utf8')))
 
     const killGroup = (signal: NodeJS.Signals) => {
       if (!child.pid) return
@@ -1034,17 +1026,16 @@ function runShellCommandInProcessGroup(
       if (settled) return
       settled = true
       clearTimeout(timer)
-      const trimmed = out.trim()
       const suffix = timedOut ? `\n[Timed out after ${Math.round(timeoutMs / 1000)}s — terminated process group]` : ''
       resolve({
         exitCode: timedOut ? 124 : code,
-        output: `${trimmed}${suffix}`.trim(),
+        output: `${out}${suffix}`.trim(),
         timedOut,
       })
     }
 
     child.on('error', (err) => {
-      out += `\n${err.message}`
+      out.append(`\n${err.message}`)
       finish(1)
     })
     // The time limit is for the command, not for the rest of its output
@@ -1086,7 +1077,7 @@ export async function executeDeclaredTask(params: { repoKey: string; taskId: str
     ok: exitCode === 0,
     exitCode,
     durationMs: Date.now() - t0,
-    output: output.slice(-8000),
+    output,
   }
 
   await saveTaskRun(record)

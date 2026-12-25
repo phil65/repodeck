@@ -22,3 +22,28 @@ export function onCommandEnd(child: ChildProcess, done: (code: number | null) =>
     child.on('close', () => clearTimeout(timer))
   })
 }
+
+/** Collects a command's output and keeps its last `max` characters, where the summary and the errors are. */
+export function outputTail(max: number): { append: (text: string) => void; toString: () => string } {
+  let kept = ''
+  let total = 0
+  return {
+    append(text) {
+      total += text.length
+      kept += text
+      if (kept.length > 2 * max) kept = kept.slice(-max)
+    },
+    toString() {
+      const end = kept.slice(-max).trim()
+      const left = total - Math.min(total, max)
+      return left > 0 ? `[... ${left.toLocaleString('en-US')} characters of output left out]\n${end}` : end
+    },
+  }
+}
+
+/** The last `max` characters of an output, with a line in front that says how much is missing. */
+export function tailOf(output: string, max: number): string {
+  const tail = outputTail(max)
+  tail.append(output)
+  return tail.toString()
+}
