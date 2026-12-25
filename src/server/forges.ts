@@ -278,14 +278,16 @@ export async function syncForgeAccount(
   }
 
   // Load previous cached repos for this account to feed REST dirty-gate (`knownUpdatedAt`).
-  // On forced refresh or when cached account data is stale, skip `knownUpdatedAt` so CI/PR/issue
+  // On forced refresh or when the last full read is too long ago, skip `knownUpdatedAt` so CI/PR/issue
   // changes that don't move `pushedAt` are refreshed. Also always exclude repos with PENDING CI.
+  // The time of the full read has its own cache file: every sync saves the account's.
   const acctCacheKey = `forge_acct_${account.id}`
   const prevCached = await readCache<NormalizedForgeRepo[]>(acctCacheKey)
   const prevByFullLower = new Map<string, NormalizedForgeRepo>()
   const knownUpdatedAt: Record<string, string> = {}
-  const cacheAgeMs = prevCached ? Date.now() - prevCached.savedAt : Number.POSITIVE_INFINITY
-  const allowDirtyGate = !opts?.force && cacheAgeMs < REST_FULL_REFRESH_MS
+  const fullReadCacheKey = `forge_full_read_${account.id}`
+  const lastFullRead = await readCache(fullReadCacheKey, REST_FULL_REFRESH_MS)
+  const allowDirtyGate = !opts?.force && Boolean(lastFullRead?.isFresh)
 
   for (const r of prevCached?.data ?? []) {
     const key = r.fullName.toLowerCase()
@@ -321,6 +323,7 @@ export async function syncForgeAccount(
     })
 
     await writeCache(acctCacheKey, merged)
+    if (!allowDirtyGate) await writeCache(fullReadCacheKey, { repos: merged.length })
 
     return {
       accountId: account.id,

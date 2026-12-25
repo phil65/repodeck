@@ -431,9 +431,8 @@ async function computeDashboardSnapshot(options?: { force?: boolean }): Promise<
     repos: records,
   }
 
-  if (errors.length === 0) {
-    await writeCache(cacheKey, snapshot)
-  }
+  // Also with a failed account: its repos are the ones of its last sync, and `githubError` says so
+  await writeCache(cacheKey, snapshot)
 
   return snapshot
 }
