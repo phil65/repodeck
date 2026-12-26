@@ -32,6 +32,10 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
   `budgets.ts`: provider balances, one entry per provider in `budget-providers.ts`);
   `forges.ts` talks to forges through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent
   runners.
+- `src/server/bump.ts` runs dependency bumps (update, commit, push, patch release) as jobs in worktrees
+  at `origin/<main>`; `bump-info.ts` reads what a bump starts from (on the remote, not the checkout);
+  `lib/bump.ts` has the rules (what blocks a release, what needs a tick). Never let the MCP tools
+  release: that is for the user. `blood.ts` + `lib/blood.ts` read Blood packages.
 - `src/server/evals/`: runs MCP server evals (`scripts/eval.ts`): `plan.ts` reads the files, `agent.ts`
   holds the conversation, `check.ts` grades, `run.ts` decides what is still to do, `digest.ts` writes the digests runs are read
   from and compacts runs, `post-run.ts` runs a task's `post_run` commands (artifacts, served by

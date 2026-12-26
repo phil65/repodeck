@@ -162,6 +162,20 @@ const taskItemShape = {
 export const taskItemSchema = z.strictObject(taskItemShape)
 const lenientTaskItemSchema = z.object(taskItemShape)
 
+const bumpShape = {
+  setup: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Shell command a fresh checkout needs before its dependencies can be updated'),
+  check: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Shell command that has to pass before RepoDeck commits updated dependencies'),
+  release: z.boolean().optional().describe('Set to false if RepoDeck must not offer patch releases for this repo'),
+}
+
 export const repodeckManifestSchema = z.strictObject({
   schema_version: z.literal(1).default(1),
   stacks: z
@@ -170,6 +184,7 @@ export const repodeckManifestSchema = z.strictObject({
     .describe('Additional product stack tags merged with auto-detected stacks'),
   watch: z.array(watchItemSchema).optional().default([]),
   tasks: z.array(taskItemSchema).optional().default([]),
+  bump: z.strictObject(bumpShape).optional().describe('How RepoDeck updates dependencies and releases'),
 })
 
 const lenientRepodeckManifestSchema = z.object({
@@ -177,6 +192,7 @@ const lenientRepodeckManifestSchema = z.object({
   stacks: z.array(z.string().min(1)).optional(),
   watch: z.array(lenientWatchItemSchema).optional().default([]),
   tasks: z.array(lenientTaskItemSchema).optional().default([]),
+  bump: z.object(bumpShape).optional(),
 })
 
 export type RepodeckManifest = z.infer<typeof repodeckManifestSchema>

@@ -9,6 +9,9 @@
  */
 
 import { getFocusedRepoKeys, topologicalReleaseOrder } from '../lib/graph'
+import { bumpModes, isPreselected, openTargets, toBumpDep, type BumpJob, type BumpTarget } from '../lib/bump'
+import { continueBump, discardBump, listBumpJobs, readBumpDiff, startBumps, waitForBump } from './bump'
+import { collectBumpInfo } from './bump-info'
 import { collectDashboardSnapshot } from './collector'
 import {
   collectOutdatedDepsSnapshot,
@@ -87,6 +90,48 @@ async function repoKeyArg(args: Record<string, unknown>): Promise<string | undef
   if (!repo && boolArg(args, 'force')) repo = findRepo((await collectDashboardSnapshot({ force: true })).repos, query)
   if (!repo) throw new Error(`Repo "${query}" not found`)
   return repo.key
+}
+
+/** What an agent may bump up to. Releases are only made by the user, in the web UI. */
+const AGENT_BUMP_TARGETS = ['update', 'commit', 'push'] as const satisfies BumpTarget[]
+
+const BUMP_WAIT_MS = 45_000
+
+/** A bump as the tools show it: the output only of the step that failed, or of all steps on request. */
+function bumpSummary(job: BumpJob, withOutput = false) {
+  return {
+    id: job.id,
+    repo: job.repoKey,
+    target: job.target,
+    status: job.status,
+    packages: job.deps.map((d) => ({ name: d.name, from: d.from, to: d.to, mode: d.mode })),
+    steps: job.steps
+      .filter((step) => step.status !== 'pending')
+      .map(({ id, status, summary, output }) => ({
+        id,
+        status,
+        summary,
+        ...(withOutput || status === 'failed' ? { output: output.slice(-4000) } : {}),
+      })),
+    branch: job.branch,
+    commits: job.commits,
+    version: job.version,
+    worktree: job.worktree,
+    canGoOnTo: openTargets(job).filter((target) => (AGENT_BUMP_TARGETS as readonly BumpTarget[]).includes(target)),
+    updatedAt: job.updatedAt,
+  }
+}
+
+/** The bump when it is done, or as it is after a while: checks can take longer than a client waits. */
+async function bumpAfterWait(id: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, BUMP_WAIT_MS)
+  })
+  await Promise.race([waitForBump(id), timeout]).finally(() => clearTimeout(timer))
+  const job = (await listBumpJobs()).find((j) => j.id === id)
+  if (!job) throw new Error(`Bump "${id}" was discarded`)
+  return bumpSummary(job)
 }
 
 /** The `stack` argument; throws when there is no such stack. */
@@ -679,6 +724,126 @@ const TOOLS: McpToolDefinition[] = [
         await collectOutdatedDepsSnapshot({ refreshLockfiles: true }).catch(() => null)
       }
       return { dryRun: false, ...res }
+    },
+  },
+  {
+    name: 'repodeck_bumps',
+    title: 'Dependency Bumps: Info & Status',
+    description:
+      'With "repo": what a dependency bump of its default branch on the remote would change (packages, possible modes, unreleased commits, checks, release notes and warnings). With "id": the steps, output and diff of a bump. With neither: all bumps RepoDeck knows.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repo: { type: 'string', description: 'Local repo key.' },
+        id: { type: 'string', description: 'Id of a bump, from repodeck_bump or this tool.' },
+        fetch: { type: 'boolean', description: 'With "repo": run `git fetch` first (default true).' },
+      },
+    },
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+    handler: async (args) => {
+      const id = strArg(args, 'id')
+      const jobs = await listBumpJobs()
+      if (id) {
+        const job = jobs.find((j) => j.id === id)
+        if (!job) throw new Error(`Bump "${id}" not found`)
+        return { bump: bumpSummary(job, true), diff: await readBumpDiff(id) }
+      }
+      const repoKey = await repoKeyArg(args)
+      if (!repoKey) return { bumps: jobs.map((job) => bumpSummary(job)) }
+      const [result] = await collectBumpInfo({ repoKeys: [repoKey], fetch: args.fetch !== false })
+      if (!result?.ok) throw new Error(result?.error ?? `No bump info for "${repoKey}"`)
+      const { candidates, unchecked, commits, ...info } = result.info
+      return {
+        ...info,
+        unreleasedCommits: commits.map(({ oid, subject, kind }) => ({ oid, subject, kind })),
+        packages: candidates.map((dep) => ({
+          name: dep.name,
+          ecosystem: dep.ecosystem,
+          group: dep.group,
+          from: dep.locked,
+          to: dep.latest,
+          severity: dep.severity,
+          isOwnStack: dep.isOwnStack,
+          modes: bumpModes(dep),
+          isDefault: isPreselected(dep),
+        })),
+        unchecked,
+        bumps: jobs.filter((job) => job.repoKey === repoKey).map((job) => bumpSummary(job)),
+      }
+    },
+  },
+  {
+    name: 'repodeck_bump',
+    title: 'Bump Repo Dependencies',
+    description:
+      'Update dependencies in a separate worktree of the default branch on the remote (never in the checkout), up to "update" (only the files), "commit" (after the hooks and checks of the repo) or "push" (to the default branch). Start one with "repo", or go on with a stopped or finished one with "id". Returns after at most 45 s: when the status is still waiting or running, ask repodeck_bumps with the id. Releases are not possible here, only for the user in the web UI.',
+    inputSchema: {
+      type: 'object',
+      required: ['target'],
+      properties: {
+        repo: { type: 'string', description: 'Local repo key, to start a bump.' },
+        packages: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Names from repodeck_bumps. Default: all with isDefault (in the allowed range, no major versions). Others only when named here.',
+        },
+        mode: {
+          type: 'string',
+          enum: ['lock', 'raise'],
+          description:
+            '"lock": newest version the manifest allows; "raise": the manifest asks for the new version. Default: the first of the modes of each package.',
+        },
+        id: { type: 'string', description: 'A bump to go on with, or to discard.' },
+        target: {
+          type: 'string',
+          enum: [...AGENT_BUMP_TARGETS, 'discard'],
+          description: '"discard" removes the bump "id" and its worktree, with commits that were not pushed.',
+        },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    handler: async (args) => {
+      const id = strArg(args, 'id')
+      const wanted = strArg(args, 'target')
+      if (id && wanted === 'discard') {
+        await discardBump(id)
+        return { discarded: id }
+      }
+      const target = AGENT_BUMP_TARGETS.find((t) => t === wanted)
+      if (!target) throw new Error(`"target" must be one of ${AGENT_BUMP_TARGETS.join(', ')}, or discard with "id"`)
+
+      if (id) {
+        const job = (await listBumpJobs()).find((j) => j.id === id)
+        if (!job) throw new Error(`Bump "${id}" not found`)
+        await continueBump({ id, target, seenHead: job.seenHead, isConfirmed: false })
+        return bumpAfterWait(id)
+      }
+
+      const repoKey = await repoKeyArg(args)
+      if (!repoKey) throw new Error('"repo" or "id" is required')
+      const [result] = await collectBumpInfo({ repoKeys: [repoKey], fetch: true })
+      if (!result?.ok) throw new Error(result?.error ?? `No bump info for "${repoKey}"`)
+      const { candidates, head } = result.info
+      const names = Array.isArray(args.packages) ? args.packages.map(String) : null
+      const missing = (names ?? []).filter((name) => !candidates.some((dep) => dep.name === name))
+      if (missing.length > 0) throw new Error(`Nothing to update for ${missing.join(', ')} in ${repoKey}`)
+      const mode = strArg(args, 'mode')
+      const deps = candidates
+        .filter((dep) => (names ? names.includes(dep.name) : isPreselected(dep)))
+        .map((dep) => {
+          const modes = bumpModes(dep)
+          const chosen = mode ? modes.find((m) => m === mode) : modes[0]
+          if (!chosen) throw new Error(`${dep.name}: ${modes.length > 0 ? `only by "${modes}"` : 'only by hand'}`)
+          return toBumpDep(dep, chosen)
+        })
+      if (deps.length === 0) throw new Error(`Nothing to update in ${repoKey} without naming packages`)
+      const { started, errors } = await startBumps({
+        items: [{ repoKey, deps, seenHead: head, isConfirmed: false }],
+        target,
+      })
+      if (!started[0]) throw new Error(errors[0]?.error ?? 'The bump did not start')
+      return bumpAfterWait(started[0])
     },
   },
   {

@@ -26,6 +26,7 @@ import {
 import { AccountsModal } from '../components/AccountsModal'
 import { CiRunsFeedView, IssuesFeedView, PrFeedView, ReleasesFeedView } from '../components/ActivityFeeds'
 import { ActivityTimelineView } from '../components/ActivityTimelineView'
+import { BumpView } from '../components/BumpView'
 import { DepGraphView } from '../components/DepGraphView'
 import { DepsView } from '../components/DepsView'
 import { DispatchModal } from '../components/DispatchModal'
@@ -350,6 +351,7 @@ function DashboardPage() {
   }, [depsSnapshot, filteredRepos])
 
   const localRepos = useMemo(() => allRepos.filter((r) => Boolean(r.local)), [allRepos])
+  const bumpRepos = useMemo(() => localRepos.filter((r) => !r.isArchived && !r.isHidden), [localRepos])
   const dirtyReposCount = useMemo(() => localRepos.filter((r) => (r.local?.dirtyCount ?? 0) > 0).length, [localRepos])
 
   const tabs: Array<{
@@ -442,8 +444,12 @@ function DashboardPage() {
     { id: 'evals' as const, label: 'Evals', icon: <FlaskConical className="h-3.5 w-3.5" /> },
   ]
 
+  const isBumpView = activeView === 'deps' && search.deps === 'bump' && !isServerMirror
+  // These fill the window below the header, however many lines that has, and scroll in their panes
+  const isFullHeight = !selectedRepo && ((activeView === 'git' && !isServerMirror) || isBumpView)
+
   return (
-    <div className="min-h-screen bg-[#0b0e14] text-slate-100">
+    <div className={cn('bg-[#0b0e14] text-slate-100', isFullHeight ? 'flex h-dvh flex-col' : 'min-h-screen')}>
       {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-white/8 bg-[#0b0e14]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
@@ -689,6 +695,14 @@ function DashboardPage() {
           onSelectRepoKey={(gitRepo) => updateSearch({ gitRepo })}
           onOpenRepoInspector={openRepo}
         />
+      ) : isBumpView ? (
+        <BumpView
+          repos={bumpRepos}
+          selectedRepoKey={search.bumpRepo}
+          onSelectRepoKey={(bumpRepo) => updateSearch({ bumpRepo })}
+          onOpenRepo={openRepo}
+          onShowOutdated={() => pushSearch({ deps: undefined, bumpRepo: undefined })}
+        />
       ) : (
         <main
           className={cn(
@@ -845,6 +859,7 @@ function DashboardPage() {
               isServerMirror={isServerMirror}
               onSelectRepo={openRepo}
               onDispatch={(draft) => setDispatchDraft(draft)}
+              onShowBump={() => pushSearch({ deps: 'bump' })}
             />
           )}
 

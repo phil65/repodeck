@@ -100,7 +100,7 @@ type CargoDepLocation =
   | { kind: 'workspace-deps'; depKey: string }
   | { kind: 'member'; packageName: string }
 
-interface RawDirectDep {
+export interface RawDirectDep {
   ecosystem: DepEcosystem
   name: string
   spec: string
@@ -833,6 +833,17 @@ async function extractBloodDeps(repoPath: string): Promise<RawDirectDep[]> {
   return [...deps, ...seen.values()]
 }
 
+/** What the manifests of a checkout ask for directly, and the versions its lock files have. */
+export async function readDirectDeps(repoPath: string): Promise<RawDirectDep[]> {
+  const all = await Promise.all([
+    extractPythonDeps(repoPath),
+    extractRustDeps(repoPath),
+    extractNpmDeps(repoPath),
+    extractBloodDeps(repoPath),
+  ])
+  return all.flat()
+}
+
 /** What the latest version is looked up by. */
 function lookupKey(dep: RawDirectDep): string {
   return `${dep.ecosystem}:${dep.git ? gitLookupKey(dep.git) : dep.name.toLowerCase()}`
@@ -974,6 +985,124 @@ function refreshOutdatedDepsSnapshot(options?: {
   return promise
 }
 
+/** `ecosystem:name` of the packages the workspace's repos provide, with the repo. */
+export function findOwnPackages(repos: Array<{ repoKey: string; providedPackages: string[] }>): Map<string, string> {
+  const owners = new Map<string, string>()
+  for (const { repoKey, providedPackages } of repos) {
+    for (const entry of providedPackages) {
+      const colon = entry.indexOf(':')
+      if (colon <= 0) continue
+      const [ecosystem, name] = [entry.slice(0, colon), entry.slice(colon + 1)]
+      owners.set(`${ecosystem}:${ecosystem === 'pypi' ? normPyName(name) : name.toLowerCase()}`, repoKey)
+    }
+  }
+  return owners
+}
+
+export interface LatestVersions {
+  versions: Record<string, { version: string; checkedAt: number }>
+  errors: Map<string, string>
+  checked: number
+}
+
+/** The latest versions of the locked deps, from the cache or the registries. */
+export async function lookUpLatest(deps: RawDirectDep[], force = false): Promise<LatestVersions> {
+  const wanted = new Map<string, RawDirectDep>()
+  for (const dep of deps) {
+    if (dep.locked && !wanted.has(lookupKey(dep))) wanted.set(lookupKey(dep), dep)
+  }
+  const cacheKey = 'registry_latest_versions_v1'
+  const cached = await readCache<LatestVersions['versions']>(cacheKey)
+  const versions = { ...cached?.data }
+  const errors = new Map<string, string>()
+
+  const now = Date.now()
+  const toFetch = [...wanted].filter(([key]) => {
+    const hit = versions[key]
+    return force || !hit || now - hit.checkedAt >= REGISTRY_CACHE_TTL_MS
+  })
+  if (toFetch.length > 0) {
+    await runPool(toFetch, 18, async ([key, dep]) => {
+      const lookup = await fetchLatestFromRegistry(dep)
+      if ('error' in lookup) errors.set(key, lookup.error)
+      else if (lookup.version) versions[key] = { version: lookup.version, checkedAt: now }
+    })
+    await writeCache(cacheKey, versions)
+  }
+  return { versions, errors, checked: wanted.size }
+}
+
+/** Null if the dep is known to be up to date. */
+export function compareDep(
+  repoKey: string,
+  d: RawDirectDep & { locked: string },
+  { versions, errors }: LatestVersions,
+  ownPackages: Map<string, string>,
+): { kind: 'outdated'; entry: OutdatedDepEntry } | { kind: 'unchecked'; entry: UncheckedDepEntry } | null {
+  const isCommit = Boolean(d.git && !d.git.tag)
+  const latest = versions[lookupKey(d)]?.version
+  if (!latest || (isCommit ? latest === d.locked : compareVersions(latest, d.locked, d.ecosystem) <= 0)) {
+    // Not known to be outdated. An older cached version can't vouch for "up to date" either.
+    const error = errors.get(lookupKey(d))
+    if (!error) return null
+    const { ecosystem, name, group, locked } = d
+    return { kind: 'unchecked', entry: { repoKey, ecosystem, name, group, locked, error } }
+  }
+
+  // `blood pkg update` follows branches; the compiler, tags and commits are exact pins
+  const constrained =
+    d.ecosystem === 'blood'
+      ? !d.git || Boolean(d.git.tag ?? d.git.rev)
+      : isLatestConstrained(d.ecosystem, d.spec, latest)
+  const name = d.ecosystem === 'pypi' ? normPyName(d.name) : d.name.toLowerCase()
+  const ownRepoKey = ownPackages.get(`${d.ecosystem}:${name}`) ?? null
+  const isOwnStack = Boolean(ownRepoKey && ownRepoKey !== repoKey)
+  return {
+    kind: 'outdated',
+    entry: {
+      repoKey,
+      ecosystem: d.ecosystem,
+      name: d.name,
+      group: d.group,
+      depGroupName: d.depGroupName,
+      spec: d.spec || '*',
+      locked: isCommit ? d.locked.slice(0, 12) : d.locked,
+      latest: isCommit ? latest.slice(0, 12) : latest,
+      severity: isCommit ? 'commit' : classifyBump(d.locked, latest),
+      constrained,
+      isOwnStack,
+      ownRepoKey: isOwnStack ? ownRepoKey : null,
+      registryUrl:
+        d.ecosystem === 'blood' ? bloodPageUrl(d.git ?? null, d.locked, latest) : registryPageUrl(d.ecosystem, d.name),
+    },
+  }
+}
+
+const SEVERITY_ORDER: BumpSeverity[] = ['major', 'minor', 'commit', 'patch']
+
+/** Own packages first, then the larger updates. */
+export function compareOutdated(a: OutdatedDepEntry, b: OutdatedDepEntry): number {
+  if (a.isOwnStack !== b.isOwnStack) return a.isOwnStack ? -1 : 1
+  return SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || a.name.localeCompare(b.name)
+}
+
+/** The lowest version a Python requirement allows. */
+export function minimumOf(spec: string): string | null {
+  return /(?:>=|==|~=)\s*([^\s,;]+)/.exec(spec)?.[1] ?? null
+}
+
+/** Asks for at least this version wherever the manifest names the package with a version: groups and extras too. */
+export function raisePythonMinimum(text: string, name: string, version: string): string | null {
+  let isChanged = false
+  const result = text.replace(/(["'])((?:(?!\1)[^\n])*)\1/g, (whole, quote: string, inner: string) => {
+    const match = /^(\s*([A-Za-z0-9][\w.-]*)(?:\s*\[[^\]]*\])?\s*)[<>=!~][^;]*?(\s*;.*)?$/.exec(inner)
+    if (!match || normPyName(match[2]!) !== normPyName(name)) return whole
+    isChanged = true
+    return `${quote}${match[1]!.trimEnd()}>=${version}${match[3] ?? ''}${quote}`
+  })
+  return isChanged ? result : null
+}
+
 async function computeOutdatedDepsSnapshot(options?: {
   force?: boolean
   refreshLockfiles?: boolean
@@ -984,78 +1113,19 @@ async function computeOutdatedDepsSnapshot(options?: {
   const [workspaceRoots, allowedHostOwners] = await Promise.all([getEnabledWorkspaceRoots(), getAllowedHostOwners()])
   const ws = await scanWorkspace(workspaceRoots, allowedHostOwners.size > 0 ? allowedHostOwners : null)
 
-  // Map `ecosystem:normalizedName` -> canonical repoKey (`owner/repo`) for ecosystem-safe own-stack detection
-  const ownPkgOwner = new Map<string, string>()
-  for (const r of ws.repos) {
-    for (const entry of r.providedPackages) {
-      const colonIdx = entry.indexOf(':')
-      if (colonIdx > 0) {
-        const eco = entry.slice(0, colonIdx)
-        const pkg = entry.slice(colonIdx + 1)
-        const norm = eco === 'pypi' ? normPyName(pkg) : pkg.toLowerCase()
-        ownPkgOwner.set(`${eco}:${norm}`, r.repoKey)
-      }
-    }
-  }
+  const ownPackages = findOwnPackages(ws.repos)
 
   // Step 1: Parse manifests + lockfiles concurrently across all local workspace repos
   const perRepoDeps = await runPool(ws.repos, 10, async (repo) => {
-    const [py, rs, js, blood] = await Promise.all([
-      extractPythonDeps(repo.localPath),
-      extractRustDeps(repo.localPath),
-      extractNpmDeps(repo.localPath),
-      extractBloodDeps(repo.localPath),
-    ])
-    return {
-      repoKey: repo.repoKey,
-      deps: [...py, ...rs, ...js, ...blood],
-    }
+    return { repoKey: repo.repoKey, deps: await readDirectDeps(repo.localPath) }
   })
 
-  // Step 2: Deduplicate all unique (ecosystem, name) pairs that have a locked version
-  const uniqueKeys = new Map<string, RawDirectDep>()
-  for (const { deps } of perRepoDeps) {
-    for (const d of deps) {
-      if (!d.locked) continue
-      const k = lookupKey(d)
-      if (!uniqueKeys.has(k)) uniqueKeys.set(k, d)
-    }
-  }
+  const latest = await lookUpLatest(
+    perRepoDeps.flatMap(({ deps }) => deps),
+    options?.force,
+  )
 
-  // Step 3: Load registry version cache, only fetch missing/stale entries (or all if force)
-  const regCacheKey = 'registry_latest_versions_v1'
-  const regCached = await readCache<Record<string, { version: string; checkedAt: number }>>(regCacheKey)
-  const regMap: Record<string, { version: string; checkedAt: number }> = {
-    ...(regCached?.data ?? {}),
-  }
-
-  const now = Date.now()
-  const toFetch: Array<{ key: string; dep: RawDirectDep }> = []
-  for (const [key, dep] of uniqueKeys) {
-    const hit = regMap[key]
-    if (!options?.force && hit && now - hit.checkedAt < REGISTRY_CACHE_TTL_MS) {
-      continue
-    }
-    toFetch.push({ key, dep })
-  }
-
-  const lookupErrors = new Map<string, string>()
-  if (toFetch.length > 0) {
-    const fetched = await runPool(toFetch, 18, async (item) => {
-      const lookup = await fetchLatestFromRegistry(item.dep)
-      return { key: item.key, lookup }
-    })
-    for (const { key, lookup } of fetched) {
-      if ('error' in lookup) {
-        lookupErrors.set(key, lookup.error)
-      } else if (lookup.version) {
-        regMap[key] = { version: lookup.version, checkedAt: now }
-      }
-    }
-    await writeCache(regCacheKey, regMap)
-  }
-
-  // Step 4: Build per-repo outdated summaries
+  // Step 2: Build per-repo outdated summaries
   const byRepo: Record<string, RepoDepsSummary> = {}
   let totalOutdated = 0
   let totalOwnStackOutdated = 0
@@ -1077,63 +1147,12 @@ async function computeOutdatedDepsSnapshot(options?: {
         })
         continue
       }
-      const regKey = lookupKey(d)
-      const isCommit = Boolean(d.git && !d.git.tag)
-      const latest = regMap[regKey]?.version
-      if (!latest || (isCommit ? latest === d.locked : compareVersions(latest, d.locked, d.ecosystem) <= 0)) {
-        // Not known to be outdated. An older cached version can't vouch for "up to date" either.
-        const error = lookupErrors.get(regKey)
-        if (error) {
-          unchecked.push({
-            repoKey,
-            ecosystem: d.ecosystem,
-            name: d.name,
-            group: d.group,
-            locked: d.locked,
-            error,
-          })
-        }
-        continue
-      }
-
-      const severity = isCommit ? 'commit' : classifyBump(d.locked, latest)
-      // `blood pkg update` follows branches; the compiler, tags and commits are exact pins
-      const constrained =
-        d.ecosystem === 'blood'
-          ? !d.git || Boolean(d.git.tag ?? d.git.rev)
-          : isLatestConstrained(d.ecosystem, d.spec, latest)
-      const ecoNormName = d.ecosystem === 'pypi' ? normPyName(d.name) : d.name.toLowerCase()
-      const ownRepoKey = ownPkgOwner.get(`${d.ecosystem}:${ecoNormName}`) ?? null
-      const isOwnStack = Boolean(ownRepoKey && ownRepoKey !== repoKey)
-
-      outdated.push({
-        repoKey,
-        ecosystem: d.ecosystem,
-        name: d.name,
-        group: d.group,
-        depGroupName: d.depGroupName,
-        spec: d.spec || '*',
-        locked: isCommit ? d.locked.slice(0, 12) : d.locked,
-        latest: isCommit ? latest.slice(0, 12) : latest,
-        severity,
-        constrained,
-        isOwnStack,
-        ownRepoKey: isOwnStack ? ownRepoKey : null,
-        registryUrl:
-          d.ecosystem === 'blood'
-            ? bloodPageUrl(d.git ?? null, d.locked, latest)
-            : registryPageUrl(d.ecosystem, d.name),
-      })
+      const result = compareDep(repoKey, { ...d, locked: d.locked }, latest, ownPackages)
+      if (result?.kind === 'outdated') outdated.push(result.entry)
+      if (result?.kind === 'unchecked') unchecked.push(result.entry)
     }
 
-    // Sort: own-stack first, then major, minor, patch, then name
-    const sevWeight: Record<BumpSeverity, number> = { major: 0, minor: 1, commit: 2, patch: 3 }
-    outdated.sort((a, b) => {
-      if (a.isOwnStack !== b.isOwnStack) return a.isOwnStack ? -1 : 1
-      const ds = sevWeight[a.severity] - sevWeight[b.severity]
-      if (ds !== 0) return ds
-      return a.name.localeCompare(b.name)
-    })
+    outdated.sort(compareOutdated)
 
     const ownStackOutdatedCount = outdated.filter((o) => o.isOwnStack).length
     const majorOutdatedCount = outdated.filter((o) => o.severity === 'major').length
@@ -1156,7 +1175,7 @@ async function computeOutdatedDepsSnapshot(options?: {
   const snapshot: OutdatedDepsSnapshot = {
     generatedAt: new Date().toISOString(),
     fromCache: false,
-    uniquePackagesChecked: uniqueKeys.size,
+    uniquePackagesChecked: latest.checked,
     durationMs: Date.now() - t0,
     totalOutdated,
     totalOwnStackOutdated,
@@ -1346,7 +1365,7 @@ export interface DepUpdateResult {
 const SAFE_PKG_NAME_RE = /^[@a-zA-Z0-9][@a-zA-Z0-9._/-]*$/
 const SAFE_VERSION_RE = /^[0-9][0-9A-Za-z.+-]*$/
 
-export async function runDepUpdate(params: {
+export interface DepUpdateParams {
   repoKey: string
   ecosystem: DepEcosystem
   mode?: DepUpdateMode
@@ -1354,11 +1373,18 @@ export async function runDepUpdate(params: {
   targetVersion?: string
   group?: DepGroup
   depGroupName?: string
-}): Promise<DepUpdateResult> {
+}
+
+export async function runDepUpdate(params: DepUpdateParams): Promise<DepUpdateResult> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
   if (!repoPath) {
     throw new Error(`Repository "${params.repoKey}" has no local checkout in enabled workspaces`)
   }
+  return updateDepsIn(repoPath, params)
+}
+
+/** The update in any checkout of the repo, e.g. a worktree. */
+export async function updateDepsIn(repoPath: string, params: DepUpdateParams): Promise<DepUpdateResult> {
   const mode: DepUpdateMode = params.mode ?? 'in-range'
   const pkg = params.packageName?.trim() || null
   const ver = params.targetVersion?.trim() || null

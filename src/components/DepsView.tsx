@@ -77,6 +77,28 @@ export function SeverityBadge({
   )
 }
 
+/** Switches between the list of outdated packages and the Bump view. */
+export function DepsViewSwitch({ view, onChange }: { view: 'outdated' | 'bump'; onChange: () => void }) {
+  return (
+    <div className="inline-flex rounded-md border border-white/10 bg-[#0b0e14] p-0.5 text-[11px]">
+      {(['outdated', 'bump'] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={view === v}
+          onClick={() => view !== v && onChange()}
+          className={cn(
+            'rounded px-2 py-0.5 font-medium transition',
+            view === v ? 'bg-white/12 text-white' : 'text-slate-400 hover:text-slate-200',
+          )}
+        >
+          {v === 'outdated' ? 'Outdated' : 'Bump'}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 interface DepsViewProps {
   repos: RepoRecord[]
   snapshot: OutdatedDepsSnapshot | undefined
@@ -85,6 +107,7 @@ interface DepsViewProps {
   isServerMirror?: boolean
   onSelectRepo: (repoKey: string) => void
   onDispatch?: (draft: DispatchDraft) => void
+  onShowBump: () => void
 }
 
 export function DepsView({
@@ -95,6 +118,7 @@ export function DepsView({
   isServerMirror = false,
   onSelectRepo,
   onDispatch,
+  onShowBump,
 }: DepsViewProps) {
   const queryClient = useQueryClient()
   const [bucket, setBucket] = useState<BucketFilter>('all')
@@ -252,6 +276,7 @@ export function DepsView({
       {/* Controls bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/8 bg-[#111622] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {!isServerMirror && <DepsViewSwitch view="outdated" onChange={onShowBump} />}
           {(
             [
               ['all', `All (${allEntries.length})`],

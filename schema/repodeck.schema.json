@@ -923,6 +923,27 @@
         ],
         "additionalProperties": false
       }
+    },
+    "bump": {
+      "description": "How RepoDeck updates dependencies and releases",
+      "type": "object",
+      "properties": {
+        "setup": {
+          "description": "Shell command a fresh checkout needs before its dependencies can be updated",
+          "type": "string",
+          "minLength": 1
+        },
+        "check": {
+          "description": "Shell command that has to pass before RepoDeck commits updated dependencies",
+          "type": "string",
+          "minLength": 1
+        },
+        "release": {
+          "description": "Set to false if RepoDeck must not offer patch releases for this repo",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

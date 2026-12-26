@@ -417,6 +417,9 @@ export const dashboardSearchSchema = z.object({
   q: z.string().optional().catch(undefined),
   repo: z.string().optional().catch(undefined),
   gitRepo: z.string().optional().catch(undefined),
+  /** Deps view: the Bump view instead of the list of outdated packages, and its repo */
+  deps: z.enum(['bump']).optional().catch(undefined),
+  bumpRepo: z.string().optional().catch(undefined),
   /** Evals view: `repoKey::file` of the experiment, `task::server::variant::repeat` of the open run */
   exp: z.string().optional().catch(undefined),
   run: z.string().optional().catch(undefined),

@@ -211,7 +211,7 @@ describe('#82: completed dispatched queue entry does not suppress future dep sug
     process.env.REPODECK_ROOT = path.join(tmp, 'ws')
 
     const setOutdated = (...names: string[]) =>
-      writeCache('outdated_deps_snapshot_v3', {
+      writeCache('outdated_deps_snapshot_v4', {
         byRepo: {
           'acme/app': {
             repoKey: 'acme/app',

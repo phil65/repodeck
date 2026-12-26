@@ -628,7 +628,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
 
   if (sortedRepos.length === 0) {
     return (
-      <div className="flex h-[calc(100vh-58px)] items-center justify-center p-6 text-center text-sm text-slate-400">
+      <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-slate-400">
         No local git repositories found in your configured dev folders. Click the{' '}
         <strong className="mx-1 text-slate-200">folders</strong> button in the top bar to add a dev directory.
       </div>
@@ -636,7 +636,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
   }
 
   return (
-    <div className="relative flex h-[calc(100vh-57px)] w-full overflow-hidden bg-[#0b0e14]">
+    <div className="relative flex min-h-0 w-full flex-1 overflow-hidden bg-[#0b0e14]">
       {/* Left Sidebar: Repositories */}
       {sidebarOpen && (
         <aside className="flex w-[228px] shrink-0 flex-col border-r border-white/10 bg-[#0e131e]">

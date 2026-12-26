@@ -24,6 +24,7 @@ schema_version = 1
 | `stacks` | `string[]` | no | Extra stack tags merged with RepoDeck's auto-detected dependency stacks |
 | `watch` | `WatchItem[]` | no | Upstream specs/sources to monitor for drift |
 | `tasks` | `TaskItem[]` | no | Repeatable local commands and/or agent sync briefs |
+| `bump` | `Bump` | no | How RepoDeck updates dependencies and releases |
 
 ---
 
@@ -146,6 +147,21 @@ watch = "ACP v1"                     # links task to a [[watch]] entry
 playbook = "README.md#staying-in-sync-with-upstream"
 prompt = "Update aclientp to the latest ACP v1 schema release following the playbook and update AGENTS.md."
 ```
+
+---
+
+## Dependency Bumps (`[bump]`)
+
+The Bump view updates dependencies in a fresh worktree of the default branch, and can commit, push and make a patch release. It works without this table; a repo can add:
+
+```toml
+[bump]
+setup = "tools/vendor-ui.sh"         # what a fresh checkout needs before its dependencies can be updated
+check = "uv run pytest -q"           # has to pass before the commit, next to the repo's git hooks
+release = false                      # no patch releases from RepoDeck, e.g. when the repo has its own release script
+```
+
+`setup` and `check` run in a shell in the worktree.
 
 ---
 

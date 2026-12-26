@@ -61,7 +61,8 @@ Unlike pure natural-language factory specs (such as Warp's [Open Factory Spec `v
 
 - **Multi-forge dashboard** powered by `githarbor-rs@^0.9.0` (batched GraphQL on GitHub/GitLab, dirty-gated REST on Codeberg/Gitea/Forgejo/Gitly/GitCafe) + Accounts manager.
 - **Interactive dependency graph** (`@xyflow/react`), stack/tech/attention filters, and Repo Inspector drawer.
-- **Outdated direct deps + solver dry-runs** (`uv`, `cargo`, `bun`).
+- **Outdated direct deps + solver dry-runs** (`uv`, `cargo`, `bun`, `blood`).
+- **Dependency bumps** up to a patch release (Deps tab, `Bump`), for agents up to the push.
 - **Formalized `.repodeck.toml` spec** ([SPEC.md](./SPEC.md), JSON Schema) adopted across 8 flagship repos (`agentpool`, `aclientp`, `clawd-code-sdk`, `codexed`, `exxec`, `formcad`, `browze-rs`, `githarbor-rs`).
 - **Pluggable single-agent task dispatch**:
   - **ACP runners** (`acp-web` + `/api/acp-proxy` for server-side auth/CORS + live `RunDrawer` with streaming, thoughts, tool diffs, inline permissions, and steer/queue).
