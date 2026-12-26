@@ -125,7 +125,11 @@ export async function readBumpInfo(repoKey: string, repoPath: string, ref?: stri
   const { manifest, error: manifestError } = manifestText
     ? parseRepodeckManifest(parseToml(manifestText))
     : { manifest: null, error: null }
-  if (manifestError) notes.push({ level: 'warn', text: `.repodeck.toml: ${manifestError}` })
+  if (manifestError) {
+    // It may turn releases off where it can't be read
+    const isUnclear = !manifest || /\bbump\b/.test(manifestError)
+    notes.push({ level: isUnclear ? 'block' : 'warn', text: `.repodeck.toml: ${manifestError}` })
+  }
   if (manifest?.bump?.release === false) block('.repodeck.toml turns releases off')
 
   const packageJson = await show('package.json')
@@ -292,14 +296,14 @@ export async function collectBumpInfo(options: { repoKeys: string[]; fetch: bool
 
   const all = read.flatMap((r) => (r.deps ?? []).flatMap((dep) => comparable(dep) ?? []))
   // The versions of own packages change right here, too late for the cache
-  const own = options.fetch
-    ? await lookUpLatest(
-        all.filter((dep) => ownPackages.has(packageKey(dep))),
-        true,
-      )
-    : null
-  const latest = await lookUpLatest(all)
-  for (const [key, error] of own?.errors ?? []) latest.errors.set(key, error)
+  const isOwn = (dep: ComparableDep) => ownPackages.has(packageKey(dep))
+  const others = await lookUpLatest(all.filter((dep) => !isOwn(dep)))
+  const own = await lookUpLatest(all.filter(isOwn), options.fetch)
+  const latest = {
+    versions: { ...others.versions, ...own.versions },
+    errors: new Map([...others.errors, ...own.errors]),
+    checked: others.checked + own.checked,
+  }
   return read.map((result): RepoBumpResult => {
     if (!result.info) return { ok: false, repoKey: result.repoKey, error: result.error }
     const { info, deps } = result

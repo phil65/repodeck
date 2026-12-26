@@ -101,8 +101,14 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 const storePath = () => path.join(getCacheDir(), 'bump-jobs.json')
 
+/** Always a new time, since it tells whether somebody else changed the job. */
+function nextUpdate({ updatedAt }: BumpJob): string {
+  const time = now()
+  return time > updatedAt ? time : new Date(Date.parse(updatedAt) + 1).toISOString()
+}
+
 async function save(job: BumpJob): Promise<void> {
-  job.updatedAt = now()
+  job.updatedAt = nextUpdate(job)
   await updateValidatedListStore(storePath(), 'jobs', bumpJobSchema, (jobs) => ({
     next: [...jobs.filter((j) => j.id !== job.id), structuredClone(job)],
     result: null,
@@ -128,16 +134,37 @@ function withoutDeadProcess(job: BumpJob): BumpJob {
   return { ...job, status: 'failed', steps }
 }
 
+/** A stored job as it is now. */
+function currentJob(stored: BumpJob): BumpJob {
+  // Another process can have gone on with a job that ended here
+  const own = state.running.get(stored.id)?.job
+  return own && own.updatedAt >= stored.updatedAt ? own : withoutDeadProcess(stored)
+}
+
 export async function listBumpJobs(): Promise<BumpJob[]> {
   assertBumpAllowed()
   const { items } = await readValidatedListStore(storePath(), 'jobs', bumpJobSchema)
-  return items
-    .map((job) => {
-      // Another process can have gone on with a job that ended here
-      const own = state.running.get(job.id)?.job
-      return own && own.updatedAt >= job.updatedAt ? own : withoutDeadProcess(job)
-    })
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  return items.map(currentJob).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+/**
+ * Takes a stopped job, so that a second click, another tab or an agent can't work in the same
+ * worktree. The caller has to remove it from `state.starting` when it is done.
+ */
+async function claim(before: BumpJob, changes: Partial<BumpJob>): Promise<BumpJob> {
+  const job = structuredClone({ ...before, ...changes })
+  Object.assign(job, { status: 'waiting', pid: process.pid, updatedAt: nextUpdate(before) })
+  const isMine = await updateValidatedListStore(storePath(), 'jobs', bumpJobSchema, (jobs) => {
+    const isUnchanged = jobs.some((j) => j.id === job.id && j.updatedAt === before.updatedAt)
+    if (isUnchanged) state.starting.add(job.id)
+    return {
+      next: jobs.map((j) => (isUnchanged && j.id === job.id ? structuredClone(job) : j)),
+      result: isUnchanged,
+      skipWrite: !isUnchanged,
+    }
+  })
+  if (!isMine) throw new Error('This bump was changed in the meantime: look again')
+  return job
 }
 
 async function findJob(id: string): Promise<BumpJob> {
@@ -268,6 +295,7 @@ async function commit(ctx: StepContext, message: string): Promise<void> {
   if (subject !== message.split('\n')[0]) throw new Error(`the last commit is "${subject}", not the new one`)
   job.head = head!
   job.commits.push(head!)
+  await save(job)
 }
 
 /** Pushes the worktree's commits and makes sure that they arrived. */
@@ -276,6 +304,9 @@ async function push(ctx: StepContext, onMoved: 'rebase' | 'fail'): Promise<strin
   const dir = job.worktree
   await fetchRepo(dir)
   const upstream = `refs/remotes/origin/${job.branch}`
+  if (await isAncestor(dir, job.head!, upstream)) {
+    return `${short(job.head!)} is on ${job.branch}; ${await fastForward(job)}`
+  }
   if (!(await isAncestor(dir, upstream, 'HEAD'))) {
     if (onMoved === 'fail') throw new Error(`${job.branch} has new commits: look at them and go on`)
     ctx.log(`${job.branch} has new commits: moving the update on top of them\n`)
@@ -285,15 +316,20 @@ async function push(ctx: StepContext, onMoved: 'rebase' | 'fail'): Promise<strin
       await gitOrNull(dir, ['rebase', '--abort'])
       throw err
     }
-    job.head = await git(dir, ['rev-parse', 'HEAD'])
+  }
+  const own = (await git(dir, ['rev-list', `${upstream}..HEAD`])).split('\n').filter(Boolean)
+  // The rebase drops a commit whose changes are there already, and HEAD is somebody else's
+  if (own.length === 0) throw new NothingToCommit(`${job.branch} has the same update already`)
+  if (own.length > 1) throw new Error(`${own.length} commits to push instead of one: look at ${dir}`)
+  if (own[0] !== job.head) {
+    job.head = own[0]!
     job.commits = [...job.commits.slice(0, -1), job.head]
+    await save(job)
   }
-  await run(ctx, ['git', 'push', 'origin', `HEAD:refs/heads/${job.branch}`], 20 * MINUTE)
-  const arrived = await remoteRef(dir, `refs/heads/${job.branch}`)
-  if (!arrived || arrived !== job.head) {
-    throw new Error(`origin/${job.branch} is at ${arrived}, not at ${job.head}`)
-  }
-  return `${short(arrived)} on ${job.branch}; ${await fastForward(job)}`
+  await run(ctx, ['git', 'push', 'origin', `${job.head}:refs/heads/${job.branch}`], 20 * MINUTE)
+  await fetchRepo(dir)
+  if (!(await isAncestor(dir, job.head, upstream))) throw new Error(`${job.head} did not arrive on ${job.branch}`)
+  return `${short(job.head)} on ${job.branch}; ${await fastForward(job)}`
 }
 
 /** Brings the owner's local branch up. Git refuses if that would touch uncommitted changes. */
@@ -433,13 +469,14 @@ async function publishedPackages(ctx: StepContext, version: string): Promise<Reg
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
-/** Creates the worktree, or again after it was cleaned up. */
+/** Creates the worktree at a commit, or brings the one the job has to it. */
 async function ensureWorktree(job: BumpJob, at: string): Promise<void> {
   const exists = await fs.stat(job.worktree).catch(() => null)
   if (exists) {
-    const known = await git(job.localPath, ['worktree', 'list', '--porcelain'])
-    if (known.split('\n').includes(`worktree ${job.worktree}`)) return
-    throw new Error(`${job.worktree} exists and is no worktree of this repo`)
+    // Somebody else's work can be in it
+    if (!job.head) throw new Error(`${job.worktree} exists already, and not from this bump: remove it first`)
+    await git(job.worktree, ['checkout', '-q', '--force', '--detach', at])
+    return
   }
   await fs.mkdir(path.dirname(job.worktree), { recursive: true })
   await git(job.localPath, ['worktree', 'prune'])
@@ -447,6 +484,8 @@ async function ensureWorktree(job: BumpJob, at: string): Promise<void> {
 }
 
 async function removeWorktree(job: BumpJob): Promise<void> {
+  // Without a commit, the job never had one
+  if (!job.head) return
   await gitOrNull(job.localPath, ['worktree', 'remove', '--force', job.worktree])
 }
 
@@ -814,21 +853,22 @@ export async function startBumps(params: {
     }
   }
 
-  const known = await listBumpJobs()
   const started = await updateValidatedListStore(storePath(), 'jobs', bumpJobSchema, (stored) => {
     const isOver = (job: BumpJob) => job.status === 'released' || job.status === 'unchanged' || isPushed(job)
-    const current = stored.map((job) => known.find((k) => k.id === job.id) ?? job)
+    const current = stored.map(currentJob)
     const fresh = jobs.filter((job) => {
       const open = current.find((other) => other.repoKey === job.repoKey && !isOver(other))
       if (open) errors.push({ repoKey: job.repoKey, error: 'has an unfinished bump: go on with it or discard it' })
       return !open
     })
+    for (const job of fresh) state.starting.add(job.id)
     const replaced = new Set(fresh.map((job) => job.repoKey))
     return { next: [...current.filter((job) => !replaced.has(job.repoKey)), ...fresh], result: fresh }
   })
   const startedKeys = new Set(started.map((job) => job.repoKey))
   for (const job of started) job.waitFor = job.waitFor.filter((key) => startedKeys.has(key))
   launch(started)
+  for (const job of started) state.starting.delete(job.id)
   return { started: started.map((job) => job.id), errors }
 }
 
@@ -846,26 +886,15 @@ export async function continueBump(params: {
   const before = known.find((j) => j.id === params.id)
   if (!before) throw new Error('This bump is not there any more')
   if (!openTargets(before).includes(params.target)) throw new Error(`This bump can't go on to "${params.target}"`)
-  const job = structuredClone(before)
   // A library that failed at first can have been released since
-  job.released.push(...known.filter((j) => job.waitFor.includes(j.repoKey)).flatMap(releaseOf))
-  Object.assign(job, { target: params.target, waitFor: [], status: 'waiting', pid: process.pid, updatedAt: now() })
-  job.isConfirmed = params.isConfirmed
-  job.seenHead = params.seenHead
-
-  // Only one caller gets it: a second click, another tab or an agent would work in the same worktree
-  const isMine = await updateValidatedListStore(storePath(), 'jobs', bumpJobSchema, (jobs) => {
-    const isUnchanged = jobs.find((j) => j.id === job.id)?.updatedAt === before.updatedAt
-    if (isUnchanged) state.starting.add(job.id)
-    return {
-      next: isUnchanged ? jobs.map((j) => (j.id === job.id ? structuredClone(job) : j)) : jobs,
-      result: isUnchanged,
-      skipWrite: !isUnchanged,
-    }
+  const released = known.filter((j) => before.waitFor.includes(j.repoKey)).flatMap(releaseOf)
+  const job = await claim(before, {
+    target: params.target,
+    seenHead: params.seenHead,
+    isConfirmed: params.isConfirmed,
+    waitFor: [],
+    released: [...before.released, ...released],
   })
-  if (!isMine) {
-    throw new Error('This bump was changed in the meantime: look again')
-  }
   try {
     await prepareToGoOn(job, params.seenHead)
     await save(job)
@@ -912,14 +941,18 @@ export async function stopBump(id: string): Promise<void> {
 
 /** Removes a job and its worktree, with commits that were not pushed. */
 export async function discardBump(id: string): Promise<void> {
-  const job = await findJob(id)
-  if (isActive(job)) await stopBump(id)
-  await removeWorktree(job)
-  state.running.delete(id)
-  await updateValidatedListStore(storePath(), 'jobs', bumpJobSchema, (jobs) => ({
-    next: jobs.filter((j) => j.id !== id),
-    result: null,
-  }))
+  if (isActive(await findJob(id))) await stopBump(id)
+  const job = await claim(await findJob(id), {})
+  try {
+    await removeWorktree(job)
+    state.running.delete(id)
+    await updateValidatedListStore(storePath(), 'jobs', bumpJobSchema, (jobs) => ({
+      next: jobs.filter((j) => j.id !== id),
+      result: null,
+    }))
+  } finally {
+    state.starting.delete(id)
+  }
 }
 
 const LOCK_FILES = ['*.lock', '*package-lock.json', '*pnpm-lock.yaml'].map((glob) => `:(exclude,glob)**/${glob}`)

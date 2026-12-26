@@ -419,6 +419,53 @@ describe('jobs', () => {
     expect((await waitForBump(job!.id)).status).toBe('released')
   })
 
+  test('the same update by others ends the bump, and their commit is not released', async () => {
+    await makeRepo('app', ['lib>=1.0.0'])
+    const [job] = await bump([item('app', [dep('lib', '1.0.5')])], 'commit')
+    const dir = path.join(tmp, 'other')
+    git(tmp, 'clone', '-q', origin('app'), dir)
+    git(dir, 'fetch', '-q', repo('app'), job!.head!)
+    git(dir, 'cherry-pick', '--no-commit', job!.head!)
+    git(dir, 'commit', '-q', '-m', 'feat: update and more')
+    git(dir, 'push', '-q')
+
+    await continueBump({ id: job!.id, target: 'release', seenHead: job!.seenHead, isConfirmed: false })
+    const ended = await waitForBump(job!.id)
+    expect([ended.status, stepOf(ended, 'push').summary]).toEqual(['unchanged', 'main has the same update already'])
+    expect(onRemote('app', 'tag')).toBe('v1.0.0')
+  })
+
+  test('a worktree from somebody else is left alone, also when the bump is discarded', async () => {
+    await makeRepo('app', ['lib>=1.0.0'])
+    const [first] = await bump([item('app', [dep('lib', '1.0.5')])], 'commit')
+    const theirs = first!.worktree
+    await discardBump(first!.id)
+    git(repo('app'), 'worktree', 'add', '-q', '--detach', theirs)
+    await fs.writeFile(path.join(theirs, 'mine.txt'), 'mine')
+
+    const [job] = await bump([item('app', [dep('lib', '1.0.5')])], 'push')
+    expect(stepOf(job!, 'prepare').summary).toContain('exists already, and not from this bump')
+    await discardBump(job!.id)
+    expect(await fs.readFile(path.join(theirs, 'mine.txt'), 'utf8')).toBe('mine')
+  })
+
+  test('a failed setup starts again from what the remote has then', async () => {
+    await makeRepo('app', ['lib>=1.0.0'])
+    const setup = async (command: string) => {
+      await fs.writeFile(path.join(repo('app'), '.repodeck.toml'), `[bump]\nsetup = "${command}"\n`)
+      git(repo('app'), 'add', '-A')
+      git(repo('app'), 'commit', '-qm', `chore: ${command}`)
+      git(repo('app'), 'push', '-q')
+    }
+    await setup('false')
+    const [job] = await bump([item('app', [dep('lib', '1.0.5')])], 'push')
+    expect(stepOf(job!, 'prepare').status).toBe('failed')
+    await setup('true')
+    await continueBump({ id: job!.id, target: 'push', seenHead: job!.seenHead, isConfirmed: false })
+    expect((await waitForBump(job!.id)).status).toBe('reached')
+    expect(onRemote('app', 'log', '-2', '--format=%s', 'main')).toBe('chore(deps): update lib to 1.0.5\nchore: true')
+  })
+
   test('hooks that correct files get a second try, and the corrections are committed', async () => {
     await makeRepo('app', ['lib>=1.0.0'])
     await fs.writeFile(path.join(repo('app'), '.pre-commit-config.yaml'), 'repos: []\n')
