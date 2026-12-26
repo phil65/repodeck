@@ -68,13 +68,25 @@ export interface DigestMetricsSource {
   cost_usd: number | null
 }
 
+const CUT_OUTPUT_RE = /\n\[cut, (\d+) characters\]$/
+
+/** Full character count of a tool output, recovering the original length when truncated by `cut()`. */
+export function toolOutputCharCount(output: string): number {
+  const match = CUT_OUTPUT_RE.exec(output)
+  if (match) {
+    const full = Number(match[1])
+    if (Number.isFinite(full) && full >= 0) return full
+  }
+  return output.length
+}
+
 export function runMetrics(run: MetricsSource): EvalRunMetrics {
   return digestMetrics({
     ...run,
     steps: [...run.tool_calls, ...(run.delegates ?? []).flatMap((d) => d.tool_calls)].map((c) => ({
       tool: toolName(c.name),
       ok: c.status !== 'failed',
-      output_chars: c.output.length,
+      output_chars: toolOutputCharCount(c.output),
     })),
   })
 }

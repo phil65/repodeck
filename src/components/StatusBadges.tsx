@@ -152,6 +152,18 @@ export function NoForgeDataBadge() {
   )
 }
 
+/** A branch whose upstream doesn't exist: deleted after a merge, or never pushed */
+export function UpstreamGoneBadge({ ahead }: { ahead: number }) {
+  return (
+    <span
+      title={`The upstream branch doesn't exist any more. Commits that are on no remote branch: ${ahead}`}
+      className="rounded bg-orange-500/15 px-1 text-orange-300"
+    >
+      upstream gone
+    </span>
+  )
+}
+
 export function CiStatusBadge({ state, compact = false }: { state: CiState; compact?: boolean }) {
   if (state === 'SUCCESS') {
     return (

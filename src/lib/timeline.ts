@@ -131,7 +131,11 @@ export function buildSubLanes(
 ): SubLane[] {
   const map = new Map<string, SubLane>()
   const base = `br:${defaultBranch ?? 'main'}`
-  const worktreeBranch = new Map(worktrees.map((w) => [`wt:${w.name}`, w.branch]))
+  const worktreeBranch = new Map<string, string | null>()
+  for (const w of worktrees) {
+    worktreeBranch.set(`wt:${w.name}`, w.branch)
+    worktreeBranch.set(`wt:${w.path}`, w.branch)
+  }
   // Only sub-lanes with something in the window: a repo can have dozens of idle worktrees
   for (const e of entries) {
     const s = subLaneOf(e.item, defaultBranch)

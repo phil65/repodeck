@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { countUnpushedCommits, runPool } from './workspace'
 import { isServerMirrorMode, resolveRepoLocalPath } from './workspaces'
 import type {
   GitActionResult,
@@ -63,6 +64,15 @@ function assertSafeRefName(name: string): string {
   return trimmed
 }
 
+/** Settings of the user that change a diff's text, which is read and applied here. */
+const PLAIN_DIFF = ['--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/']
+
+function withPlainDiff(args: string[]): string[] {
+  const at = args.findIndex((arg) => !arg.startsWith('-'))
+  if (args[at] !== 'diff' && args[at] !== 'show') return args
+  return [...args.slice(0, at + 1), ...PLAIN_DIFF, ...args.slice(at + 1)]
+}
+
 async function runGit(
   cwd: string,
   args: string[],
@@ -71,7 +81,7 @@ async function runGit(
 ): Promise<{ stdout: string; stderr: string; exitCode: number; durationMs: number }> {
   const t0 = Date.now()
   try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
+    const { stdout, stderr } = await execFileAsync('git', withPlainDiff(args), {
       cwd,
       timeout,
       encoding,
@@ -191,26 +201,19 @@ function refusedAction(args: string[], reason: string): GitActionResult {
   return toActionResult(args, { stdout: '', stderr: reason, exitCode: 1, durationMs: 0 })
 }
 
+/** The refs in `%D` of `--decorate=full`: the full name tells a local `feat/x` from a remote branch. */
 function parseDecorations(raw: string): GitRef[] {
-  const trimmed = raw.trim()
-  if (!trimmed) return []
   const refs: GitRef[] = []
-  for (const part of trimmed
+  for (const part of raw
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)) {
-    if (part.startsWith('HEAD -> ')) {
-      refs.push({ name: part.slice('HEAD -> '.length).trim(), kind: 'head', isCurrent: true })
-    } else if (part === 'HEAD') {
-      refs.push({ name: 'HEAD', kind: 'head', isCurrent: true })
-    } else if (part.startsWith('tag: ')) {
-      refs.push({ name: part.slice('tag: '.length).trim(), kind: 'tag' })
-    } else if (part.includes('/')) {
-      if (part.endsWith('/HEAD')) continue
-      refs.push({ name: part, kind: 'remote' })
-    } else {
-      refs.push({ name: part, kind: 'local' })
-    }
+    const [, prefix, ref] = part.match(/^(HEAD -> |tag: )?(.+)$/)!
+    const name = ref!.replace(/^refs\/(heads|remotes|tags)\//, '')
+    if (prefix === 'HEAD -> ' || ref === 'HEAD') refs.push({ name, kind: 'head', isCurrent: true })
+    else if (prefix) refs.push({ name, kind: 'tag' })
+    else if (ref!.startsWith('refs/heads/')) refs.push({ name, kind: 'local' })
+    else if (!name.endsWith('/HEAD')) refs.push({ name, kind: 'remote' })
   }
   return refs
 }
@@ -223,6 +226,7 @@ function normalizeStatusCode(ch: string): GitFileStatusCode | ' ' {
     case 'R':
     case 'C':
     case 'U':
+    case 'T':
     case '?':
       return ch
     default:
@@ -234,6 +238,7 @@ function parsePorcelainStatus(stdout: string): {
   branch: string
   isDetached: boolean
   upstream: string | null
+  upstreamGone: boolean
   ahead: number
   behind: number
   files: GitChangedFile[]
@@ -241,6 +246,7 @@ function parsePorcelainStatus(stdout: string): {
   let branch = 'HEAD'
   let isDetached = false
   let upstream: string | null = null
+  let upstreamGone = false
   let ahead = 0
   let behind = 0
   const files: GitChangedFile[] = []
@@ -257,7 +263,7 @@ function parsePorcelainStatus(stdout: string): {
       const header = entry.slice(3).trim()
       if (header.startsWith('HEAD (no branch)') || header.startsWith('No commits yet')) {
         isDetached = header.startsWith('HEAD (no branch)')
-        branch = isDetached ? 'HEAD (detached)' : header.replace(/^No commits yet on\s+/, '')
+        branch = isDetached ? 'HEAD (detached)' : header.replace(/^No commits yet on\s+/, '').split('...')[0]!
         continue
       }
       const dots = header.indexOf('...')
@@ -272,6 +278,7 @@ function parsePorcelainStatus(stdout: string): {
           const behindM = tracking.match(/behind\s+(\d+)/)
           if (aheadM) ahead = Number(aheadM[1])
           if (behindM) behind = Number(behindM[1])
+          upstreamGone = tracking === 'gone'
         } else {
           upstream = rest.trim()
         }
@@ -312,7 +319,7 @@ function parsePorcelainStatus(stdout: string): {
     })
   }
 
-  return { branch, isDetached, upstream, ahead, behind, files }
+  return { branch, isDetached, upstream, upstreamGone, ahead, behind, files }
 }
 
 function parseLogOutput(stdout: string): GitCommitNode[] {
@@ -354,6 +361,7 @@ export async function getGitRepoState(opts: {
     'log',
     ...(allBranches ? ['--all'] : ['HEAD']),
     '--topo-order',
+    '--decorate=full',
     `-n`,
     String(limit + 1),
     ...(skip > 0 ? [`--skip=${skip}`] : []),
@@ -366,6 +374,10 @@ export async function getGitRepoState(opts: {
     runGit(localPath, ['log', '-1', '--pretty=%B']),
   ])
 
+  // Without this check, a failed `git status` looks like a clean working tree
+  if (statusRes.exitCode !== 0) {
+    throw new Error(`git status failed: ${statusRes.stderr.trim() || `exit code ${statusRes.exitCode}`}`)
+  }
   const parsedStatus = parsePorcelainStatus(statusRes.stdout)
   const allCommits = parseLogOutput(logRes.stdout)
   const hasMoreCommits = allCommits.length > limit
@@ -381,7 +393,8 @@ export async function getGitRepoState(opts: {
     branch: parsedStatus.branch,
     isDetached: parsedStatus.isDetached,
     upstream: parsedStatus.upstream,
-    ahead: parsedStatus.ahead,
+    upstreamGone: parsedStatus.upstreamGone,
+    ahead: parsedStatus.upstreamGone ? await countUnpushedCommits(localPath) : parsedStatus.ahead,
     behind: parsedStatus.behind,
     workingFiles: parsedStatus.files,
     stagedCount,
@@ -398,7 +411,13 @@ export async function getGitCommitDetail(opts: { repoKey: string; oid: string })
   const oid = assertSafeRefName(opts.oid)
 
   const [metaRes, statusRes, numstatRes] = await Promise.all([
-    runGit(localPath, ['show', '-s', '--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1f%D', oid]),
+    runGit(localPath, [
+      'show',
+      '-s',
+      '--decorate=full',
+      '--pretty=format:%x1e%H%x1f%h%x1f%P%x1f%s%x1f%b%x1f%an%x1f%ae%x1f%aI%x1f%D',
+      oid,
+    ]),
     runGit(localPath, ['diff-tree', '--no-commit-id', '--name-status', '-r', '-m', '--root', '-z', oid]),
     runGit(localPath, ['diff-tree', '--no-commit-id', '--numstat', '-r', '-m', '--root', '-z', oid]),
   ])
@@ -736,12 +755,21 @@ export async function getGitBranches(repoKey: string): Promise<GitBranchInfo[]> 
       isCurrent: headMark?.trim() === '*',
       oid: oid ?? '',
       upstream: upstream || null,
+      upstreamGone: track === '[gone]',
       ahead: aheadM ? Number(aheadM[1]) : 0,
       behind: behindM ? Number(behindM[1]) : 0,
       subject: subject ?? '',
       committedAt: committedAt ?? '',
     })
   }
+
+  await runPool(
+    branches.filter((b) => b.upstreamGone),
+    4,
+    async (b) => {
+      b.ahead = await countUnpushedCommits(localPath, `refs/heads/${b.name}`)
+    },
+  )
 
   for (const line of tagRes.stdout.split('\n')) {
     if (!line.trim()) continue

@@ -4,10 +4,11 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
-import { repodeckManifestSchema } from '../lib/manifest-schema'
+import { parseRepodeckManifest } from '../lib/manifest-schema'
 import { getReleaseTuple, type VersionEcosystem, versionOrder } from '../lib/versions'
 import { getAllowedHostOwners } from './accounts'
 import { readCache, writeCache } from './cache'
+import { onCommandEnd, outputTail } from './command-output'
 import { getCacheDir } from './config'
 import { getGithubToken } from './github'
 import { withFileLock } from './json-store'
@@ -28,6 +29,7 @@ const execFileAsync = promisify(execFile)
 
 const WATCHERS_TTL_MS = 10 * 60 * 1000 // 10 minutes
 const TASK_RUNS_CACHE_KEY = 'task_runs_v1'
+const MAX_TASK_OUTPUT = 8000
 
 function parseCadenceMs(cadence: string | null | undefined): number | null {
   if (!cadence) return null
@@ -170,12 +172,8 @@ export async function readRepoManifest(
     try {
       const raw = await fs.readFile(filePath, 'utf8')
       const tomlObj = parseToml(raw)
-      const parsed = repodeckManifestSchema.safeParse(tomlObj)
-      if (!parsed.success) {
-        const msg = parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join('; ')
-        return { manifest: null, filePath, error: msg }
-      }
-      return { manifest: parsed.data, filePath, error: null }
+      const { manifest, error } = parseRepodeckManifest(tomlObj)
+      return { manifest, filePath, error }
     } catch (err: any) {
       if (err?.code === 'ENOENT') continue
       return {
@@ -1144,21 +1142,12 @@ function runShellCommandInProcessGroup(
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
-    const MAX_CAPTURE = 4 * 1024 * 1024
-    let out = ''
+    const out = outputTail(MAX_TASK_OUTPUT)
     let timedOut = false
     let settled = false
 
-    const append = (chunk: Buffer) => {
-      if (out.length >= MAX_CAPTURE) return
-      out += chunk.toString('utf8')
-      if (out.length > MAX_CAPTURE) {
-        out = out.slice(-MAX_CAPTURE)
-      }
-    }
-
-    child.stdout?.on('data', append)
-    child.stderr?.on('data', append)
+    child.stdout?.on('data', (chunk: Buffer) => out.append(chunk.toString('utf8')))
+    child.stderr?.on('data', (chunk: Buffer) => out.append(chunk.toString('utf8')))
 
     const killGroup = (signal: NodeJS.Signals) => {
       if (!child.pid) return
@@ -1173,36 +1162,37 @@ function runShellCommandInProcessGroup(
       }
     }
 
-    let sigkillTimer: ReturnType<typeof setTimeout> | null = null
     const timer = setTimeout(() => {
       timedOut = true
       killGroup('SIGTERM')
-      sigkillTimer = setTimeout(() => killGroup('SIGKILL'), 2000)
+      // Not only while the shell is there: what it started can ignore SIGTERM
+      setTimeout(() => killGroup('SIGKILL'), 2000)
     }, timeoutMs)
 
     const finish = (code: number) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (sigkillTimer) clearTimeout(sigkillTimer)
-      const trimmed = out.trim()
       const suffix = timedOut ? `\n[Timed out after ${Math.round(timeoutMs / 1000)}s — terminated process group]` : ''
       resolve({
         exitCode: timedOut ? 124 : code,
-        output: `${trimmed}${suffix}`.trim(),
+        output: `${out}${suffix}`.trim(),
         timedOut,
       })
     }
 
     child.on('error', (err) => {
-      out += `\n${err.message}`
+      out.append(`\n${err.message}`)
       finish(1)
     })
-    child.on('close', (code) => {
-      finish(code ?? 1)
-    })
+    // The time limit is for the command, not for the rest of its output
+    child.on('exit', () => clearTimeout(timer))
+    onCommandEnd(child, (code) => finish(code ?? 1))
   })
 }
+
+/** The tasks this process runs right now, by checkout and task id. */
+const runningTasks = new Set<string>()
 
 export async function executeDeclaredTask(params: { repoKey: string; taskId: string }): Promise<TaskRunRecord> {
   const repoPath = await resolveRepoLocalPath(params.repoKey)
@@ -1219,8 +1209,13 @@ export async function executeDeclaredTask(params: { repoKey: string; taskId: str
   }
 
   const timeoutMs = (task.timeout ?? 300) * 1000
+  const runningKey = `${repoPath}::${task.id}`
+  if (runningTasks.has(runningKey)) throw new Error(`Task "${task.id}" is already running in ${params.repoKey}`)
+  runningTasks.add(runningKey)
   const t0 = Date.now()
-  const { exitCode, output } = await runShellCommandInProcessGroup(task.cmd, repoPath, timeoutMs)
+  const { exitCode, output } = await runShellCommandInProcessGroup(task.cmd, repoPath, timeoutMs).finally(() =>
+    runningTasks.delete(runningKey),
+  )
 
   // `repoKey` may be a short name; the watchers look runs up by the full key
   const repo = (await listLocalRepoPaths()).find((r) => r.path === repoPath)
@@ -1231,7 +1226,7 @@ export async function executeDeclaredTask(params: { repoKey: string; taskId: str
     ok: exitCode === 0,
     exitCode,
     durationMs: Date.now() - t0,
-    output: output.slice(-8000),
+    output,
   }
 
   await saveTaskRun(record)

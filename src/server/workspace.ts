@@ -91,6 +91,27 @@ async function execGit(cwd: string, args: string[]): Promise<string | null> {
   }
 }
 
+/** `git status` with the limits of the Git tab: a large repo on a slow drive takes its time. */
+async function readGitStatus(cwd: string): Promise<{ output: string } | { error: string }> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', cwd, 'status', '--porcelain=v1', '-b'], {
+      timeout: 20_000,
+      maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, LC_ALL: 'C' },
+    })
+    return { output: stdout }
+  } catch (err) {
+    const { killed, stderr, message } = err as { killed?: boolean; stderr?: string; message?: string }
+    const [reason] = (stderr?.trim() || message || String(err)).split('\n')
+    return { error: killed && !stderr ? 'git status took longer than 20 s' : reason! }
+  }
+}
+
+/** Commits of a branch that are on no remote branch, for one whose upstream was deleted; 0 when git fails. */
+export async function countUnpushedCommits(cwd: string, ref = 'HEAD'): Promise<number> {
+  return Number.parseInt((await execGit(cwd, ['rev-list', '--count', ref, '--not', '--remotes'])) ?? '', 10) || 0
+}
+
 async function fileExists(p: string): Promise<boolean> {
   try {
     await fs.access(p)
@@ -256,21 +277,21 @@ async function isRepoRetired(repoPath: string): Promise<boolean> {
   }
 }
 
+const NO_COMMITS = 'No commits yet on '
+
 async function inspectLocalGit(repoPath: string, folderName: string): Promise<LocalGitInfo> {
-  const [statusOut, retired] = await Promise.all([
-    execGit(repoPath, ['status', '--porcelain=v1', '-b']),
-    isRepoRetired(repoPath),
-  ])
+  const [status, retired] = await Promise.all([readGitStatus(repoPath), isRepoRetired(repoPath)])
 
   let branch = 'unknown'
   let isDetached = false
   let ahead = 0
   let behind = 0
   let hasUpstream = false
-  let dirtyCount = 0
+  let upstreamGone = false
+  let dirtyCount: number | null = null
 
-  if (statusOut) {
-    const lines = statusOut.split('\n').filter(Boolean)
+  if ('output' in status) {
+    const lines = status.output.split('\n').filter(Boolean)
     const header = lines[0] ?? ''
     dirtyCount = Math.max(0, lines.length - 1)
 
@@ -282,14 +303,17 @@ async function inspectLocalGit(repoPath: string, folderName: string): Promise<Lo
       } else {
         const dotIdx = rest.indexOf('...')
         if (dotIdx !== -1) {
-          branch = rest.slice(0, dotIdx)
+          const hasCommits = !rest.startsWith(NO_COMMITS)
+          branch = rest.slice(hasCommits ? 0 : NO_COMMITS.length, dotIdx)
           hasUpstream = true
           const aheadMatch = rest.match(/ahead (\d+)/)
           const behindMatch = rest.match(/behind (\d+)/)
           if (aheadMatch) ahead = Number.parseInt(aheadMatch[1]!, 10)
           if (behindMatch) behind = Number.parseInt(behindMatch[1]!, 10)
+          upstreamGone = hasCommits && rest.endsWith(' [gone]')
+          if (upstreamGone) ahead = await countUnpushedCommits(repoPath)
         } else {
-          branch = rest.replace(/^No commits yet on /, '').split(' ')[0] ?? 'main'
+          branch = rest.replace(NO_COMMITS, '').split(' ')[0] ?? 'main'
         }
       }
     }
@@ -301,9 +325,11 @@ async function inspectLocalGit(repoPath: string, folderName: string): Promise<Lo
     branch,
     isDetached,
     dirtyCount,
+    ...('error' in status ? { statusError: status.error } : {}),
     ahead,
     behind,
     hasUpstream,
+    upstreamGone,
     isRetired: retired,
   }
 }

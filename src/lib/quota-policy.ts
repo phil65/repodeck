@@ -8,6 +8,7 @@ import type {
 } from './quota-types'
 
 const EXCLUDED_SURPLUS_POOL_IDS = new Set(['extra_usage', 'credits', 'overage'])
+const MAX_QUOTA_READING_AGE_MS = 60 * 60 * 1000
 
 /**
  * Parses an ISO 8601 duration (e.g. `PT5H`, `PT300M`, `P7D`, `P1W`, `P1M`, `P1DT12H`)
@@ -51,7 +52,10 @@ function toWindowAssessment(pool: QuotaPool, meter: QuotaMeter, nowMs: number): 
   if (meter.resetsAt) {
     const resetMs = Date.parse(meter.resetsAt)
     if (Number.isFinite(resetMs)) {
-      hoursToReset = Math.max(0, (resetMs - nowMs) / (1000 * 60 * 60))
+      if (resetMs <= nowMs) {
+        return null
+      }
+      hoursToReset = (resetMs - nowMs) / (1000 * 60 * 60)
       if (windowHours && windowHours > 0) {
         const elapsedHours = Math.min(windowHours, Math.max(0, windowHours - hoursToReset))
         elapsedPct = Math.round((elapsedHours / windowHours) * 1000) / 10
@@ -148,6 +152,39 @@ export function evaluateQuotaPolicy(
   nowMs = Date.now(),
 ): QuotaVerdict {
   const { primaryPool, shortWindow, longWindow } = extractPrimaryWindows(snapshot.pools, nowMs)
+
+  const hasResetWindow =
+    snapshot.status === 'ok' &&
+    Boolean(
+      primaryPool?.meters.some((m) => {
+        if (!m.resetsAt) return false
+        const resetMs = Date.parse(m.resetsAt)
+        return Number.isFinite(resetMs) && resetMs <= nowMs
+      }),
+    )
+
+  const checkedMs = snapshot.checkedAt ? Date.parse(snapshot.checkedAt) : Number.NaN
+  const readingAgeMs = Number.isFinite(checkedMs) ? nowMs - checkedMs : null
+  const isStaleReading = snapshot.status === 'ok' && readingAgeMs !== null && readingAgeMs > MAX_QUOTA_READING_AGE_MS
+
+  if (snapshot.status === 'ok' && (hasResetWindow || isStaleReading)) {
+    const reason = hasResetWindow
+      ? 'Quota reading is from before the last window reset — refresh quotas for current headroom.'
+      : `Quota reading is ${formatDurationCompact((readingAgeMs ?? 0) / (1000 * 60 * 60))} old — refresh quotas before dispatching.`
+    return {
+      runnerId: snapshot.runnerId,
+      runnerLabel: snapshot.runnerLabel,
+      state: 'no_data',
+      shortWindow,
+      longWindow,
+      expectedLongPct: null,
+      surplusPct: 0,
+      shortHeadroomPct: null,
+      remainingShortWindows: null,
+      recommendedRuns: 0,
+      summary: reason,
+    }
+  }
 
   if (snapshot.status !== 'ok' || (!shortWindow && !longWindow)) {
     const reason =

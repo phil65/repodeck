@@ -61,7 +61,14 @@ import { SeverityBadge } from './DepsView'
 import { useSetReposHidden } from './HiddenReposModal'
 import { PublishedMcpSection } from './PublishedMcp'
 import { RunStatusBadge } from './RunDrawer'
-import { CiStatusBadge, NoForgeDataBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
+import {
+  CiStatusBadge,
+  NoForgeDataBadge,
+  StackBadge,
+  TechBadge,
+  UpstreamGoneBadge,
+  WorkflowConclusionBadge,
+} from './StatusBadges'
 import { WatchStatusPill } from './WatchersView'
 import type { WatchCheckResult } from '../lib/manifest-schema'
 import type { TimeWindow } from '../lib/timeline'
@@ -787,11 +794,20 @@ export function RepoView({
                 >
                   <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                   <span className="text-sky-300">{repo.local.branch}</span>
-                  {repo.local.dirtyCount > 0 && (
+                  {repo.local.statusError && (
+                    <span
+                      className="rounded bg-rose-500/20 px-1.5 py-0.2 text-[10px] text-rose-300"
+                      title={repo.local.statusError}
+                    >
+                      git status failed
+                    </span>
+                  )}
+                  {(repo.local.dirtyCount ?? 0) > 0 && (
                     <span className="rounded bg-amber-500/20 px-1.5 py-0.2 text-[10px] text-amber-300">
                       {repo.local.dirtyCount} dirty
                     </span>
                   )}
+                  {repo.local.upstreamGone && <UpstreamGoneBadge ahead={repo.local.ahead} />}
                   {repo.local.ahead > 0 && (
                     <span className="rounded bg-emerald-500/15 px-1.5 py-0.2 text-[10px] text-emerald-300">
                       ↑{repo.local.ahead}
@@ -1344,7 +1360,8 @@ export function RepoView({
                   <div className="border-b border-white/8 bg-[#0b0e14] p-3">
                     <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-slate-400">
                       <span>
-                        $ {dryRunResult.cmd} ({dryRunResult.durationMs}ms · exit {dryRunResult.exitCode})
+                        $ {dryRunResult.cmd} ({dryRunResult.durationMs}ms ·{' '}
+                        {dryRunResult.ok ? 'ok' : `exit ${dryRunResult.exitCode}`})
                       </span>
                       <button
                         type="button"

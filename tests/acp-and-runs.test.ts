@@ -57,6 +57,13 @@ describe('#43: applyDispatchOptionsToPrompt preserves user text after and betwee
     const editedInside = local.replace('manual review.', 'manual review and run extra checks.')
     const afterEditInside = applyDispatchOptionsToPrompt(editedInside, next)
     expect(afterEditInside).toContain('manual review and run extra checks.')
+    // ... and there is no second one that says the opposite
+    expect(afterEditInside.match(/## Delivery/g)?.length).toBe(1)
+
+    const typedOnLastLine = applyDispatchOptionsToPrompt(`${local} ${rule}`, next)
+    expect(typedOnLastLine).toContain(`\n\n${rule}\n\n`)
+    expect(typedOnLastLine).not.toContain('Do **not** push branches')
+    expect(typedOnLastLine.match(/## Delivery/g)?.length).toBe(1)
   })
 })
 
@@ -116,6 +123,19 @@ describe('#86: json-store preserves unreadable entries on update', () => {
 
     const readBack = await readValidatedListStore(file, 'items', schema)
     expect(readBack.droppedCount).toBe(1)
+  })
+
+  test('an entry that is saved again replaces the unreadable one with its id', async () => {
+    const file = path.join(await makeTempDir(), 'items.json')
+    const schema = z.object({ id: z.string(), env: z.string().regex(/^[A-Z]+$/) })
+    await fs.writeFile(file, JSON.stringify({ items: [{ id: 'a', env: 'wrong' }, { id: 'b', env: 'wrong' }, 7] }))
+    await updateValidatedListStore(file, 'items', schema, (cur) => ({
+      next: [...cur, { id: 'a', env: 'RIGHT' }],
+      result: null,
+    }))
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({
+      items: [{ id: 'a', env: 'RIGHT' }, { id: 'b', env: 'wrong' }, 7],
+    })
   })
 
   test('upsertAcpRunner preserves invalid runner entries and their tokens in runners.json', async () => {

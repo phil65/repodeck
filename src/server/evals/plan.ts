@@ -72,13 +72,25 @@ export function hashOf(...parts: unknown[]): string {
   return crypto.createHash('sha256').update(stable(parts)).digest('hex').slice(0, 16)
 }
 
+const HASH_IGNORE_SEGMENTS = new Set([
+  'node_modules',
+  '__pycache__',
+  '.pytest_cache',
+  '.ruff_cache',
+  '.mypy_cache',
+  '.DS_Store',
+])
+
 /** `[relative path, content hash]` of every file under `dir`, sorted; `skip` names top-level entries. */
 async function hashFiles(dir: string, skip: readonly string[] = []): Promise<[string, string][]> {
   const entries = await fs.readdir(dir, { recursive: true, withFileTypes: true })
   const files = entries
     .filter((e) => e.isFile())
     .map((e) => path.relative(dir, path.join(e.parentPath, e.name)))
-    .filter((f) => !skip.includes(f.split(path.sep)[0]) && !f.split(path.sep).includes('node_modules'))
+    .filter((f) => {
+      const parts = f.split(path.sep)
+      return !skip.includes(parts[0]) && !parts.some((p) => HASH_IGNORE_SEGMENTS.has(p))
+    })
     .sort()
   return Promise.all(
     files.map(async (f): Promise<[string, string]> => {

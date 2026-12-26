@@ -346,12 +346,8 @@ function stripExactBlock(text: string, block: string): string {
   let out = text
   let idx = out.indexOf(block)
   while (idx !== -1) {
-    const beforeChar = idx > 0 ? out[idx - 1] : ''
     const afterIdx = idx + block.length
-    const afterChar = afterIdx < out.length ? out[afterIdx] : ''
-    const atLineStart = idx === 0 || beforeChar === '\n'
-    const atLineEnd = afterIdx === out.length || afterChar === '\n'
-    if (!atLineStart || !atLineEnd) {
+    if (idx > 0 && out[idx - 1] !== '\n') {
       idx = out.indexOf(block, idx + 1)
       continue
     }
@@ -359,7 +355,8 @@ function stripExactBlock(text: string, block: string): string {
     let start = idx
     while (start > 0 && out[start - 1] === '\n') start--
     let end = afterIdx
-    while (end < out.length && out[end] === '\n') end++
+    // Also text typed on the block's last line: it stays as a paragraph of its own
+    while (end < out.length && /\s/.test(out[end]!)) end++
 
     const sep = start > 0 && end < out.length ? '\n\n' : ''
     out = out.slice(0, start) + sep + out.slice(end)
@@ -371,7 +368,7 @@ function stripExactBlock(text: string, block: string): string {
 /**
  * Strips any previously generated `## Sync Strategy (...)` and `## Delivery` blocks
  * from a prompt while preserving all user edits (above, between, below, or edited inline),
- * then appends the active strategy and delivery instructions.
+ * then appends the active strategy and delivery instructions. A block the user edited counts as theirs.
  */
 export function applyDispatchOptionsToPrompt(
   prompt: string,
@@ -388,10 +385,11 @@ export function applyDispatchOptionsToPrompt(
   const base = stripped.trimEnd()
 
   const parts = [base]
-  if (options.strategy) {
+  // A block that the user edited stays, and a second one would contradict it
+  if (options.strategy && !/^## Sync Strategy \(/m.test(base)) {
     parts.push(buildSyncStrategySection(options.strategy, options.kind ?? 'sync'))
   }
-  if (options.delivery) {
+  if (options.delivery && !/^## Delivery$/m.test(base)) {
     const deliveryBlock = buildDeliverySection(options.delivery, { strategy: options.strategy })
     if (deliveryBlock) parts.push(deliveryBlock)
   }

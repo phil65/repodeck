@@ -44,10 +44,12 @@ import {
   stageGitFilesFn,
   unstageGitFilesFn,
 } from '../functions/git'
+import { needsLocalCheck } from '../lib/local-git'
 import { cn, formatRelativeTime } from '../lib/utils'
 import { GitCommitGraph } from './GitCommitGraph'
 import { GitDiffPane } from './GitDiffPane'
 import { GitFilesPane } from './GitFilesPane'
+import { UpstreamGoneBadge } from './StatusBadges'
 import type { GitActionResult, GitChangedFile, GitDiffHunk } from '../lib/git-types'
 import type { RepoRecord } from '../lib/types'
 
@@ -601,7 +603,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
   const filteredSidebarRepos = useMemo(() => {
     const q = repoFilter.trim().toLowerCase()
     return sortedRepos.filter((r) => {
-      if (dirtyOnly && (r.local?.dirtyCount ?? 0) === 0) return false
+      if (dirtyOnly && !needsLocalCheck(r.local)) return false
       if (
         q &&
         !r.key.toLowerCase().includes(q) &&
@@ -709,8 +711,9 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                   <span
                     className={cn(
                       'h-1.5 w-1.5 shrink-0 rounded-full',
-                      dirty > 0 ? 'bg-amber-400' : 'bg-emerald-500/50',
+                      loc?.statusError ? 'bg-rose-400' : dirty > 0 ? 'bg-amber-400' : 'bg-emerald-500/50',
                     )}
+                    title={loc?.statusError && `git status failed: ${loc.statusError}`}
                   />
                   <span className="truncate font-medium" title={repo.key}>
                     {hasMultipleOwners && <span className="font-normal text-slate-500">{repo.owner}/</span>}
@@ -753,6 +756,7 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                 {repoState.branch}
               </span>
             )}
+            {repoState?.upstreamGone && <UpstreamGoneBadge ahead={repoState.ahead} />}
             {repoState && repoState.ahead > 0 && (
               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
                 ↑{repoState.ahead}
@@ -1056,8 +1060,20 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
           </div>
         )}
 
-        {/* Main Resizable 3-Pane SmartGit Layout */}
-        <div ref={mainAreaRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {repoStateQuery.error && (
+          <div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-200">
+            {repoStateQuery.error.message}
+          </div>
+        )}
+
+        {/* Main Resizable 3-Pane SmartGit Layout; without an answer its panes would say "clean" */}
+        <div
+          ref={mainAreaRef}
+          className={cn(
+            'relative flex min-h-0 flex-1 flex-col overflow-hidden',
+            repoStateQuery.error && !repoState && 'invisible',
+          )}
+        >
           {/* Top Half: Graph | Files */}
           <div ref={topRowRef} className="flex min-h-0 overflow-hidden" style={{ height: `${topHeightPct}%` }}>
             <div className="min-h-0 min-w-0 overflow-hidden" style={{ width: `${graphWidthPct}%` }}>
@@ -1238,8 +1254,9 @@ export function GitWorkbench({ localRepos, selectedRepoKey, onSelectRepoKey, onO
                                   )}
                                   <span className="truncate">{b.name}</span>
                                 </div>
-                                {(b.ahead > 0 || b.behind > 0) && (
+                                {(b.ahead > 0 || b.behind > 0 || b.upstreamGone) && (
                                   <div className="ml-4 text-[9.5px]">
+                                    {b.upstreamGone && <UpstreamGoneBadge ahead={b.ahead} />}{' '}
                                     {b.ahead > 0 && <span className="mr-1 text-emerald-400">↑{b.ahead}</span>}
                                     {b.behind > 0 && <span className="text-rose-400">↓{b.behind}</span>}
                                   </div>

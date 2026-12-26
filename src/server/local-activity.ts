@@ -203,12 +203,32 @@ async function listWorktrees(
     const extra = parseWorktreePorcelain(stdout)
       .slice(1)
       .filter((w) => !w.bare && !w.prunable)
+    const baseCounts = new Map<string, number>()
+    for (const w of extra) {
+      const base = path.basename(w.path)
+      baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1)
+    }
+    const parentBaseCounts = new Map<string, number>()
+    for (const w of extra) {
+      const base = path.basename(w.path)
+      if ((baseCounts.get(base) ?? 0) > 1) {
+        const pair = `${path.basename(path.dirname(w.path))}/${base}`
+        parentBaseCounts.set(pair, (parentBaseCounts.get(pair) ?? 0) + 1)
+      }
+    }
     const out: WorktreeRecord[] = []
     for (const w of extra) {
+      const shortPath = shortenHome(w.path, home)
+      const base = path.basename(w.path)
+      let name = base
+      if ((baseCounts.get(base) ?? 0) > 1) {
+        const pair = `${path.basename(path.dirname(w.path))}/${base}`
+        name = (parentBaseCounts.get(pair) ?? 0) === 1 ? pair : shortPath
+      }
       out.push({
         repoKey: r.repoKey,
-        name: path.basename(w.path),
-        path: shortenHome(w.path, home),
+        name,
+        path: shortPath,
         absPath: w.path,
         branch: w.branch,
         head: w.head ? w.head.slice(0, 7) : null,
@@ -304,7 +324,7 @@ export async function collectLocalActivity(): Promise<LocalActivitySnapshot> {
     const t = Date.parse(w.lastChangedAt)
     if (Number.isNaN(t) || now - t > RANGE_MS) continue
     items.push({
-      id: `worktree:${w.repoKey}:${w.name}`,
+      id: `worktree:${w.repoKey}:${w.path}`,
       kind: 'worktree',
       timestamp: w.lastChangedAt,
       repoKey: w.repoKey,

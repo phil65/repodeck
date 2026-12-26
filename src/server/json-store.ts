@@ -162,6 +162,8 @@ export async function readValidatedListStore<T>(
   return { exists: true, items, invalidItems, parseError: false, droppedCount: invalidItems.length }
 }
 
+const idOf = (entry: unknown): unknown => (entry as { id?: unknown } | null)?.id
+
 /**
  * Locked, atomic read-modify-write for a list JSON store `{ [wrapperKey]: T[] }`.
  * If the existing file is unparseable JSON, backs it up before writing.
@@ -179,8 +181,10 @@ export async function updateValidatedListStore<T, R>(
     })
     const { next, result, skipWrite } = mutator([...loaded.items])
     if (!skipWrite) {
-      const payload = loaded.invalidItems.length > 0 ? [...next, ...loaded.invalidItems] : next
-      await atomicWriteJson(filePath, { [wrapperKey]: payload }, { mode: opts?.mode })
+      // An entry that was saved again under its id replaces the unreadable one
+      const ids = new Set(next.map(idOf))
+      const kept = loaded.invalidItems.filter((entry) => idOf(entry) === undefined || !ids.has(idOf(entry)))
+      await atomicWriteJson(filePath, { [wrapperKey]: [...next, ...kept] }, { mode: opts?.mode })
     }
     return result
   })

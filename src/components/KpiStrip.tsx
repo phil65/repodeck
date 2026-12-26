@@ -23,6 +23,7 @@ export function KpiStrip({
   const reposWithPrs = repos.filter((r) => r.openPrCount > 0).length
   const totalOpenIssues = repos.reduce((acc, r) => acc + r.openIssueCount, 0)
   const dirtyLocalCount = repos.filter((r) => (r.local?.dirtyCount ?? 0) > 0).length
+  const statusFailedCount = repos.filter((r) => r.local?.statusError).length
   const behindCount = repos.filter((r) => (r.local?.behind ?? 0) > 0).length
 
   const cards: Array<{
@@ -85,7 +86,12 @@ export function KpiStrip({
             id: 'dirty' as const,
             label: 'Local Dirty',
             value: dirtyLocalCount,
-            sub: behindCount > 0 ? `${behindCount} behind origin` : 'Working trees',
+            sub:
+              statusFailedCount > 0
+                ? `${statusFailedCount} not readable`
+                : behindCount > 0
+                  ? `${behindCount} behind origin`
+                  : 'Working trees',
             icon: <FolderGit2 className="h-4 w-4 text-emerald-400" />,
             accent: dirtyLocalCount > 0 ? 'text-emerald-300' : 'text-slate-300',
             activeRing: 'border-emerald-500/50 bg-emerald-500/12',

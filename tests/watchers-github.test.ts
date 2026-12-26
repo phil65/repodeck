@@ -24,7 +24,7 @@ beforeEach(async () => {
     `[[watch]]\nname = "${name}"\ntype = "github-tag"\nrepo = "up/${name}"\npin = "${pin}"\n`
   await fs.writeFile(
     path.join(repo, '.repodeck.toml'),
-    ['version = 1\n', watch('current', 'v2'), watch('behind', 'v1'), watch('new', 'v2')].join('\n'),
+    ['schema_version = 1\n', watch('current', 'v2'), watch('behind', 'v1'), watch('new', 'v2')].join('\n'),
   )
   await saveAccounts([])
 })
