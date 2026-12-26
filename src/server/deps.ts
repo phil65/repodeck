@@ -19,7 +19,7 @@ import {
   type BloodGitSource,
 } from './blood'
 import { readCache, writeCache } from './cache'
-import { withSetupRetry } from './setup-retry'
+import { withSetupHint, withSetupRetry } from './setup-retry'
 import { scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
 
@@ -1284,7 +1284,7 @@ export async function runSolverDryRun(params: { repoKey: string; ecosystem: DepE
   if (!repoPath) {
     throw new Error(`Repository "${params.repoKey}" has no local checkout in enabled workspaces`)
   }
-  return withSetupRetry(repoPath, () => dryRunIn(repoPath, params))
+  return withSetupHint(repoPath, await dryRunIn(repoPath, params))
 }
 
 async function dryRunIn(repoPath: string, params: { repoKey: string; ecosystem: DepEcosystem }): Promise<DryRunResult> {

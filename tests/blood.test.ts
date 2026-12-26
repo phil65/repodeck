@@ -187,7 +187,7 @@ async function fakeBlood(): Promise<void> {
 
 const setupToml = (setup: string) => `schema_version = 1\n[bump]\nsetup = "${setup}"\n`
 
-test('a failed update or dry-run runs the setup of the repo and tries again', async () => {
+test('a failed update runs the setup of the repo and tries again', async () => {
   await fakeBlood()
   const setup = 'echo x >> runs && mkdir -p pkg && touch pkg/VERSION'
   const dir = await makeRepo('app', { 'package.blood': 'Package { name: "app" }', '.repodeck.toml': setupToml(setup) })
@@ -200,7 +200,10 @@ test('a failed update or dry-run runs the setup of the repo and tries again', as
   expect(await fs.readFile(path.join(dir, 'runs'), 'utf8')).toBe('x\n')
 
   await fs.rm(path.join(dir, 'pkg'), { recursive: true })
-  expect(await runSolverDryRun(app)).toMatchObject({ ok: true, cmd: `${setup} && blood pkg update --dry-run` })
+  const dryRun = await runSolverDryRun(app)
+  expect(dryRun).toMatchObject({ ok: false, cmd: 'blood pkg update --dry-run' })
+  expect(dryRun.output).toContain(`which a dry-run does not run: ${setup}`)
+  expect(await fs.readFile(path.join(dir, 'runs'), 'utf8')).toBe('x\n')
 })
 
 test('a setup that fails or is missing leaves the error of the update', async () => {

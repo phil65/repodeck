@@ -161,7 +161,7 @@ check = "uv run pytest -q"           # has to pass before the commit, next to th
 release = false                      # no patch releases from RepoDeck, e.g. when the repo has its own release script
 ```
 
-`setup` and `check` run in a shell in the worktree. The dry-run and update buttons of the Outdated view, which work in your checkout, run `setup` only if their command fails, and then try it once more.
+`setup` and `check` run in a shell in the worktree. The update buttons of the Outdated view, which work in your checkout, run `setup` only if the update fails, and then try it once more. A dry-run never runs it.
 
 ---
 

@@ -46,16 +46,27 @@ function runSetup(repoPath: string, setup: string): Promise<{ ok: boolean; outpu
   })
 }
 
+const setupOf = async (repoPath: string) => (await readRepoManifest(repoPath)).manifest?.bump?.setup
+
+/** Names the repo's `setup` under a failed dry-run, which only looks and so must not run it. */
+export async function withSetupHint<T extends CommandResult>(repoPath: string, result: T): Promise<T> {
+  const setup = result.ok ? undefined : await setupOf(repoPath)
+  if (!setup) return result
+  return {
+    ...result,
+    output: `${result.output}\n\nThis repo has a setup, which a dry-run does not run: ${setup}\nAn update runs it if it fails without.`,
+  }
+}
+
 /**
- * Runs a dependency command in the owner's checkout. If it fails, the repo's `[bump]` `setup` runs and
+ * Runs an update in the owner's checkout. If it fails, the repo's `[bump]` `setup` runs and
  * the command gets one more try: the files the setup makes can be missing or be from an older commit.
  * A checkout where the command works is left alone.
  */
 export async function withSetupRetry<T extends CommandResult>(repoPath: string, command: () => Promise<T>): Promise<T> {
   const first = await command()
   if (first.ok) return first
-  const { manifest } = await readRepoManifest(repoPath)
-  const setup = manifest?.bump?.setup
+  const setup = await setupOf(repoPath)
   if (!setup) return first
 
   const t0 = Date.now()
