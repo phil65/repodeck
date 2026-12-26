@@ -3,9 +3,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
+import { parseBloodPackage, parseBloodWorkspace } from '../lib/blood'
 import type { LocalGitInfo, TechTag } from '../lib/types'
 
 const execFileAsync = promisify(execFile)
+
+type ManifestKind = 'pyproject' | 'cargo' | 'package.json' | 'blood'
 
 export interface LocalRepoScan {
   /** Canonical repo key: lowercase `owner/repo` (or `host/owner/repo` on cross-host collision) */
@@ -22,7 +25,7 @@ export interface LocalRepoScan {
   remoteFullName: string
   owner: string
   remoteRepoName: string
-  manifests: Array<'pyproject' | 'cargo' | 'package.json'>
+  manifests: Array<ManifestKind>
   tech: TechTag
   providedPackages: string[]
   rawRequiredPackages: string[]
@@ -255,10 +258,42 @@ async function readJsManifest(manifestPath: string): Promise<{
   }
 }
 
-function classifyTechFromManifests(manifests: Array<'pyproject' | 'cargo' | 'package.json'>): TechTag {
+/** Only packages from Git: the others come with the compiler or are members of the workspace. */
+async function readBloodManifest(manifestPath: string): Promise<{
+  name: string
+  required: string[]
+  optional: string[]
+  members: string[]
+} | null> {
+  try {
+    const pkg = parseBloodPackage(await fs.readFile(manifestPath, 'utf8'))
+    const fromGit = pkg.deps.filter((d) => d.source.kind === 'git')
+    return {
+      name: pkg.name.toLowerCase(),
+      required: fromGit.filter((d) => !d.isTest).map((d) => d.name.toLowerCase()),
+      optional: fromGit.filter((d) => d.isTest).map((d) => d.name.toLowerCase()),
+      members: [],
+    }
+  } catch {
+    return null
+  }
+}
+
+async function readBloodMembers(repoPath: string): Promise<string[]> {
+  try {
+    const { members } = parseBloodWorkspace(await fs.readFile(path.join(repoPath, 'workspace.blood'), 'utf8'))
+    return [...new Set(['.', ...members])]
+  } catch {
+    return []
+  }
+}
+
+function classifyTechFromManifests(manifests: Array<ManifestKind>): TechTag {
   const hasPy = manifests.includes('pyproject')
   const hasRs = manifests.includes('cargo')
   const hasJs = manifests.includes('package.json')
+  // Its helper scripts often have a pyproject.toml or package.json
+  if (manifests.includes('blood')) return 'blood'
   if (hasPy && hasRs) return 'py+rs'
   if (hasRs && hasJs) return 'rs+ts'
   if (hasPy) return 'python'
@@ -403,15 +438,15 @@ export async function scanWorkspace(
       }
     }
 
-    const manifests: Array<'pyproject' | 'cargo' | 'package.json'> = []
+    const manifests: Array<ManifestKind> = []
     const provided = new Set<string>()
     const rawReq = new Set<string>()
     const rawOpt = new Set<string>()
 
     const readers: Array<{
       file: string
-      kind: 'pyproject' | 'cargo' | 'package.json'
-      eco: 'pypi' | 'crates' | 'npm'
+      kind: ManifestKind
+      eco: 'pypi' | 'crates' | 'npm' | 'blood'
       read: (p: string) => Promise<{
         name: string
         required: string[]
@@ -422,14 +457,20 @@ export async function scanWorkspace(
       { file: 'pyproject.toml', kind: 'pyproject', eco: 'pypi', read: readPyManifest },
       { file: 'Cargo.toml', kind: 'cargo', eco: 'crates', read: readCargoManifest },
       { file: 'package.json', kind: 'package.json', eco: 'npm', read: readJsManifest },
+      { file: 'package.blood', kind: 'blood', eco: 'blood', read: readBloodManifest },
     ]
 
     const cargoMemberDirs: string[] = []
     for (const r of readers) {
       const topPath = path.join(repoPath, r.file)
-      if (!(await fileExists(topPath))) continue
+      // Blood keeps its members in a file of their own, and the root doesn't need a package then
+      const bloodMembers = r.kind === 'blood' ? await readBloodMembers(repoPath) : []
+      if (bloodMembers.length === 0 && !(await fileExists(topPath))) continue
       manifests.push(r.kind)
-      const top = await r.read(topPath)
+      const top =
+        bloodMembers.length > 0
+          ? { name: '', required: [], optional: [], members: bloodMembers }
+          : await r.read(topPath)
       if (!top) continue
       const allFound = [top]
       for (const pattern of top.members) {

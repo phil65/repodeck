@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 export type ForgeKind = 'github' | 'gitlab' | 'gitea' | 'gitly' | 'gitcafe'
 
-export type TechTag = 'python' | 'rust' | 'ts' | 'py+rs' | 'rs+ts' | 'other'
+export type TechTag = 'python' | 'rust' | 'ts' | 'py+rs' | 'rs+ts' | 'blood' | 'other'
 
 export type CiState = 'SUCCESS' | 'FAILURE' | 'PENDING' | 'ERROR' | 'EXPECTED' | 'NONE'
 
@@ -181,7 +181,7 @@ export interface RepoRecord {
 
   /** Derived classification */
   tech: TechTag
-  manifests: Array<'pyproject' | 'cargo' | 'package.json'>
+  manifests: Array<'pyproject' | 'cargo' | 'package.json' | 'blood'>
   stacks: string[]
 
   /** Dependency edges (keys of other RepoRecords) */

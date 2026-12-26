@@ -7,15 +7,27 @@ import { parse as parseYaml } from 'yaml'
 import { compareVersions, getReleaseTuple, satisfiesVersionSpec } from '../lib/versions'
 import { getAllowedHostOwners } from './accounts'
 import { tailOf } from './command-output'
+import {
+  BLOOD_TOOLCHAIN,
+  bloodPageUrl,
+  fetchLatestBloodToolchain,
+  fetchLatestGitVersion,
+  gitLookupKey,
+  lockedCommit,
+  readBloodProject,
+  toolchainOf,
+  type BloodGitSource,
+} from './blood'
 import { readCache, writeCache } from './cache'
 import { scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
 
 const execFileAsync = promisify(execFile)
 
-export type DepEcosystem = 'pypi' | 'crates' | 'npm'
+export type DepEcosystem = 'pypi' | 'crates' | 'npm' | 'blood'
 export type DepGroup = 'runtime' | 'dev' | 'optional' | 'peer' | 'build'
-export type BumpSeverity = 'major' | 'minor' | 'patch'
+/** `commit`: a Git dependency that follows a branch, whose new commits say nothing about compatibility */
+export type BumpSeverity = 'major' | 'minor' | 'patch' | 'commit'
 
 export interface OutdatedDepEntry {
   repoKey: string
@@ -100,6 +112,8 @@ interface RawDirectDep {
   unlockedReason?: string
   /** Every manifest of the repo that declares it: an update has to run for each of them */
   uses?: DepUse[]
+  /** For a Blood dependency from a Git repository */
+  git?: BloodGitSource
 }
 
 interface DepUse {
@@ -205,7 +219,7 @@ async function expandGlobPattern(repoPath: string, rawPattern: string): Promise<
   return current
 }
 
-async function expandWorkspaceMembers(
+export async function expandWorkspaceMembers(
   repoPath: string,
   patterns: readonly string[],
   excludes: readonly string[] = [],
@@ -777,6 +791,53 @@ async function extractNpmDeps(repoPath: string): Promise<RawDirectDep[]> {
   }
 }
 
+/** The pinned compiler and the packages from Git; `.Blood` packages come with the compiler. */
+async function extractBloodDeps(repoPath: string): Promise<RawDirectDep[]> {
+  const project = await readBloodProject(repoPath, expandWorkspaceMembers)
+  if (!project) return []
+  const deps: RawDirectDep[] = project.errors.map(({ file, error }) => ({
+    ecosystem: 'blood',
+    name: file,
+    spec: '',
+    group: 'runtime',
+    locked: null,
+    unlockedReason: `could not be read: ${error}`,
+  }))
+  const toolchain = toolchainOf(project)
+  if (toolchain) {
+    deps.push({ ecosystem: 'blood', name: BLOOD_TOOLCHAIN, spec: toolchain, group: 'build', locked: toolchain })
+  }
+
+  const seen = new Map<string, RawDirectDep>()
+  for (const { dir, pkg } of project.packages) {
+    for (const { name, source, isTest } of pkg.deps) {
+      if (source.kind !== 'git') continue
+      const group: DepGroup = isTest ? 'dev' : 'runtime'
+      const locked = source.tag ?? lockedCommit(project, name, source)
+      const spec = source.tag ?? source.rev?.slice(0, 12) ?? source.branch ?? ''
+      addDepUse(
+        seen,
+        {
+          ecosystem: 'blood',
+          name,
+          spec,
+          group,
+          locked,
+          unlockedReason: project.lock ? 'not in lockfile' : 'no lockfile',
+          git: source,
+        },
+        { dir, packageName: pkg.name || undefined, group, locked },
+      )
+    }
+  }
+  return [...deps, ...seen.values()]
+}
+
+/** What the latest version is looked up by. */
+function lookupKey(dep: RawDirectDep): string {
+  return `${dep.ecosystem}:${dep.git ? gitLookupKey(dep.git) : dep.name.toLowerCase()}`
+}
+
 function cratesSparseIndexUrl(crateName: string): string {
   const lower = crateName.toLowerCase()
   if (lower.length === 1) return `https://index.crates.io/1/${lower}`
@@ -794,8 +855,12 @@ function failedLookup(res: Response): RegistryLookup {
   return { error: `HTTP ${res.status}` }
 }
 
-async function fetchLatestFromRegistry(ecosystem: DepEcosystem, name: string): Promise<RegistryLookup> {
+async function fetchLatestFromRegistry({ ecosystem, name, git }: RawDirectDep): Promise<RegistryLookup> {
   try {
+    if (ecosystem === 'blood') {
+      return { version: git ? await fetchLatestGitVersion(git) : await fetchLatestBloodToolchain() }
+    }
+
     if (ecosystem === 'pypi') {
       const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, {
         headers: { 'User-Agent': 'repodeck' },
@@ -864,7 +929,7 @@ async function runPool<T, R>(items: T[], concurrency: number, worker: (item: T) 
   return results
 }
 
-const DEPS_CACHE_KEY = 'outdated_deps_snapshot_v3'
+const DEPS_CACHE_KEY = 'outdated_deps_snapshot_v4'
 let inFlightDeps: Promise<OutdatedDepsSnapshot> | null = null
 
 /** Reads the cached outdated-deps snapshot from disk without triggering registry checks. */
@@ -935,26 +1000,25 @@ async function computeOutdatedDepsSnapshot(options?: {
 
   // Step 1: Parse manifests + lockfiles concurrently across all local workspace repos
   const perRepoDeps = await runPool(ws.repos, 10, async (repo) => {
-    const [py, rs, js] = await Promise.all([
+    const [py, rs, js, blood] = await Promise.all([
       extractPythonDeps(repo.localPath),
       extractRustDeps(repo.localPath),
       extractNpmDeps(repo.localPath),
+      extractBloodDeps(repo.localPath),
     ])
     return {
       repoKey: repo.repoKey,
-      deps: [...py, ...rs, ...js],
+      deps: [...py, ...rs, ...js, ...blood],
     }
   })
 
   // Step 2: Deduplicate all unique (ecosystem, name) pairs that have a locked version
-  const uniqueKeys = new Map<string, { ecosystem: DepEcosystem; name: string }>()
+  const uniqueKeys = new Map<string, RawDirectDep>()
   for (const { deps } of perRepoDeps) {
     for (const d of deps) {
       if (!d.locked) continue
-      const k = `${d.ecosystem}:${d.name.toLowerCase()}`
-      if (!uniqueKeys.has(k)) {
-        uniqueKeys.set(k, { ecosystem: d.ecosystem, name: d.name })
-      }
+      const k = lookupKey(d)
+      if (!uniqueKeys.has(k)) uniqueKeys.set(k, d)
     }
   }
 
@@ -966,19 +1030,19 @@ async function computeOutdatedDepsSnapshot(options?: {
   }
 
   const now = Date.now()
-  const toFetch: Array<{ key: string; ecosystem: DepEcosystem; name: string }> = []
-  for (const [key, meta] of uniqueKeys) {
+  const toFetch: Array<{ key: string; dep: RawDirectDep }> = []
+  for (const [key, dep] of uniqueKeys) {
     const hit = regMap[key]
     if (!options?.force && hit && now - hit.checkedAt < REGISTRY_CACHE_TTL_MS) {
       continue
     }
-    toFetch.push({ key, ...meta })
+    toFetch.push({ key, dep })
   }
 
   const lookupErrors = new Map<string, string>()
   if (toFetch.length > 0) {
     const fetched = await runPool(toFetch, 18, async (item) => {
-      const lookup = await fetchLatestFromRegistry(item.ecosystem, item.name)
+      const lookup = await fetchLatestFromRegistry(item.dep)
       return { key: item.key, lookup }
     })
     for (const { key, lookup } of fetched) {
@@ -1013,9 +1077,10 @@ async function computeOutdatedDepsSnapshot(options?: {
         })
         continue
       }
-      const regKey = `${d.ecosystem}:${d.name.toLowerCase()}`
+      const regKey = lookupKey(d)
+      const isCommit = Boolean(d.git && !d.git.tag)
       const latest = regMap[regKey]?.version
-      if (!latest || compareVersions(latest, d.locked, d.ecosystem) <= 0) {
+      if (!latest || (isCommit ? latest === d.locked : compareVersions(latest, d.locked, d.ecosystem) <= 0)) {
         // Not known to be outdated. An older cached version can't vouch for "up to date" either.
         const error = lookupErrors.get(regKey)
         if (error) {
@@ -1031,8 +1096,12 @@ async function computeOutdatedDepsSnapshot(options?: {
         continue
       }
 
-      const severity = classifyBump(d.locked, latest)
-      const constrained = isLatestConstrained(d.ecosystem, d.spec, latest)
+      const severity = isCommit ? 'commit' : classifyBump(d.locked, latest)
+      // `blood pkg update` follows branches; the compiler, tags and commits are exact pins
+      const constrained =
+        d.ecosystem === 'blood'
+          ? !d.git || Boolean(d.git.tag ?? d.git.rev)
+          : isLatestConstrained(d.ecosystem, d.spec, latest)
       const ecoNormName = d.ecosystem === 'pypi' ? normPyName(d.name) : d.name.toLowerCase()
       const ownRepoKey = ownPkgOwner.get(`${d.ecosystem}:${ecoNormName}`) ?? null
       const isOwnStack = Boolean(ownRepoKey && ownRepoKey !== repoKey)
@@ -1044,18 +1113,21 @@ async function computeOutdatedDepsSnapshot(options?: {
         group: d.group,
         depGroupName: d.depGroupName,
         spec: d.spec || '*',
-        locked: d.locked,
-        latest,
+        locked: isCommit ? d.locked.slice(0, 12) : d.locked,
+        latest: isCommit ? latest.slice(0, 12) : latest,
         severity,
         constrained,
         isOwnStack,
         ownRepoKey: isOwnStack ? ownRepoKey : null,
-        registryUrl: registryPageUrl(d.ecosystem, d.name),
+        registryUrl:
+          d.ecosystem === 'blood'
+            ? bloodPageUrl(d.git ?? null, d.locked, latest)
+            : registryPageUrl(d.ecosystem, d.name),
       })
     }
 
     // Sort: own-stack first, then major, minor, patch, then name
-    const sevWeight: Record<BumpSeverity, number> = { major: 0, minor: 1, patch: 2 }
+    const sevWeight: Record<BumpSeverity, number> = { major: 0, minor: 1, commit: 2, patch: 3 }
     outdated.sort((a, b) => {
       if (a.isOwnStack !== b.isOwnStack) return a.isOwnStack ? -1 : 1
       const ds = sevWeight[a.severity] - sevWeight[b.severity]
@@ -1202,6 +1274,10 @@ export async function runSolverDryRun(params: { repoKey: string; ecosystem: DepE
     bin = 'cargo'
     args = ['update', '--dry-run']
     cmd = 'cargo update --dry-run'
+  } else if (params.ecosystem === 'blood') {
+    bin = 'blood'
+    args = ['pkg', 'update', '--dry-run']
+    cmd = 'blood pkg update --dry-run'
   } else {
     bin = await jsPackageManager(repoPath)
     // npm covers the workspace members anyway, `pnpm outdated -r --json` answers like npm
@@ -1350,6 +1426,14 @@ export async function runDepUpdate(params: {
     } else {
       args = ['update']
     }
+  } else if (params.ecosystem === 'blood') {
+    if (mode === 'latest' || pkg === BLOOD_TOOLCHAIN) {
+      throw new Error(
+        'Blood pins its compiler and Git tags exactly: change them in workspace.blood or package.blood (the release has an UPGRADE.md)',
+      )
+    }
+    bin = 'blood'
+    args = ['pkg', 'update', ...(pkg ? [pkg] : [])]
   } else {
     bin = await jsPackageManager(repoPath)
   }

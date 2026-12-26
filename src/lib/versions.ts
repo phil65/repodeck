@@ -1,6 +1,6 @@
 import semver from 'semver'
 
-export type VersionEcosystem = 'pypi' | 'crates' | 'npm'
+export type VersionEcosystem = 'pypi' | 'crates' | 'npm' | 'blood'
 
 // ── PEP 440 parser & comparator ──────────────────────────────────────────────
 
@@ -95,7 +95,7 @@ export function comparePep440(a: Pep440Version, b: Pep440Version): number {
 }
 
 export function compareVersions(a: string, b: string, ecosystem?: VersionEcosystem): number {
-  if (ecosystem === 'npm' || ecosystem === 'crates') {
+  if (ecosystem === 'npm' || ecosystem === 'crates' || ecosystem === 'blood') {
     const sa = semver.valid(semver.coerce(a))
     const sb = semver.valid(semver.coerce(b))
     const exactA = semver.valid(a.trim().replace(/^v/i, ''))

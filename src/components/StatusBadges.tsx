@@ -78,6 +78,12 @@ export const TECH_META: Record<TechTag, { label: string; short: string; classNam
     className: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
     dotColor: '#e879f9',
   },
+  blood: {
+    label: 'Blood',
+    short: 'BLOOD',
+    className: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+    dotColor: '#fb7185',
+  },
   other: {
     label: 'Other',
     short: 'MISC',

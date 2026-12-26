@@ -22,6 +22,7 @@ function classifyTechFromLanguages(
   const hasRs = names.has('rust')
   const hasTs = names.has('typescript') || names.has('javascript')
 
+  if (primary === 'blood') return 'blood'
   if (hasPy && hasRs) return 'py+rs'
   if (hasRs && hasTs) return 'rs+ts'
   if (primary === 'python' || hasPy) return 'python'

@@ -144,7 +144,7 @@ const TOOLS: McpToolDefinition[] = [
         },
         tech: {
           type: 'string',
-          enum: ['python', 'rust', 'ts', 'py+rs', 'rs+ts', 'other'],
+          enum: ['python', 'rust', 'ts', 'py+rs', 'rs+ts', 'blood', 'other'],
           description: 'Filter by primary language/tech.',
         },
         attention: {
@@ -316,14 +316,14 @@ const TOOLS: McpToolDefinition[] = [
     name: 'repodeck_outdated_deps',
     title: 'Outdated Direct Dependencies',
     description:
-      'List outdated direct dependencies across PyPI (uv.lock), crates.io (Cargo.lock), and npm (bun.lock / package-lock.json), highlighting own-stack packages, semver severity, and manifest caps.',
+      'List outdated direct dependencies across PyPI (uv.lock), crates.io (Cargo.lock), npm (bun.lock / package-lock.json) and Blood (compiler and Git packages), highlighting own-stack packages, semver severity, and manifest caps.',
     inputSchema: {
       type: 'object',
       properties: {
         repo: { type: 'string', description: 'Optional repo key filter.' },
         ecosystem: {
           type: 'string',
-          enum: ['pypi', 'crates', 'npm'],
+          enum: ['pypi', 'crates', 'npm', 'blood'],
           description: 'Optional registry filter.',
         },
         ownStackOnly: {
@@ -628,13 +628,13 @@ const TOOLS: McpToolDefinition[] = [
     name: 'repodeck_update_deps',
     title: 'Dry-Run or Update Repo Dependencies',
     description:
-      'Run a solver dry-run (default) or apply a real dependency update (`uv`, `cargo`, or `bun`) for a whole ecosystem or a single package in a local workspace repo.',
+      'Run a solver dry-run (default) or apply a real dependency update (`uv`, `cargo`, `bun` or `blood`) for a whole ecosystem or a single package in a local workspace repo.',
     inputSchema: {
       type: 'object',
       required: ['repo', 'ecosystem'],
       properties: {
         repo: { type: 'string', description: 'Local repo key.' },
-        ecosystem: { type: 'string', enum: ['pypi', 'crates', 'npm'] },
+        ecosystem: { type: 'string', enum: ['pypi', 'crates', 'npm', 'blood'] },
         dryRun: {
           type: 'boolean',
           description: 'Default true (safe preview). Set false to write lockfile/manifest updates.',

@@ -18,7 +18,7 @@ export const triggerSolverDryRun = createServerFn({ method: 'POST' })
   .validator(
     z.object({
       repoKey: z.string().min(1),
-      ecosystem: z.enum(['pypi', 'crates', 'npm']),
+      ecosystem: z.enum(['pypi', 'crates', 'npm', 'blood']),
     }),
   )
   .handler(async ({ data }) => {
@@ -29,7 +29,7 @@ export const triggerDepUpdate = createServerFn({ method: 'POST' })
   .validator(
     z.object({
       repoKey: z.string().min(1),
-      ecosystem: z.enum(['pypi', 'crates', 'npm']),
+      ecosystem: z.enum(['pypi', 'crates', 'npm', 'blood']),
       mode: z.enum(['in-range', 'latest']).optional(),
       packageName: z.string().min(1).optional(),
       targetVersion: z.string().min(1).optional(),

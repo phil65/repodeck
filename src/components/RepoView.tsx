@@ -53,6 +53,7 @@ import {
   toEntries,
 } from '../lib/timeline'
 import { hasForgeData, repoDetailQuery } from '../lib/forge-data'
+import { DEP_TOOLS, canRaiseLimit } from '../lib/dep-tools'
 import { cn, formatRelativeTime, formatShortDate } from '../lib/utils'
 import { ALL_KINDS, ActivityItemPopover, ActivityRow, KIND_META } from './ActivityRow'
 import { TIMELINE_PRESETS, TimelineLanes, TimelineOverview, kindLabel, markColor } from './ActivityTimeline'
@@ -1279,7 +1280,7 @@ export function RepoView({
                   {!isServerMirror && (
                     <div className="flex flex-wrap items-center gap-1">
                       {depsSummary.ecosystems.map((eco) => {
-                        const tool = eco === 'pypi' ? 'uv' : eco === 'crates' ? 'cargo' : 'bun'
+                        const tool = DEP_TOOLS[eco].tool
                         const isUpdating =
                           depUpdateMutation.isPending &&
                           depUpdateMutation.variables?.ecosystem === eco &&
@@ -1387,7 +1388,7 @@ export function RepoView({
                   <>
                     <div className="divide-y divide-white/6">
                       {visibleOutdatedDeps.map((d) => {
-                        const canBump = d.constrained && !(d.ecosystem === 'pypi' && d.group === 'optional')
+                        const canBump = canRaiseLimit(d)
                         const isUpdatingThis =
                           depUpdateMutation.isPending &&
                           depUpdateMutation.variables?.packageName === d.name &&

@@ -10,7 +10,7 @@ import type {
   TechTag,
 } from '../lib/types'
 
-const ALL_TECHS: TechTag[] = ['python', 'rust', 'ts', 'py+rs', 'rs+ts', 'other']
+const ALL_TECHS: TechTag[] = ['python', 'rust', 'ts', 'py+rs', 'rs+ts', 'blood', 'other']
 
 interface FilterBarProps {
   accounts: ForgeAccountStatus[]

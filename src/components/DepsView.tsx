@@ -16,6 +16,7 @@ import {
 import { useMemo, useState } from 'react'
 import { getOutdatedDepsSnapshot, triggerDepUpdate, triggerSolverDryRun } from '../functions/deps'
 import { buildRepoDispatchDraft, type DispatchDraft } from '../lib/runner-types'
+import { DEP_TOOLS, canRaiseLimit } from '../lib/dep-tools'
 import { cn } from '../lib/utils'
 import { TechBadge } from './StatusBadges'
 import type { RepoRecord } from '../lib/types'
@@ -56,7 +57,9 @@ export function SeverityBadge({
             ? 'bg-rose-500/20 text-rose-300'
             : severity === 'minor'
               ? 'bg-amber-500/18 text-amber-300'
-              : 'bg-sky-500/15 text-sky-300',
+              : severity === 'commit'
+                ? 'bg-violet-500/18 text-violet-300'
+                : 'bg-sky-500/15 text-sky-300',
         )}
       >
         {severity}
@@ -277,7 +280,7 @@ export function DepsView({
 
           <div className="mx-1 h-4 w-px bg-white/10" />
 
-          {(['all', 'pypi', 'crates', 'npm'] as const).map((eco) => (
+          {(['all', 'pypi', 'crates', 'npm', 'blood'] as const).map((eco) => (
             <button
               key={eco}
               type="button"
@@ -368,7 +371,7 @@ export function DepsView({
 
       {isLoading && !snapshot ? (
         <div className="rounded-xl border border-white/8 bg-[#111622] py-16 text-center text-xs text-slate-400">
-          Checking lockfiles against PyPI, crates.io sparse index, and npm...
+          Checking lockfiles against PyPI, crates.io, npm and Git...
         </div>
       ) : !snapshot ? (
         <div className="rounded-xl border border-white/8 bg-[#111622] py-16 text-center text-xs text-slate-500">
@@ -446,7 +449,7 @@ export function DepsView({
                           updateMutation.variables?.repoKey === repoKey &&
                           updateMutation.variables?.ecosystem === eco &&
                           !updateMutation.variables?.packageName
-                        const toolLabel = eco === 'pypi' ? 'uv' : eco === 'crates' ? 'cargo' : 'bun'
+                        const toolLabel = DEP_TOOLS[eco].tool
                         return (
                           <div key={eco} className="inline-flex items-center gap-1">
                             <button
@@ -454,7 +457,7 @@ export function DepsView({
                               disabled={isDryRunning || isUpdatingAll}
                               onClick={() => dryRunMutation.mutate({ repoKey, ecosystem: eco })}
                               className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 font-mono text-[10px] text-slate-300 hover:border-sky-500/40 hover:text-sky-200 disabled:opacity-50"
-                              title={`Run ${eco === 'pypi' ? 'uv lock --upgrade --dry-run' : eco === 'crates' ? 'cargo update --dry-run' : 'bun outdated'}`}
+                              title={`Run ${DEP_TOOLS[eco].dryRun}`}
                             >
                               {isDryRunning ? (
                                 <RefreshCw className="h-3 w-3 animate-spin" />
@@ -474,7 +477,7 @@ export function DepsView({
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-1 font-mono text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-                              title={`Run ${eco === 'pypi' ? 'uv lock --upgrade' : eco === 'crates' ? 'cargo update' : 'bun update'}`}
+                              title={`Run ${DEP_TOOLS[eco].update}`}
                             >
                               {isUpdatingAll && updateMutation.variables?.mode === 'in-range' ? (
                                 <RefreshCw className="h-3 w-3 animate-spin" />
@@ -595,7 +598,7 @@ export function DepsView({
 
                 <div className="divide-y divide-white/5">
                   {entries.map((e) => {
-                    const canBumpConstraint = e.constrained && !(e.ecosystem === 'pypi' && e.group === 'optional')
+                    const canBumpConstraint = canRaiseLimit(e)
                     const updateMode: DepUpdateMode = canBumpConstraint ? 'latest' : 'in-range'
                     const isUpdatingThis =
                       updateMutation.isPending &&
@@ -704,7 +707,7 @@ export function DepsView({
 
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {pkg.entries.map((e) => {
-                  const canBump = e.constrained && !(e.ecosystem === 'pypi' && e.group === 'optional')
+                  const canBump = canRaiseLimit(e)
                   const isUpdatingThis =
                     updateMutation.isPending &&
                     updateMutation.variables?.repoKey === e.repoKey &&
