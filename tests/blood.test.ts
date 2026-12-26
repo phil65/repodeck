@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { normalizeGitUrl, parseBlood, parseBloodLock, parseBloodPackage } from '../src/lib/blood'
 import { saveAccounts } from '../src/server/accounts'
-import { collectOutdatedDepsSnapshot, runDepUpdate } from '../src/server/deps'
+import { collectOutdatedDepsSnapshot, runDepUpdate, runSolverDryRun } from '../src/server/deps'
 import { scanWorkspace } from '../src/server/workspace'
 
 const origFetch = globalThis.fetch
@@ -27,7 +27,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   globalThis.fetch = origFetch
-  for (const key of ['REPODECK_CACHE_DIR', 'REPODECK_ROOT']) {
+  for (const key of ['REPODECK_CACHE_DIR', 'REPODECK_ROOT', 'PATH']) {
     if (origEnv[key] === undefined) delete process.env[key]
     else process.env[key] = origEnv[key]
   }
@@ -174,4 +174,47 @@ test('an exact pin is not changed by an update', async () => {
   await makeRepo('app', { 'package.blood': 'Package { name: "app" toolchain: "0.0.9" }' })
   const update = runDepUpdate({ repoKey: 'acme/app', ecosystem: 'blood', packageName: 'blood' })
   await expect(update).rejects.toThrow('UPGRADE.md')
+})
+
+/** A `blood` that needs `pkg/VERSION`, which a repo's setup makes. */
+async function fakeBlood(): Promise<void> {
+  const bin = path.join(tmp, 'bin')
+  await fs.mkdir(bin)
+  const script = '#!/bin/sh\nif [ -f pkg/VERSION ]; then echo "updated"; else echo "pkg is missing" >&2; exit 1; fi\n'
+  await fs.writeFile(path.join(bin, 'blood'), script, { mode: 0o755 })
+  process.env.PATH = `${bin}:${origEnv.PATH}`
+}
+
+const setupToml = (setup: string) => `schema_version = 1\n[bump]\nsetup = "${setup}"\n`
+
+test('a failed update or dry-run runs the setup of the repo and tries again', async () => {
+  await fakeBlood()
+  const setup = 'echo x >> runs && mkdir -p pkg && touch pkg/VERSION'
+  const dir = await makeRepo('app', { 'package.blood': 'Package { name: "app" }', '.repodeck.toml': setupToml(setup) })
+  const app = { repoKey: 'acme/app', ecosystem: 'blood' as const }
+  const update = await runDepUpdate(app)
+  expect(update).toMatchObject({ ok: true, exitCode: 0, cmd: `${setup} && blood pkg update`, output: 'updated' })
+
+  // It works now, so the setup is left alone
+  expect(await runDepUpdate(app)).toMatchObject({ ok: true, cmd: 'blood pkg update' })
+  expect(await fs.readFile(path.join(dir, 'runs'), 'utf8')).toBe('x\n')
+
+  await fs.rm(path.join(dir, 'pkg'), { recursive: true })
+  expect(await runSolverDryRun(app)).toMatchObject({ ok: true, cmd: `${setup} && blood pkg update --dry-run` })
+})
+
+test('a setup that fails or is missing leaves the error of the update', async () => {
+  await fakeBlood()
+  await makeRepo('app', {
+    'package.blood': 'Package { name: "app" }',
+    '.repodeck.toml': setupToml('echo no network; exit 3'),
+  })
+  await makeRepo('bare', { 'package.blood': 'Package { name: "bare" }' })
+  const update = await runDepUpdate({ repoKey: 'acme/app', ecosystem: 'blood' })
+  expect(update).toMatchObject({ ok: false, exitCode: 1, cmd: 'blood pkg update' })
+  expect(update.output).toContain('pkg is missing')
+  expect(update.output).toEndWith('$ echo no network; exit 3\nno network\nfailed (exit 3)')
+  const bare = await runDepUpdate({ repoKey: 'acme/bare', ecosystem: 'blood' })
+  expect(bare.ok).toBe(false)
+  expect(bare.output).not.toContain('$ ')
 })
