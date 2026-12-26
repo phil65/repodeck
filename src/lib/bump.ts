@@ -209,6 +209,8 @@ export interface RepoBumpState extends RepoBumpInfo {
 export function bumpModes(dep: BumpCandidate): Array<BumpDep['mode']> {
   if (dep.ecosystem === 'blood') return dep.constrained ? [] : ['lock']
   if (dep.constrained || !dep.isLocked) return ['raise']
+  // A Python package without a version in the manifest has no minimum to raise
+  if (dep.ecosystem === 'pypi' && !/^\s*[<>=!~]/.test(dep.spec)) return ['lock']
   return ['lock', 'raise']
 }
 
@@ -275,6 +277,8 @@ const bumpStepSchema = z.object({
 })
 export type BumpStep = z.infer<typeof bumpStepSchema>
 
+const bumpPackageSchema = z.object({ ecosystem: z.enum(['pypi', 'crates', 'npm']), name: z.string() })
+
 export const bumpJobSchema = z.object({
   id: z.string().min(1),
   ...bumpItemSchema.shape,
@@ -284,6 +288,8 @@ export const bumpJobSchema = z.object({
   steps: z.array(bumpStepSchema),
   /** Repos of the same batch it depends on: their releases come first */
   waitFor: z.array(z.string()),
+  /** What came out of that waiting: the update takes these versions */
+  released: z.array(z.object({ version: z.string(), packages: z.array(bumpPackageSchema) })),
   localPath: z.string(),
   worktree: z.string(),
   branch: z.string(),
@@ -294,7 +300,7 @@ export const bumpJobSchema = z.object({
   fromVersion: z.string().nullable(),
   version: z.string().nullable(),
   /** Packages of the release, to update dependents of the same batch */
-  packages: z.array(z.object({ ecosystem: z.enum(['pypi', 'crates', 'npm']), name: z.string() })),
+  packages: z.array(bumpPackageSchema),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** The process that runs it */

@@ -1032,6 +1032,11 @@ export async function lookUpLatest(deps: RawDirectDep[], force = false): Promise
   return { versions, errors, checked: wanted.size }
 }
 
+/** How `findOwnPackages` names a package. */
+export function packageKey({ ecosystem, name }: Pick<RawDirectDep, 'ecosystem' | 'name'>): string {
+  return `${ecosystem}:${ecosystem === 'pypi' ? normPyName(name) : name.toLowerCase()}`
+}
+
 /** Null if the dep is known to be up to date. */
 export function compareDep(
   repoKey: string,
@@ -1054,8 +1059,7 @@ export function compareDep(
     d.ecosystem === 'blood'
       ? !d.git || Boolean(d.git.tag ?? d.git.rev)
       : isLatestConstrained(d.ecosystem, d.spec, latest)
-  const name = d.ecosystem === 'pypi' ? normPyName(d.name) : d.name.toLowerCase()
-  const ownRepoKey = ownPackages.get(`${d.ecosystem}:${name}`) ?? null
+  const ownRepoKey = ownPackages.get(packageKey(d)) ?? null
   const isOwnStack = Boolean(ownRepoKey && ownRepoKey !== repoKey)
   return {
     kind: 'outdated',

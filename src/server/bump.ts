@@ -62,8 +62,18 @@ interface Running {
   finished: Promise<void>
 }
 
-const state = ((globalThis as { __repodeckBumps?: { running: Map<string, Running>; busy: number } }).__repodeckBumps ??=
-  { running: new Map(), busy: 0 })
+interface State {
+  running: Map<string, Running>
+  /** Jobs that are in the store as active, but not in `running` yet */
+  starting: Set<string>
+  busy: number
+}
+
+const state = ((globalThis as { __repodeckBumps?: State }).__repodeckBumps ??= {
+  running: new Map(),
+  starting: new Set(),
+  busy: 0,
+})
 
 /** Ends a job without an error: the update changed no file git has. */
 class NothingToCommit extends Error {}
@@ -110,7 +120,8 @@ function isProcessAlive(pid: number): boolean {
 
 /** A job whose process is gone stopped at the step it was in. */
 function withoutDeadProcess(job: BumpJob): BumpJob {
-  if (!isActive(job) || (job.pid !== process.pid && isProcessAlive(job.pid))) return job
+  const isAlive = job.pid === process.pid ? state.starting.has(job.id) : isProcessAlive(job.pid)
+  if (!isActive(job) || isAlive) return job
   const steps = job.steps.map((step): BumpStep =>
     step.status === 'running' ? { ...step, status: 'failed', summary: 'RepoDeck was stopped here' } : step,
   )
@@ -121,7 +132,11 @@ export async function listBumpJobs(): Promise<BumpJob[]> {
   assertBumpAllowed()
   const { items } = await readValidatedListStore(storePath(), 'jobs', bumpJobSchema)
   return items
-    .map((job) => state.running.get(job.id)?.job ?? withoutDeadProcess(job))
+    .map((job) => {
+      // Another process can have gone on with a job that ended here
+      const own = state.running.get(job.id)?.job
+      return own && own.updatedAt >= job.updatedAt ? own : withoutDeadProcess(job)
+    })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
@@ -187,9 +202,11 @@ async function run(ctx: StepContext, command: string[], timeoutMs: number, cwd =
 const isAncestor = async (cwd: string, ancestor: string, of: string) =>
   (await gitOrNull(cwd, ['merge-base', '--is-ancestor', ancestor, of])) !== null
 
+/** The commit a branch or tag of the remote is at. */
 async function remoteRef(cwd: string, ref: string): Promise<string | null> {
-  const out = await git(cwd, ['ls-remote', 'origin', ref], 30_000)
-  return out.split('\t')[0] || null
+  // The second one is the commit of an annotated or signed tag
+  const out = await git(cwd, ['ls-remote', 'origin', ref, `${ref}^{}`], 30_000)
+  return out.split('\n').at(-1)!.split('\t')[0] || null
 }
 
 /** Installs what the hooks and the check need. */
@@ -226,12 +243,12 @@ async function hookTool(job: BumpJob): Promise<string> {
   return /\bprek\b/.test(await fs.readFile(file, 'utf8')) ? 'prek' : 'pre-commit'
 }
 
-/** Commits the tracked files that changed. Hooks that correct files make the first try fail. */
-async function commit(ctx: StepContext, message: string): Promise<void> {
+/** Runs a command that runs hooks on the tracked files. Hooks that correct files make the first try fail. */
+async function runWithHooks(ctx: StepContext, command: string[]): Promise<void> {
   const { job } = ctx
   const attempt = async () => {
     await git(job.worktree, ['add', '-u'])
-    await run(ctx, ['git', 'commit', '-m', message], 30 * MINUTE)
+    await run(ctx, command, 30 * MINUTE)
   }
   try {
     await attempt()
@@ -241,6 +258,12 @@ async function commit(ctx: StepContext, message: string): Promise<void> {
     ctx.log(`\nThe hooks changed ${corrected.split('\n').join(', ')}: trying again with that.\n`)
     await attempt()
   }
+}
+
+/** Commits the tracked files that changed. */
+async function commit(ctx: StepContext, message: string): Promise<void> {
+  const { job } = ctx
+  await runWithHooks(ctx, ['git', 'commit', '-m', message])
   const [head, subject] = (await git(job.worktree, ['log', '-1', '--format=%H%x1f%s'])).split('\x1f')
   if (subject !== message.split('\n')[0]) throw new Error(`the last commit is "${subject}", not the new one`)
   job.head = head!
@@ -428,20 +451,22 @@ async function removeWorktree(job: BumpJob): Promise<void> {
 }
 
 /** Adds the releases this job waited for to what it updates. */
-async function addReleasedDeps(job: BumpJob, released: BumpJob[]): Promise<void> {
-  if (released.length === 0) return
+async function addReleasedDeps(job: BumpJob): Promise<void> {
+  if (job.released.length === 0) return
   const direct = await readDirectDeps(job.worktree)
   const { lockTracked } = await readBumpInfo(job.repoKey, job.worktree, 'HEAD')
-  for (const { version, packages } of released) {
+  for (const { version, packages } of job.released) {
     for (const pkg of packages) {
       const dep = direct.find((d) => d.ecosystem === pkg.ecosystem && d.name.toLowerCase() === pkg.name.toLowerCase())
-      if (!dep || !version) continue
+      if (!dep) continue
       const planned = job.deps.find((d) => d.ecosystem === dep.ecosystem && d.name === dep.name)
       if (planned) {
         planned.to = version
       } else {
         const { ecosystem, name, group, depGroupName } = dep
         const mode = lockTracked[ecosystem] ? 'lock' : 'raise'
+        // Without a lock file and a version in the manifest, there is nothing to change
+        if (mode === 'raise' && ecosystem === 'pypi' && !minimumOf(dep.spec)) continue
         const from = dep.locked ?? minimumOf(dep.spec) ?? dep.spec
         job.deps.push({ ecosystem, name, mode, from, to: version, group, depGroupName, isMajor: false })
       }
@@ -479,10 +504,7 @@ const STEPS: Record<BumpStepId, (ctx: StepContext) => Promise<string>> = {
     const dir = job.worktree
     // What a try before this one left
     await git(dir, ['reset', '-q', '--hard', 'HEAD'])
-    const released = [...state.running.values()]
-      .map((r) => r.job)
-      .filter((other) => job.waitFor.includes(other.repoKey) && other.status === 'released')
-    await addReleasedDeps(job, released)
+    await addReleasedDeps(job)
 
     for (const dep of job.deps) {
       ctx.signal.throwIfAborted()
@@ -501,7 +523,7 @@ const STEPS: Record<BumpStepId, (ctx: StepContext) => Promise<string>> = {
         })
       let result = await update()
       // A registry's index can be behind its website after a release
-      for (let i = 0; i < 4 && !result.ok && released.length > 0; i++) {
+      for (let i = 0; i < 4 && !result.ok && job.released.length > 0; i++) {
         ctx.log(`${result.output}\nTrying again: the release may not be in the index yet\n`)
         await sleep(30_000, ctx.signal)
         result = await update()
@@ -524,6 +546,7 @@ const STEPS: Record<BumpStepId, (ctx: StepContext) => Promise<string>> = {
     const changed = await git(dir, ['status', '--porcelain', '--untracked-files=no'])
     const heldBack = held.length > 0 ? `; held back by other packages: ${held.join(', ')}` : ''
     if (!changed) throw new NothingToCommit(`no file in git changed${heldBack}`)
+    if (updated.length === 0) throw new NothingToCommit(`only other packages changed${heldBack}`)
     job.deps = updated
     return `${updated.length} updated, ${changed.split('\n').length} file(s) changed${heldBack}`
   },
@@ -534,9 +557,11 @@ const STEPS: Record<BumpStepId, (ctx: StepContext) => Promise<string>> = {
       return `${short(job.head!)} was committed before`
     }
     const { checks } = await readBumpInfo(job.repoKey, job.worktree, 'HEAD')
-    const { manifest } = await readRepoManifest(job.worktree)
+    const { manifest, error } = await readRepoManifest(job.worktree)
+    // Its check may be missing because of the error
+    if (error && (!manifest || /\bbump\b/.test(error))) throw new Error(`.repodeck.toml: ${error}`)
     if (checks.length > 0) await install(ctx)
-    if (checks.includes(ALL_FILES_CHECK)) await run(ctx, [await hookTool(job), 'run', '--all-files'], 30 * MINUTE)
+    if (checks.includes(ALL_FILES_CHECK)) await runWithHooks(ctx, [await hookTool(job), 'run', '--all-files'])
     if (manifest?.bump?.check) await run(ctx, ['bash', '-lc', manifest.bump.check], 30 * MINUTE)
     await commit(ctx, commitMessage(job.deps))
     return `${short(job.head!)}${checks.length > 0 ? `, passed: ${checks.join(', ')}` : ', nothing checked it'}`
@@ -618,7 +643,7 @@ const STEPS: Record<BumpStepId, (ctx: StepContext) => Promise<string>> = {
       }
       const local = await gitOrNull(dir, ['rev-parse', '--verify', '-q', `refs/tags/${tag}^{commit}`])
       if (local && local !== job.head) throw new Error(`your checkout has a tag ${tag} at another commit`)
-      if (!local) await git(dir, ['tag', tag, job.head!])
+      if (!local) await git(dir, ['-c', 'tag.gpgSign=false', 'tag', tag, job.head!])
       await run(ctx, ['git', 'push', 'origin', `refs/tags/${tag}`], 20 * MINUTE)
       if ((await remoteRef(dir, `refs/tags/${tag}`)) !== job.head) throw new Error(`the tag ${tag} did not arrive`)
     }
@@ -689,6 +714,9 @@ async function runSteps(entry: Running): Promise<void> {
   }
 }
 
+const releaseOf = ({ status, version, packages }: BumpJob): BumpJob['released'] =>
+  status === 'released' && version ? [{ version, packages }] : []
+
 async function runJob(entry: Running): Promise<void> {
   const { job, abort } = entry
   let hasSlot = false
@@ -700,6 +728,8 @@ async function runJob(entry: Running): Promise<void> {
     ])
     const failed = before.find((r) => r.job.status === 'failed')
     if (failed) throw new Error(`waited for ${failed.job.repoKey}, which failed`)
+    job.released.push(...before.flatMap((r) => releaseOf(r.job)))
+    job.waitFor = []
     while (state.busy >= MAX_PARALLEL) await sleep(300, abort.signal)
     state.busy++
     hasSlot = true
@@ -766,6 +796,7 @@ export async function startBumps(params: {
         })),
         // Without a release there is no new version to wait for
         waitFor: target === 'release' ? waitFor : [],
+        released: [],
         localPath,
         worktree: path.join(worktrees!, `${path.basename(localPath)}-bump`),
         branch: await defaultBranch(localPath),
@@ -811,12 +842,44 @@ export async function continueBump(params: {
   seenHead: string
   isConfirmed: boolean
 }): Promise<void> {
-  const job = await findJob(params.id)
-  if (!openTargets(job).includes(params.target)) throw new Error(`This bump can't go on to "${params.target}"`)
-  Object.assign(job, { target: params.target, waitFor: [], status: 'waiting', pid: process.pid })
+  const known = await listBumpJobs()
+  const before = known.find((j) => j.id === params.id)
+  if (!before) throw new Error('This bump is not there any more')
+  if (!openTargets(before).includes(params.target)) throw new Error(`This bump can't go on to "${params.target}"`)
+  const job = structuredClone(before)
+  // A library that failed at first can have been released since
+  job.released.push(...known.filter((j) => job.waitFor.includes(j.repoKey)).flatMap(releaseOf))
+  Object.assign(job, { target: params.target, waitFor: [], status: 'waiting', pid: process.pid, updatedAt: now() })
   job.isConfirmed = params.isConfirmed
   job.seenHead = params.seenHead
 
+  // Only one caller gets it: a second click, another tab or an agent would work in the same worktree
+  const isMine = await updateValidatedListStore(storePath(), 'jobs', bumpJobSchema, (jobs) => {
+    const isUnchanged = jobs.find((j) => j.id === job.id)?.updatedAt === before.updatedAt
+    if (isUnchanged) state.starting.add(job.id)
+    return {
+      next: isUnchanged ? jobs.map((j) => (j.id === job.id ? structuredClone(job) : j)) : jobs,
+      result: isUnchanged,
+      skipWrite: !isUnchanged,
+    }
+  })
+  if (!isMine) {
+    throw new Error('This bump was changed in the meantime: look again')
+  }
+  try {
+    await prepareToGoOn(job, params.seenHead)
+    await save(job)
+    launch([job])
+  } catch (err) {
+    await save(before)
+    throw err
+  } finally {
+    state.starting.delete(job.id)
+  }
+}
+
+/** Brings the worktree of a pushed update to the commit its release is made from. */
+async function prepareToGoOn(job: BumpJob, seenHead: string): Promise<void> {
   const step = (id: BumpStepId) => job.steps.find((s) => s.id === id)!
   if (step('push').status === 'done' && step('version').status !== 'done') {
     await ensureWorktree(job, job.head!)
@@ -827,18 +890,16 @@ export async function continueBump(params: {
       Object.assign(job, { head: job.commits[0], version: null, fromVersion: null })
       await git(job.worktree, ['checkout', '-q', '--force', '--detach', job.head!])
     }
-    if (job.commits.length === 1 && params.seenHead !== job.head) {
+    if (job.commits.length === 1 && seenHead !== job.head) {
       // Others pushed since. The user has seen their commits, so the release is made from there
-      if (!(await isAncestor(job.worktree, job.head!, params.seenHead))) {
-        throw new Error(`the update is not in ${short(params.seenHead)}: reload and look again`)
+      if (!(await isAncestor(job.worktree, job.head!, seenHead))) {
+        throw new Error(`the update is not in ${short(seenHead)}: reload and look again`)
       }
-      await git(job.worktree, ['checkout', '-q', '--force', '--detach', params.seenHead])
-      job.head = params.seenHead
+      await git(job.worktree, ['checkout', '-q', '--force', '--detach', seenHead])
+      job.head = seenHead
       step('ci').status = 'pending'
     }
   }
-  await save(job)
-  launch([job])
 }
 
 export async function stopBump(id: string): Promise<void> {

@@ -4,12 +4,14 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  bumpModes,
   classifyCommit,
   commitNotes,
   findReleaseRoute,
   nextPatch,
   readVersionPlan,
   replaceVersion,
+  type BumpCandidate,
   type BumpDep,
   type BumpItem,
 } from '../src/lib/bump'
@@ -143,6 +145,26 @@ names = ["my-lib"]
   })
 })
 
+test('only a Python package with a version in the manifest has a minimum to raise', () => {
+  const candidate = (spec: string): BumpCandidate => ({
+    repoKey: 'acme/app',
+    ecosystem: 'pypi',
+    name: 'lib',
+    group: 'runtime',
+    spec,
+    locked: '1.0.0',
+    latest: '1.1.0',
+    severity: 'minor',
+    constrained: false,
+    isOwnStack: false,
+    ownRepoKey: null,
+    registryUrl: '',
+    isLocked: true,
+  })
+  expect(bumpModes(candidate('>=1.0'))).toEqual(['lock', 'raise'])
+  expect(bumpModes(candidate('*'))).toEqual(['lock'])
+})
+
 describe('jobs', () => {
   const origFetch = globalThis.fetch
   const origEnv = { ...process.env }
@@ -174,6 +196,10 @@ describe('jobs', () => {
   email = test@example.com
 [advice]
   detachedHead = false
+[diff]
+  noprefix = true
+[tag]
+  gpgSign = true
 `,
     )
     Object.assign(process.env, {
@@ -260,7 +286,7 @@ describe('jobs', () => {
     git(dir, 'commit', '-q', '-m', 'feat: first')
     await write('pyproject.toml', manifest('1.0.0'))
     git(dir, 'commit', '-q', '-am', 'chore: bump version 0.9.0 -> 1.0.0')
-    git(dir, 'tag', 'v1.0.0')
+    git(dir, 'tag', '--no-sign', 'v1.0.0')
     git(dir, 'push', '-q', '--tags', '-u', 'origin', 'main')
     published.add(`${name} 1.0.0`)
   }
@@ -360,6 +386,64 @@ describe('jobs', () => {
       ['acme/app', 'released'],
     ])
     expect(onRemote('app', 'show', 'main:pyproject.toml')).toContain('["lib>=1.0.1","other>=1.0.9"]')
+  })
+
+  test('a dependent whose library failed takes its version when both go on', async () => {
+    await makeRepo('lib', ['other>=1.0.0'])
+    await makeRepo('app', ['lib>=1.0.0', 'other>=1.0.0'])
+    conclusion = 'failure'
+    const [lib, app] = await bump(
+      [item('lib', [dep('other', '1.0.9')]), item('app', [dep('other', '1.0.9')])],
+      'release',
+    )
+    expect(stepOf(app!, 'prepare').summary).toBe('waited for acme/lib, which failed')
+
+    conclusion = 'success'
+    for (const job of [lib!, app!]) {
+      await continueBump({ id: job.id, target: 'release', seenHead: job.head ?? job.seenHead, isConfirmed: false })
+      expect((await waitForBump(job.id)).status).toBe('released')
+    }
+    expect(onRemote('app', 'show', 'main:pyproject.toml')).toContain('["lib>=1.0.1","other>=1.0.9"]')
+  })
+
+  test('only one of two callers goes on with a job, also while the first is getting ready', async () => {
+    await makeRepo('app', ['lib>=1.0.0'])
+    const [job] = await bump([item('app', [dep('lib', '1.0.5')])], 'push')
+    const goOn = () => continueBump({ id: job!.id, target: 'release', seenHead: job!.head!, isConfirmed: false })
+    const first = goOn()
+    const results = [goOn()]
+    while ((await listBumpJobs())[0]!.status !== 'waiting') await Bun.sleep(1)
+    results.push(goOn())
+    const settled = await Promise.allSettled([first, ...results])
+    expect(settled.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect((await waitForBump(job!.id)).status).toBe('released')
+  })
+
+  test('hooks that correct files get a second try, and the corrections are committed', async () => {
+    await makeRepo('app', ['lib>=1.0.0'])
+    await fs.writeFile(path.join(repo('app'), '.pre-commit-config.yaml'), 'repos: []\n')
+    git(repo('app'), 'add', '-A')
+    git(repo('app'), 'commit', '-qm', 'chore: hooks')
+    git(repo('app'), 'push', '-q')
+    await fs.writeFile(path.join(repo('app'), '.git', 'hooks', 'pre-commit'), '#!/bin/bash\nexit 0\n', { mode: 0o755 })
+    const hook = '#!/bin/bash\ngrep -q "# tidy" pyproject.toml && exit 0\necho "# tidy" >> pyproject.toml\nexit 1\n'
+    await fs.writeFile(path.join(tmp, 'bin', 'pre-commit'), hook, { mode: 0o755 })
+
+    const [job] = await bump([item('app', [dep('lib', '1.0.5')])], 'push')
+    expect(job!.steps.filter((s) => s.status === 'failed')).toEqual([])
+    expect(onRemote('app', 'show', 'main:pyproject.toml')).toContain('# tidy')
+  })
+
+  test('a broken workflow file only blocks the release', async () => {
+    await makeRepo('app', ['lib>=1.0.0'])
+    await fs.writeFile(path.join(repo('app'), '.github', 'workflows', 'bad.yml'), 'on: push\non: [\n')
+    git(repo('app'), 'add', '-A')
+    git(repo('app'), 'commit', '-qm', 'ci: bad')
+    git(repo('app'), 'push', '-q')
+    const { notes } = await readBumpInfo('acme/app', repo('app'))
+    expect(notes.filter((n) => n.level === 'block').map((n) => n.text)).toEqual([
+      ".github/workflows/bad.yml can't be read, so what a release starts is not known",
+    ])
   })
 
   test('a failed CI run stops before the version is touched, and the job goes on after it is green', async () => {
@@ -507,6 +591,31 @@ describe('jobs', () => {
     const [job] = await bump([item('app', [{ ...dep('lib', '1.0.5'), mode: 'lock' }])], 'release')
     expect(job!.status).toBe('unchanged')
     expect(onRemote('app', 'log', '-1', '--format=%s', 'main')).toBe('chore: bump version 0.9.0 -> 1.0.0')
+  })
+
+  test('a package that is held back makes no commit, also if others changed in the lock file', async () => {
+    await makeRepo('app', ['lib>=1.0.0'])
+    const lock = `version = 1
+[[package]]
+name = "app"
+version = "1.0.0"
+source = { editable = "." }
+dependencies = [{ name = "lib" }]
+[[package]]
+name = "lib"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+`
+    await fs.writeFile(path.join(repo('app'), 'uv.lock'), lock)
+    git(repo('app'), 'add', '-A')
+    git(repo('app'), 'commit', '-qm', 'chore: lock')
+    git(repo('app'), 'push', '-q')
+    await fs.writeFile(path.join(tmp, 'bin', 'uv'), '#!/bin/bash\necho "# other" >> uv.lock\n', { mode: 0o755 })
+
+    const [job] = await bump([item('app', [{ ...dep('lib', '1.0.5'), mode: 'lock' }])], 'push')
+    expect(job!.status).toBe('unchanged')
+    expect(stepOf(job!, 'update').summary).toBe('only other packages changed; held back by other packages: lib')
+    expect(onRemote('app', 'log', '-1', '--format=%s', 'main')).toBe('chore: lock')
   })
 
   test('a repo has one open bump, and discarding it removes the worktree', async () => {

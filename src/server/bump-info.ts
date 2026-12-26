@@ -25,6 +25,7 @@ import {
   compareOutdated,
   findOwnPackages,
   lookUpLatest,
+  packageKey,
   minimumOf,
   readDirectDeps,
   type RawDirectDep,
@@ -76,6 +77,8 @@ export async function defaultBranch(repoPath: string): Promise<string> {
 export async function readLastRelease(repoPath: string, tag: string): Promise<VersionPlan> {
   const diff = await git(repoPath, [
     'show',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
     '--no-color',
     '--no-ext-diff',
     '--unified=0',
@@ -134,8 +137,13 @@ export async function readBumpInfo(repoKey: string, repoPath: string, ref?: stri
     await Promise.all(
       workflowFiles.map(async (file) => {
         const text = (await show(file)) ?? ''
-        const data = parseYaml(text) as { on?: unknown } | null
-        return { file: path.basename(file), on: data?.on, text }
+        try {
+          const data = parseYaml(text) as { on?: unknown } | null
+          return { file: path.basename(file), on: data?.on, text }
+        } catch {
+          block(`${file} can't be read, so what a release starts is not known`)
+          return { file: path.basename(file), on: null, text }
+        }
       }),
     ),
   )
@@ -283,7 +291,15 @@ export async function collectBumpInfo(options: { repoKeys: string[]; fetch: bool
   })
 
   const all = read.flatMap((r) => (r.deps ?? []).flatMap((dep) => comparable(dep) ?? []))
+  // The versions of own packages change right here, too late for the cache
+  const own = options.fetch
+    ? await lookUpLatest(
+        all.filter((dep) => ownPackages.has(packageKey(dep))),
+        true,
+      )
+    : null
   const latest = await lookUpLatest(all)
+  for (const [key, error] of own?.errors ?? []) latest.errors.set(key, error)
   return read.map((result): RepoBumpResult => {
     if (!result.info) return { ok: false, repoKey: result.repoKey, error: result.error }
     const { info, deps } = result
