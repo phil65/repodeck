@@ -3,6 +3,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { GitCommitGraph } from '../src/components/GitCommitGraph'
 import {
   getInitialFieldValue,
   getMultiSelectOptions,
@@ -13,9 +16,19 @@ import {
 import { buildSplitRows, computeWordDiff } from '../src/lib/diff-highlight'
 import { computeCommitGraphLayout } from '../src/lib/git-graph'
 import {
+  GIT_COMMITS_PAGE_SIZE,
+  gitActionErrorResult,
+  hunkConfirmSignature,
+  mergeGitRepoStatePages,
+  resolveRerunErrorFeedback,
+  resolveRerunFeedback,
+} from '../src/lib/git-workbench'
+import type { GitCommitNode, GitRepoState } from '../src/lib/git-types'
+import {
   applyGitStash,
   createGitStash,
   draftGitCommitMessage,
+  getGitRepoState,
   getGitStashDetail,
   getGitStashFileDiff,
   getGitStashes,
@@ -235,5 +248,151 @@ describe('Git stashes & conventional commit auto-draft', () => {
     execFileSync('git', ['add', 'src/auth/login.ts'], { cwd: repoDir })
     const draft = await draftGitCommitMessage('acme/sample-repo')
     expect(draft.message).toMatch(/^(feat|fix|chore|refactor)\(auth\): /)
+  })
+
+  test('paginating getGitRepoState with skip loads commits beyond single page limit (#46)', async () => {
+    for (let i = 0; i < 25; i++) {
+      execFileSync('git', ['commit', '-q', '--allow-empty', '-m', `page-commit-${i}`], { cwd: repoDir })
+    }
+    const page1 = await getGitRepoState({ repoKey: 'acme/sample-repo', limit: 20, skip: 0 })
+    expect(page1.commits.length).toBe(20)
+    expect(page1.hasMoreCommits).toBe(true)
+
+    const page2 = await getGitRepoState({ repoKey: 'acme/sample-repo', limit: 20, skip: 20 })
+    expect(page2.commits.length).toBeGreaterThanOrEqual(6)
+    expect(page2.hasMoreCommits).toBe(false)
+
+    const merged = mergeGitRepoStatePages([page1, page2])!
+    expect(merged.commits.length).toBe(page1.commits.length + page2.commits.length)
+    expect(merged.hasMoreCommits).toBe(false)
+    expect(new Set(merged.commits.map((c) => c.oid)).size).toBe(merged.commits.length)
+  })
+})
+
+describe('Git workbench pagination, armed confirmations & action error feedback (#46, #47, #51)', () => {
+  function makeCommit(idx: number): GitCommitNode {
+    const oid = idx.toString(16).padStart(40, '0')
+    return {
+      oid,
+      shortOid: oid.slice(0, 7),
+      parents: [],
+      subject: `c${idx}`,
+      body: '',
+      authorName: 'dev',
+      authorEmail: 'dev@example.com',
+      committedAt: '2026-12-27T00:00:00Z',
+      refs: [],
+    }
+  }
+
+  function makePage(start: number, count: number, hasMoreCommits: boolean, dirty = false): GitRepoState {
+    return {
+      repoKey: 'acme/big',
+      localPath: '/tmp/big',
+      branch: 'main',
+      isDetached: false,
+      upstream: null,
+      upstreamGone: false,
+      ahead: 0,
+      behind: 0,
+      workingFiles: dirty
+        ? [
+            {
+              path: 'n.txt',
+              indexStatus: ' ',
+              worktreeStatus: 'M',
+              status: 'M',
+              staged: false,
+              unstaged: true,
+              untracked: false,
+            },
+          ]
+        : [],
+      stagedCount: 0,
+      unstagedCount: dirty ? 1 : 0,
+      untrackedCount: 0,
+      commits: Array.from({ length: count }, (_, i) => makeCommit(start + i)),
+      hasMoreCommits,
+      lastCommitMessage: 'latest',
+    }
+  }
+
+  test('mergeGitRepoStatePages merges >500 commits across pages without dropping working tree state (#46)', () => {
+    expect(mergeGitRepoStatePages([])).toBeUndefined()
+
+    const pages = [
+      makePage(0, GIT_COMMITS_PAGE_SIZE, true, true),
+      makePage(GIT_COMMITS_PAGE_SIZE, GIT_COMMITS_PAGE_SIZE, true, true),
+      makePage(GIT_COMMITS_PAGE_SIZE * 2, GIT_COMMITS_PAGE_SIZE, true, true),
+      makePage(GIT_COMMITS_PAGE_SIZE * 3, GIT_COMMITS_PAGE_SIZE, false, true),
+    ]
+    const merged = mergeGitRepoStatePages(pages)!
+    expect(merged.commits.length).toBe(600)
+    expect(merged.hasMoreCommits).toBe(false)
+    expect(merged.workingFiles.length).toBe(1)
+    expect(merged.unstagedCount).toBe(1)
+
+    // Overlapping commits from concurrent pushes between pages are deduplicated
+    const duped = mergeGitRepoStatePages([makePage(0, 2, true), makePage(1, 2, false)])!
+    expect(duped.commits.map((c) => c.subject)).toEqual(['c0', 'c1', 'c2'])
+  })
+
+  test('GitCommitGraph does not label an unloaded or failed repo state as clean (#46)', () => {
+    const htmlUndefined = renderToStaticMarkup(
+      createElement(GitCommitGraph, {
+        state: undefined,
+        isLoading: false,
+        selectedTarget: 'WORKING_TREE',
+        allBranches: true,
+        onToggleAllBranches: () => {},
+        onSelectTarget: () => {},
+        onLoadMore: () => {},
+      }),
+    )
+    expect(htmlUndefined).not.toContain('>clean<')
+
+    const htmlClean = renderToStaticMarkup(
+      createElement(GitCommitGraph, {
+        state: makePage(0, 1, false, false),
+        isLoading: false,
+        selectedTarget: 'WORKING_TREE',
+        allBranches: true,
+        onToggleAllBranches: () => {},
+        onSelectTarget: () => {},
+        onLoadMore: () => {},
+      }),
+    )
+    expect(htmlClean).toContain('>clean<')
+  })
+
+  test('hunkConfirmSignature isolates armed discard state by file, staged view, and hunk content (#47)', () => {
+    const hunkA = { rawLines: ['@@ -1,2 +1,2 @@', '-old', '+new'] }
+    const hunkB = { rawLines: ['@@ -10,2 +10,2 @@', '-foo', '+bar'] }
+
+    expect(hunkConfirmSignature('a.txt', false, hunkA)).not.toBe(hunkConfirmSignature('b.txt', false, hunkA))
+    expect(hunkConfirmSignature('a.txt', false, hunkA)).not.toBe(hunkConfirmSignature('a.txt', false, hunkB))
+    expect(hunkConfirmSignature('a.txt', false, hunkA)).not.toBe(hunkConfirmSignature('a.txt', true, hunkA))
+    expect(hunkConfirmSignature('a.txt', false, hunkA)).toBe(hunkConfirmSignature('a.txt', false, hunkA))
+  })
+
+  test('gitActionErrorResult and rerun feedback helpers surface thrown server errors (#51)', () => {
+    const res = gitActionErrorResult(
+      'git checkout -b my new branch',
+      new Error('Invalid git ref name: "my new branch"'),
+    )
+    expect(res.ok).toBe(false)
+    expect(res.exitCode).toBe(1)
+    expect(res.command).toBe('git checkout -b my new branch')
+    expect(res.stderr).toBe('Invalid git ref name: "my new branch"')
+
+    expect(resolveRerunFeedback({ ok: true, message: '' })).toEqual({ ok: true, message: 'Re-run queued' })
+    expect(resolveRerunFeedback({ ok: false, message: 'HTTP 403: Forbidden' })).toEqual({
+      ok: false,
+      message: 'HTTP 403: Forbidden',
+    })
+    expect(resolveRerunErrorFeedback(new Error('Failed to fetch'))).toEqual({
+      ok: false,
+      message: 'Failed to fetch',
+    })
   })
 })

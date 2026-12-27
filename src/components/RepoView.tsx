@@ -53,8 +53,10 @@ import {
   toEntries,
 } from '../lib/timeline'
 import { hasForgeData, repoDetailQuery } from '../lib/forge-data'
+import { resolveRerunErrorFeedback, resolveRerunFeedback } from '../lib/git-workbench'
 import { DEP_TOOLS, canRaiseLimit } from '../lib/dep-tools'
 import { cn, formatRelativeTime, formatShortDate } from '../lib/utils'
+import type { RerunFeedback } from '../lib/git-workbench'
 import { ALL_KINDS, ActivityItemPopover, ActivityRow, KIND_META } from './ActivityRow'
 import { TIMELINE_PRESETS, TimelineLanes, TimelineOverview, kindLabel, markColor } from './ActivityTimeline'
 import { AgentSetupSection } from './AgentSetupSection'
@@ -541,11 +543,13 @@ export function RepoView({
   const [dryRunResult, setDryRunResult] = useState<DryRunResult | null>(null)
   const [depUpdateResult, setDepUpdateResult] = useState<DepUpdateResult | null>(null)
   const [showAllDeps, setShowAllDeps] = useState(false)
+  const [rerunStatus, setRerunStatus] = useState<Record<string, RerunFeedback>>({})
 
   useEffect(() => {
     setDryRunResult(null)
     setDepUpdateResult(null)
     setShowAllDeps(false)
+    setRerunStatus({})
   }, [repo.key])
 
   const dryRunMutation = useMutation({
@@ -594,11 +598,23 @@ export function RepoView({
 
   const rerunMutation = useMutation({
     mutationFn: (vars: { repoUrl: string; accountId: string; runId: number }) => triggerWorkflowRerun({ data: vars }),
-    onSuccess: () => {
-      setTimeout(() => {
-        queryClient.invalidateQueries({ queryKey: ['repo-detail', repo.url] })
-        queryClient.invalidateQueries({ queryKey: ['dashboard-snapshot'] })
-      }, 2000)
+    onSuccess: (res, vars) => {
+      setRerunStatus((prev) => ({
+        ...prev,
+        [`${vars.repoUrl}:${vars.runId}`]: resolveRerunFeedback(res),
+      }))
+      if (res.ok) {
+        setTimeout(() => {
+          queryClient.invalidateQueries({ queryKey: ['repo-detail', vars.repoUrl] })
+          queryClient.invalidateQueries({ queryKey: ['dashboard-snapshot'] })
+        }, 2000)
+      }
+    },
+    onError: (err, vars) => {
+      setRerunStatus((prev) => ({
+        ...prev,
+        [`${vars.repoUrl}:${vars.runId}`]: resolveRerunErrorFeedback(err),
+      }))
     },
   })
 
@@ -1048,6 +1064,7 @@ export function RepoView({
                   <div className="divide-y divide-white/6">
                     {detail.workflowRuns.map((run) => {
                       const isFail = run.conclusion === 'failure' || run.conclusion === 'timed_out'
+                      const statusMsg = rerunStatus[`${repo.url}:${run.id}`]
                       return (
                         <div
                           key={run.id}
@@ -1075,22 +1092,36 @@ export function RepoView({
                               {run.headBranch} · {run.event} · {formatRelativeTime(run.updatedAt)}
                             </div>
                           </div>
-                          {isFail && (
-                            <button
-                              type="button"
-                              disabled={rerunMutation.isPending}
-                              onClick={() =>
-                                rerunMutation.mutate({
-                                  repoUrl: repo.url,
-                                  accountId: repo.accountId,
-                                  runId: run.id,
-                                })
-                              }
-                              className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-200 hover:bg-rose-500/25"
-                            >
-                              <Play className="h-2.5 w-2.5" />
-                              Re-run
-                            </button>
+                          {(statusMsg || isFail) && (
+                            <div className="flex shrink-0 items-center gap-2">
+                              {statusMsg && (
+                                <span
+                                  className={cn(
+                                    'rounded px-2 py-0.5 text-[10px]',
+                                    statusMsg.ok ? 'bg-sky-500/15 text-sky-300' : 'bg-rose-500/15 text-rose-300',
+                                  )}
+                                >
+                                  {statusMsg.message}
+                                </span>
+                              )}
+                              {isFail && (
+                                <button
+                                  type="button"
+                                  disabled={rerunMutation.isPending}
+                                  onClick={() =>
+                                    rerunMutation.mutate({
+                                      repoUrl: repo.url,
+                                      accountId: repo.accountId,
+                                      runId: run.id,
+                                    })
+                                  }
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+                                >
+                                  <Play className="h-2.5 w-2.5" />
+                                  Re-run
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       )

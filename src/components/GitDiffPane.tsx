@@ -1,11 +1,12 @@
 import { AlignJustify, Columns2, FileDiff, Minus, Plus, RotateCcw, WrapText } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   buildSplitRows,
   detectHighlightLanguage,
   highlightCodeLine,
   renderHighlightedWithWordDiff,
 } from '../lib/diff-highlight'
+import { hunkConfirmSignature } from '../lib/git-workbench'
 import { cn } from '../lib/utils'
 import type { GitChangedFile, GitDiffHunk, GitFileDiff } from '../lib/git-types'
 
@@ -36,7 +37,19 @@ export function GitDiffPane({
 }: GitDiffPaneProps) {
   const [viewMode, setViewMode] = useState<'split' | 'unified'>('split')
   const [wordWrap, setWordWrap] = useState(false)
-  const [confirmDiscardHunkIdx, setConfirmDiscardHunkIdx] = useState<number | null>(null)
+  const [confirmDiscardHunkKey, setConfirmDiscardHunkKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    setConfirmDiscardHunkKey(null)
+  }, [file?.path, showingStaged])
+
+  useEffect(() => {
+    if (!confirmDiscardHunkKey || !file || !diff) return
+    const stillExists = diff.hunks.some(
+      (h) => hunkConfirmSignature(file.path, showingStaged, h) === confirmDiscardHunkKey,
+    )
+    if (!stillExists) setConfirmDiscardHunkKey(null)
+  }, [confirmDiscardHunkKey, diff, file, showingStaged])
 
   const lang = useMemo(() => (file ? detectHighlightLanguage(file.path) : 'plaintext'), [file])
 
@@ -187,7 +200,8 @@ export function GitDiffPane({
 
             {diff.hunks.map((hunk) => {
               const splitRows = viewMode === 'split' ? buildSplitRows(hunk.lines) : []
-              const isConfirmingDiscard = confirmDiscardHunkIdx === hunk.index
+              const hunkSig = hunkConfirmSignature(file.path, showingStaged, hunk)
+              const isConfirmingDiscard = confirmDiscardHunkKey === hunkSig
 
               return (
                 <div key={hunk.index} className="border-b border-white/8">
@@ -200,7 +214,10 @@ export function GitDiffPane({
                           <button
                             type="button"
                             disabled={busyAction}
-                            onClick={() => onHunkAction!(hunk, 'unstage')}
+                            onClick={() => {
+                              setConfirmDiscardHunkKey(null)
+                              onHunkAction!(hunk, 'unstage')
+                            }}
                             className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/6 px-2 py-0.5 text-[10px] font-medium text-slate-200 hover:bg-white/12 disabled:opacity-50"
                           >
                             <Minus className="h-2.5 w-2.5" />
@@ -211,7 +228,10 @@ export function GitDiffPane({
                             <button
                               type="button"
                               disabled={busyAction}
-                              onClick={() => onHunkAction!(hunk, 'stage')}
+                              onClick={() => {
+                                setConfirmDiscardHunkKey(null)
+                                onHunkAction!(hunk, 'stage')
+                              }}
                               className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
                             >
                               <Plus className="h-2.5 w-2.5" />
@@ -223,7 +243,7 @@ export function GitDiffPane({
                                   type="button"
                                   disabled={busyAction}
                                   onClick={() => {
-                                    setConfirmDiscardHunkIdx(null)
+                                    setConfirmDiscardHunkKey(null)
                                     onHunkAction!(hunk, 'discard')
                                   }}
                                   className="font-semibold text-rose-200 hover:underline"
@@ -232,7 +252,7 @@ export function GitDiffPane({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDiscardHunkIdx(null)}
+                                  onClick={() => setConfirmDiscardHunkKey(null)}
                                   className="text-slate-400 hover:text-white"
                                 >
                                   ✕
@@ -242,7 +262,7 @@ export function GitDiffPane({
                               <button
                                 type="button"
                                 disabled={busyAction}
-                                onClick={() => setConfirmDiscardHunkIdx(hunk.index)}
+                                onClick={() => setConfirmDiscardHunkKey(hunkSig)}
                                 className="inline-flex items-center gap-1 rounded border border-rose-500/25 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
                                 title="Discard this hunk from working tree"
                               >
