@@ -7,6 +7,7 @@ import type { GitCommitNode, GitRef, GitRepoState } from '../lib/git-types'
 interface GitCommitGraphProps {
   state: GitRepoState | undefined
   isLoading: boolean
+  isLoadingMore?: boolean
   /** `'WORKING_TREE'` or commit OID */
   selectedTarget: string
   allBranches: boolean
@@ -52,6 +53,7 @@ function formatGraphTimestamp(iso: string): string {
 export function GitCommitGraph({
   state,
   isLoading,
+  isLoadingMore = false,
   selectedTarget,
   allBranches,
   onToggleAllBranches,
@@ -153,7 +155,7 @@ export function GitCommitGraph({
                 y1={ROW_H / 2 + 4}
                 x2={9}
                 y2={ROW_H}
-                stroke={totalDirty > 0 ? '#fbbf24' : '#34d399'}
+                stroke={!state ? '#64748b' : totalDirty > 0 ? '#fbbf24' : '#34d399'}
                 strokeWidth={1.5}
                 strokeDasharray="2 2"
               />
@@ -161,37 +163,38 @@ export function GitCommitGraph({
                 cx={9}
                 cy={ROW_H / 2}
                 r={4}
-                fill={totalDirty > 0 ? '#fbbf24' : 'transparent'}
-                stroke={totalDirty > 0 ? '#fde68a' : '#34d399'}
+                fill={state && totalDirty > 0 ? '#fbbf24' : 'transparent'}
+                stroke={!state ? '#64748b' : totalDirty > 0 ? '#fde68a' : '#34d399'}
                 strokeWidth={1.5}
               />
             </svg>
           </div>
           <div className="flex min-w-0 flex-1 items-center gap-2 font-sans text-xs">
             <span className="font-semibold text-slate-100">Working Tree / Index</span>
-            {totalDirty === 0 ? (
-              <span className="rounded bg-emerald-500/15 px-1.5 py-0.2 font-mono text-[10px] text-emerald-300">
-                clean
-              </span>
-            ) : (
-              <div className="flex items-center gap-1 font-mono text-[10px]">
-                {(state?.stagedCount ?? 0) > 0 && (
-                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.2 text-emerald-300">
-                    {state!.stagedCount} staged
-                  </span>
-                )}
-                {(state?.unstagedCount ?? 0) > 0 && (
-                  <span className="rounded bg-amber-500/20 px-1.5 py-0.2 text-amber-300">
-                    {state!.unstagedCount} modified
-                  </span>
-                )}
-                {(state?.untrackedCount ?? 0) > 0 && (
-                  <span className="rounded bg-sky-500/20 px-1.5 py-0.2 text-sky-300">
-                    {state!.untrackedCount} untracked
-                  </span>
-                )}
-              </div>
-            )}
+            {state &&
+              (totalDirty === 0 ? (
+                <span className="rounded bg-emerald-500/15 px-1.5 py-0.2 font-mono text-[10px] text-emerald-300">
+                  clean
+                </span>
+              ) : (
+                <div className="flex items-center gap-1 font-mono text-[10px]">
+                  {state.stagedCount > 0 && (
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.2 text-emerald-300">
+                      {state.stagedCount} staged
+                    </span>
+                  )}
+                  {state.unstagedCount > 0 && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0.2 text-amber-300">
+                      {state.unstagedCount} modified
+                    </span>
+                  )}
+                  {state.untrackedCount > 0 && (
+                    <span className="rounded bg-sky-500/20 px-1.5 py-0.2 text-sky-300">
+                      {state.untrackedCount} untracked
+                    </span>
+                  )}
+                </div>
+              ))}
           </div>
         </button>
 
@@ -319,10 +322,11 @@ export function GitCommitGraph({
               <div className="flex justify-center border-t border-white/6 py-2">
                 <button
                   type="button"
+                  disabled={isLoadingMore}
                   onClick={onLoadMore}
-                  className="rounded border border-white/10 bg-white/5 px-3 py-1 font-sans text-[11px] text-slate-300 hover:bg-white/10 hover:text-white"
+                  className="rounded border border-white/10 bg-white/5 px-3 py-1 font-sans text-[11px] text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-50"
                 >
-                  Load more commits
+                  {isLoadingMore ? 'Loading more commits...' : 'Load more commits'}
                 </button>
               </div>
             )}

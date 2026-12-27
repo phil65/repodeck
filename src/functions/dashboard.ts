@@ -4,7 +4,7 @@ import { addAccount, loadAccounts, removeAccount, toggleAccountEnabled } from '.
 import { collectActivitySnapshot } from '../server/activity'
 import { collectDashboardSnapshot, readCachedDashboardSnapshot } from '../server/collector'
 import { fetchForgeRepoDetail, rerunForgeWorkflow } from '../server/forges'
-import { setReposHidden } from '../server/hidden-repos'
+import { hiddenRepoSchema, setReposHidden } from '../server/hidden-repos'
 import { collectLocalActivity } from '../server/local-activity'
 import {
   addWorkspaceFolder,
@@ -89,8 +89,8 @@ export const triggerWorkflowRerun = createServerFn({ method: 'POST' })
   })
 
 export const setReposHiddenFn = createServerFn({ method: 'POST' })
-  .validator(z.object({ repoKeys: z.array(z.string().min(1)), hidden: z.boolean() }))
-  .handler(async ({ data }) => setReposHidden(data.repoKeys, data.hidden))
+  .validator(z.object({ repos: z.array(hiddenRepoSchema), hidden: z.boolean() }))
+  .handler(async ({ data }) => setReposHidden(data.repos, data.hidden))
 
 export const addForgeAccount = createServerFn({ method: 'POST' })
   .validator(

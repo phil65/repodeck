@@ -1,5 +1,5 @@
 import { CheckSquare, FileCode2, Folder, FolderOpen, Minus, Plus, RotateCcw, Search, Square, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { cn, formatRelativeTime } from '../lib/utils'
 import type { GitChangedFile, GitCommitDetail, GitFileStatusCode } from '../lib/git-types'
 
@@ -60,6 +60,17 @@ export function GitFilesPane({
   const [showTree, setShowTree] = useState(true)
   const [workingFilter, setWorkingFilter] = useState<'all' | 'staged' | 'unstaged'>('all')
   const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null)
+
+  useEffect(() => {
+    setConfirmDiscardPath(null)
+  }, [mode])
+
+  useEffect(() => {
+    if (!confirmDiscardPath) return
+    if (!files.some((f) => f.path === confirmDiscardPath && f.unstaged)) {
+      setConfirmDiscardPath(null)
+    }
+  }, [confirmDiscardPath, files])
 
   // Compute unique top-level & nested directory prefixes for the tree filter
   const directories = useMemo(() => {
@@ -298,6 +309,7 @@ export function GitFilesPane({
                         disabled={busyAction}
                         onClick={(e) => {
                           e.stopPropagation()
+                          setConfirmDiscardPath(null)
                           if (file.staged && !file.unstaged) {
                             onUnstageFiles([file.path])
                           } else {

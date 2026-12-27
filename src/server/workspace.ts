@@ -55,7 +55,7 @@ function parsePyReqName(req: string): string {
   return normPkg(head)
 }
 
-function parseRemoteUrl(raw: string): { host: string; owner: string; repo: string } | null {
+export function parseRemoteUrl(raw: string): { host: string; owner: string; repo: string } | null {
   const cleaned = raw.trim()
   // SCP-style SSH: git@host:owner/repo.git
   const scp = cleaned.match(/^[^@\s]+@([^:\s/]+):(.+?)(?:\.git)?$/)

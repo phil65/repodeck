@@ -3,10 +3,12 @@ import { Bot, CircleDot, ExternalLink, GitPullRequest, Play, RefreshCw, Rocket, 
 import { useState } from 'react'
 import { triggerWorkflowRerun } from '../functions/dashboard'
 import { isMine } from '../lib/authors'
+import { resolveRerunErrorFeedback, resolveRerunFeedback } from '../lib/git-workbench'
 import { topologicalReleaseOrder } from '../lib/graph'
 import { cn, formatRelativeTime, formatShortDate } from '../lib/utils'
 import { CiStatusBadge, StackBadge, TechBadge, WorkflowConclusionBadge } from './StatusBadges'
 import type { AuthorFilter } from '../lib/authors'
+import type { RerunFeedback } from '../lib/git-workbench'
 import type { ForgeAccountStatus, RepoRecord } from '../lib/types'
 
 interface FeedCommonProps {
@@ -196,20 +198,26 @@ export function PrFeedView({
 
 export function CiRunsFeedView({ repos, onSelectRepo }: FeedCommonProps) {
   const queryClient = useQueryClient()
-  const [rerunStatus, setRerunStatus] = useState<Record<number, string>>({})
+  const [rerunStatus, setRerunStatus] = useState<Record<number, RerunFeedback>>({})
 
   const rerunMutation = useMutation({
     mutationFn: (vars: { repoUrl: string; accountId: string; runId: number }) => triggerWorkflowRerun({ data: vars }),
     onSuccess: (res, vars) => {
       setRerunStatus((prev) => ({
         ...prev,
-        [vars.runId]: res.ok ? 'Re-run queued' : res.message,
+        [vars.runId]: resolveRerunFeedback(res),
       }))
       if (res.ok) {
         setTimeout(() => {
           queryClient.invalidateQueries({ queryKey: ['dashboard-snapshot'] })
         }, 2500)
       }
+    },
+    onError: (err, vars) => {
+      setRerunStatus((prev) => ({
+        ...prev,
+        [vars.runId]: resolveRerunErrorFeedback(err),
+      }))
     },
   })
 
@@ -268,7 +276,14 @@ export function CiRunsFeedView({ repos, onSelectRepo }: FeedCommonProps) {
             <div className="flex items-center gap-2">
               <span className="font-mono text-[11px] text-slate-500">{formatRelativeTime(wf.updatedAt)}</span>
               {statusMsg && (
-                <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-300">{statusMsg}</span>
+                <span
+                  className={cn(
+                    'rounded px-2 py-0.5 text-[10px]',
+                    statusMsg.ok ? 'bg-sky-500/15 text-sky-300' : 'bg-rose-500/15 text-rose-300',
+                  )}
+                >
+                  {statusMsg.message}
+                </span>
               )}
               {isFail && (
                 <button
