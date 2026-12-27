@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { getCacheDir } from './config'
@@ -41,10 +42,11 @@ export async function readCache<T>(
 }
 
 export async function writeCache<T>(key: string, data: T, etag?: string): Promise<void> {
+  let tmpPath: string | null = null
   try {
     const dir = await ensureCacheDir()
     const filePath = path.join(dir, `${safeKey(key)}.json`)
-    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+    tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
     const payload: CacheEnvelope<T> = {
       savedAt: Date.now(),
       etag,
@@ -53,6 +55,9 @@ export async function writeCache<T>(key: string, data: T, etag?: string): Promis
     await fs.writeFile(tmpPath, JSON.stringify(payload), 'utf8')
     await fs.rename(tmpPath, filePath)
   } catch {
+    if (tmpPath) {
+      await fs.unlink(tmpPath).catch(() => {})
+    }
     // Non-fatal: cache write failure shouldn't break dashboard
   }
 }
