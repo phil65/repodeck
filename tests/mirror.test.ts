@@ -3,9 +3,10 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { normalizeRemoteUrl, selectMirrorTargets, syncSingleRepo } from '../src/server/mirror'
+import { listMirrorFolders, normalizeRemoteUrl, selectMirrorTargets, syncSingleRepo } from '../src/server/mirror'
 import { scanWorkspace } from '../src/server/workspace'
-import type { MirrorCandidateRepo } from '../src/server/mirror'
+import type { HiddenRepo } from '../src/lib/hidden-repos'
+import type { MirrorCandidateRepo, MirrorFolder } from '../src/server/mirror'
 
 function makeRepo(
   overrides: Partial<MirrorCandidateRepo> & { host: string; owner: string; name: string },
@@ -96,6 +97,43 @@ describe('mirror target selection (#100)', () => {
 
     const hideGithubQualified = selectMirrorTargets(accounts, new Set(['github.com/phil65/foo']))
     expect(hideGithubQualified.map((t) => t.canonicalKey)).toEqual(['codeberg.org/phil65/foo'])
+  })
+
+  test('stops the mirror of the repo the dashboard shows as hidden, not of its namesake', () => {
+    const accounts = [
+      { repos: [makeRepo({ host: 'github.com', owner: 'phil65', name: 'foo' })] },
+      { repos: [makeRepo({ host: 'codeberg.org', owner: 'phil65', name: 'foo' })] },
+    ]
+    const github = { folderName: 'github.com--phil65--foo', canonicalKey: 'github.com/phil65/foo' }
+    const codeberg = { folderName: 'codeberg.org--phil65--foo', canonicalKey: 'codeberg.org/phil65/foo' }
+    const mirrored = (hidden: HiddenRepo[], folders: MirrorFolder[]) =>
+      selectMirrorTargets(accounts, hidden, folders).map((t) => t.canonicalKey)
+
+    // An entry with the key alone: the dashboard gives it to the first folder, whatever the order of the accounts
+    expect(mirrored(['phil65/foo'], [codeberg, github])).toEqual(['github.com/phil65/foo'])
+    expect(mirrored(['phil65/foo'], [])).toEqual(['codeberg.org/phil65/foo'])
+
+    // The short key moves to the codeberg repo as soon as only that one is cloned
+    const hideGithub = [{ key: 'phil65/foo', repo: 'github.com/phil65/foo' }]
+    for (const folders of [[], [codeberg], [codeberg, github]]) {
+      expect(mirrored(hideGithub, folders)).toEqual(['codeberg.org/phil65/foo'])
+    }
+  })
+
+  test('does not put a repo into the folder of a hidden one', () => {
+    const targets = selectMirrorTargets(
+      [
+        {
+          repos: [
+            makeRepo({ host: 'github.com', owner: 'orgA', name: 'docs' }),
+            makeRepo({ host: 'github.com', owner: 'orgB', name: 'docs' }),
+          ],
+        },
+      ],
+      ['orga/docs'],
+      [{ folderName: 'docs', canonicalKey: 'github.com/orga/docs' }],
+    )
+    expect(targets.map((t) => [t.canonicalKey, t.folderName])).toEqual([['github.com/orgb/docs', 'orgB--docs']])
   })
 
   test('deduplicates identical canonicalKey and skips archived repos', () => {
@@ -214,5 +252,38 @@ describe('syncSingleRepo origin verification (#100)', () => {
 
     const scanned = await scanWorkspace([mirrorRoot], null)
     expect(scanned.repos.map((r) => r.canonicalKey).sort()).toEqual(['codeberg.org/orgb/docs', 'github.com/orga/docs'])
+  })
+  test('a repo stays in its folder when another one with the same short name appears', async () => {
+    const root = path.join(tmp, 'mirror-stay')
+    await fs.mkdir(root, { recursive: true })
+    const docsA = makeRepo({ host: 'github.com', owner: 'orgA', name: 'docs' })
+    const docsB = makeRepo({ host: 'codeberg.org', owner: 'orgB', name: 'docs' })
+    const bareUrls = new Map([
+      [docsA.canonicalKey, await createBareRepo('docsA', 'v.txt', 'v1')],
+      [docsB.canonicalKey, await createBareRepo('docsB', 'v.txt', 'other')],
+    ])
+    const sync = async (repos: MirrorCandidateRepo[]) => {
+      for (const t of selectMirrorTargets([{ repos }], [], await listMirrorFolders(root))) {
+        const origin = (url: string) =>
+          execFileSync('git', ['-C', path.join(root, t.folderName), 'remote', 'set-url', 'origin', url])
+        const bareUrl = bareUrls.get(t.canonicalKey)!
+        if ((await fs.readdir(root)).includes(t.folderName)) origin(bareUrl)
+        expect(await syncSingleRepo(root, t.folderName, bareUrl, undefined, 'main')).not.toBe('failed')
+        origin(`${t.repoUrl}.git`) // as a clone from the forge has it
+      }
+    }
+
+    await sync([docsA])
+    const work = path.join(tmp, 'docsA-work')
+    await fs.writeFile(path.join(work, 'v.txt'), 'v2')
+    const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com']
+    execFileSync('git', ['-C', work, ...author, 'commit', '-q', '-am', 'v2'])
+    execFileSync('git', ['-C', work, 'push', '-q'])
+    await sync([docsA, docsB])
+
+    expect((await fs.readdir(root)).sort()).toEqual(['docs', 'orgB--docs'])
+    const { repos } = await scanWorkspace([root], null)
+    const scanned = repos.find((r) => r.canonicalKey === docsA.canonicalKey)!
+    expect(await fs.readFile(path.join(scanned.localPath, 'v.txt'), 'utf8')).toBe('v2')
   })
 })

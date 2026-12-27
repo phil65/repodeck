@@ -744,7 +744,7 @@ export function RepoView({
             <button
               type="button"
               disabled={setHidden.isPending}
-              onClick={() => setHidden.mutate({ repoKeys: [repo.key], hidden: !repo.isHidden })}
+              onClick={() => setHidden.mutate({ repos: [repo], hidden: !repo.isHidden })}
               title={
                 repo.isHidden
                   ? 'Show this repo in RepoDeck again'

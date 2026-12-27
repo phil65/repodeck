@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { EyeOff, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { setReposHiddenFn } from '../functions/dashboard'
+import { hiddenRepoRef, markHidden } from '../lib/hidden-repos'
 import type { DashboardSnapshot, RepoRecord } from '../lib/types'
 import { cn, formatRelativeTime } from '../lib/utils'
 
@@ -9,12 +10,12 @@ import { cn, formatRelativeTime } from '../lib/utils'
 export function useSetReposHidden() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (vars: { repoKeys: string[]; hidden: boolean }) => setReposHiddenFn({ data: vars }),
-    onSuccess: (hiddenKeys) => {
-      const hidden = new Set(hiddenKeys)
+    mutationFn: (vars: { repos: RepoRecord[]; hidden: boolean }) =>
+      setReposHiddenFn({ data: { repos: vars.repos.map(hiddenRepoRef), hidden: vars.hidden } }),
+    onSuccess: (hidden) => {
       queryClient.setQueryData<DashboardSnapshot>(
         ['dashboard-snapshot'],
-        (snap) => snap && { ...snap, repos: snap.repos.map((r) => ({ ...r, isHidden: hidden.has(r.key) })) },
+        (snap) => snap && { ...snap, repos: markHidden(snap.repos, hidden) },
       )
       queryClient.invalidateQueries({ queryKey: ['work-queue'] })
     },
@@ -56,7 +57,7 @@ export function HiddenReposModal({
   const hiddenCount = repos.filter((r) => r.isHidden).length
   const setAll = (hidden: boolean) =>
     setHidden.mutate({
-      repoKeys: listed.filter((r) => r.isHidden !== hidden).map((r) => r.key),
+      repos: listed.filter((r) => r.isHidden !== hidden),
       hidden,
     })
 
@@ -129,7 +130,7 @@ export function HiddenReposModal({
                 type="checkbox"
                 checked={r.isHidden}
                 disabled={setHidden.isPending}
-                onChange={(e) => setHidden.mutate({ repoKeys: [r.key], hidden: e.target.checked })}
+                onChange={(e) => setHidden.mutate({ repos: [r], hidden: e.target.checked })}
                 className="accent-sky-500"
               />
               <span className={cn('min-w-0 flex-1 truncate', r.isHidden && 'opacity-50')}>

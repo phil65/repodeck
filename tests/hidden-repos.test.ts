@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { saveAccounts } from '../src/server/accounts'
 import { collectDashboardSnapshot, readCachedDashboardSnapshot } from '../src/server/collector'
+import { hiddenRepoRef, hidesRepo } from '../src/lib/hidden-repos'
 import { setReposHidden } from '../src/server/hidden-repos'
 import { handleMcpJsonRpc } from '../src/server/mcp-server'
 
@@ -64,6 +65,42 @@ test('hiding shows up in cached snapshots at once and can be undone', async () =
   expect(hiddenIn(await collectDashboardSnapshot({ force: true }))).toEqual(['acme/old'])
   expect(await setReposHidden(['acme/old'], false)).toEqual(['acme/gone'])
   expect(hiddenIn(await readCachedDashboardSnapshot())).toEqual([])
+})
+
+test('of two repos with the same name on two hosts, the hidden one stays hidden when the short key moves', async () => {
+  const repo = path.join(tmp, 'ws', 'zz-old')
+  execFileSync('git', ['init', '-q', repo])
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://codeberg.org/acme/old.git'])
+  const hosts = (snap: Awaited<ReturnType<typeof collectDashboardSnapshot>>) =>
+    snap.repos
+      .filter((r) => r.name === 'old')
+      .map((r) => `${r.key} ${r.host} ${r.isHidden}`)
+      .sort()
+
+  const snap = await collectDashboardSnapshot({ force: true })
+  expect(hosts(snap)).toEqual(['acme/old github.com false', 'codeberg.org/acme/old codeberg.org false'])
+  const github = snap.repos.find((r) => r.key === 'acme/old')!
+  await setReposHidden([hiddenRepoRef(github)], true)
+
+  await fs.rename(path.join(tmp, 'ws', 'old'), path.join(tmp, 'ws', 'zzz-old'))
+  const moved = await collectDashboardSnapshot({ force: true })
+  expect(hosts(moved)).toEqual(['acme/old codeberg.org false', 'github.com/acme/old github.com true'])
+
+  const now = moved.repos.find((r) => r.host === 'github.com' && r.name === 'old')!
+  expect(await setReposHidden([hiddenRepoRef(now)], false)).toEqual([])
+})
+
+test('entries from before the full name was stored keep working', async () => {
+  await setReposHidden(['acme/old', 'codeberg.org/acme/x'], true)
+  const old = (await collectDashboardSnapshot({ force: true })).repos.find((r) => r.key === 'acme/old')!
+  expect(old.isHidden).toBe(true)
+  expect(await setReposHidden([hiddenRepoRef(old)], false)).toEqual(['codeberg.org/acme/x'])
+})
+
+test('a repo that was renamed on the forge stays hidden', () => {
+  const entry = { key: 'acme/old', repo: 'github.com/acme/old' }
+  expect(hidesRepo(entry, { key: 'acme/old', repo: 'github.com/acme/new' })).toBe(true)
+  expect(hidesRepo(entry, { key: 'acme/old', repo: 'codeberg.org/acme/old' })).toBe(false)
 })
 
 test('MCP tools leave hidden repos out unless asked for by name', async () => {

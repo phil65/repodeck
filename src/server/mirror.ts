@@ -14,10 +14,15 @@ import { promisify } from 'node:util'
 import { loadAccounts } from './accounts'
 import { getWorkspaceRoot } from './config'
 import { syncForgeAccount } from './forges'
-import { getHiddenRepoKeys } from './hidden-repos'
+import { getHiddenRepos } from './hidden-repos'
+import { parseRemoteUrl, runPool } from './workspace'
+import { hidesRepo } from '../lib/hidden-repos'
+import type { HiddenRepo } from '../lib/hidden-repos'
 import type { NormalizedForgeRepo } from './forges'
 
 const execFileAsync = promisify(execFile)
+
+const CONCURRENCY = 6
 
 let mirrorInFlight: Promise<MirrorSyncSummary> | null = null
 
@@ -35,6 +40,12 @@ export interface MirrorTarget {
   repoUrl: string
   tokenEnv?: string
   defaultBranch: string
+}
+
+/** A clone in the mirror and the repo its `origin` names. */
+export interface MirrorFolder {
+  folderName: string
+  canonicalKey: string
 }
 
 export type MirrorCandidateRepo = Pick<
@@ -71,16 +82,38 @@ export function normalizeRemoteUrl(raw: string): string {
 /**
  * Resolves enabled forge repos into mirror targets:
  * - Deduplicates by canonical `host/owner/repo` key (not bare short repo name)
- * - Matches `collector.ts` key assignment for `hidden-repos.json` (both host-qualified and bare keys)
- * - Assigns collision-free depth-1 folder names compatible with `scanWorkspaces`
+ * - Leaves out what the dashboard shows as hidden: the short `owner/repo` key belongs to the first of `folders`, then to
+ *   the first account, as in `scanWorkspace` and `collector.ts`
+ * - Keeps a repo in the folder it already has: the scan reads the first clone of a repo, a second one would go stale
+ * - Assigns collision-free depth-1 folder names to the others, compatible with `scanWorkspace`
  */
 export function selectMirrorTargets(
   syncedAccounts: Array<{ tokenEnv?: string; repos: MirrorCandidateRepo[] }>,
-  hidden: Set<string>,
+  hidden: Iterable<HiddenRepo>,
+  folders: MirrorFolder[] = [],
 ): MirrorTarget[] {
-  const hiddenLower = new Set([...hidden].map((k) => k.toLowerCase()))
-  const seenCanonical = new Set<string>()
+  const hiddenEntries = [...hidden]
+  const canonicalKeyOf = (r: MirrorCandidateRepo) => (r.canonicalKey || `${r.host}/${r.fullName}`).toLowerCase()
+  const baseKeys = new Map(
+    syncedAccounts.flatMap((a) => a.repos.map((r) => [canonicalKeyOf(r), r.fullName.toLowerCase()])),
+  )
+
+  // The first folder of each repo, also of the hidden and archived ones: those stay where they are
+  const folderOf = new Map<string, string>()
+  for (const f of folders) {
+    if (baseKeys.has(f.canonicalKey) && !folderOf.has(f.canonicalKey)) folderOf.set(f.canonicalKey, f.folderName)
+  }
+
+  const repoKeys = new Map<string, string>()
   const usedKeys = new Set<string>()
+  for (const canonicalKey of new Set([...folderOf.keys(), ...baseKeys.keys()])) {
+    const baseKey = baseKeys.get(canonicalKey)!
+    const key = usedKeys.has(baseKey) ? canonicalKey : baseKey
+    usedKeys.add(key)
+    repoKeys.set(canonicalKey, key)
+  }
+
+  const seenCanonical = new Set<string>()
 
   const selected: Array<{
     canonicalKey: string
@@ -94,15 +127,12 @@ export function selectMirrorTargets(
 
   for (const acc of syncedAccounts) {
     for (const r of acc.repos) {
-      const canonicalKey = (r.canonicalKey || `${r.host}/${r.fullName}`).toLowerCase()
+      const canonicalKey = canonicalKeyOf(r)
       if (seenCanonical.has(canonicalKey)) continue
       seenCanonical.add(canonicalKey)
 
-      const baseKey = r.fullName.toLowerCase()
-      const repoKey = usedKeys.has(baseKey) ? canonicalKey : baseKey
-      usedKeys.add(repoKey)
-
-      if (r.isArchived || hiddenLower.has(canonicalKey) || hiddenLower.has(repoKey)) continue
+      const ref = { key: repoKeys.get(canonicalKey)!, repo: canonicalKey }
+      if (r.isArchived || hiddenEntries.some((entry) => hidesRepo(entry, ref))) continue
 
       selected.push({
         canonicalKey,
@@ -131,7 +161,7 @@ export function selectMirrorTargets(
     if (count === 1) reservedUniqueShorts.add(shortSeg)
   }
 
-  const usedFolders = new Set<string>()
+  const usedFolders = new Set([...folderOf.values()].map((name) => name.toLowerCase()))
   return selected.map((t) => {
     const shortSeg = sanitizeMirrorSegment(t.name)
     const ownerSeg = sanitizeMirrorSegment(t.owner)
@@ -142,7 +172,10 @@ export function selectMirrorTargets(
     const hostOwnerShort = `${hostSeg}--${ownerSeg}--${shortSeg}`
 
     let folderName: string
-    if (shortCounts.get(shortLower) === 1 && !usedFolders.has(shortLower)) {
+    const ownFolder = folderOf.get(t.canonicalKey)
+    if (ownFolder) {
+      folderName = ownFolder
+    } else if (shortCounts.get(shortLower) === 1 && !usedFolders.has(shortLower)) {
       folderName = shortSeg
     } else if (
       ownerShortCounts.get(ownerShortLower) === 1 &&
@@ -169,6 +202,28 @@ export function selectMirrorTargets(
       defaultBranch: t.defaultBranch,
     }
   })
+}
+
+/** The clones in the mirror, in the order of `scanWorkspace`. */
+export async function listMirrorFolders(workspaceRoot: string): Promise<MirrorFolder[]> {
+  const entries = await fs.readdir(workspaceRoot, { withFileTypes: true })
+  const names = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+    .map((e) => e.name)
+    .sort()
+  const folders = await runPool(names, CONCURRENCY, async (folderName): Promise<MirrorFolder | null> => {
+    const dest = path.join(workspaceRoot, folderName)
+    try {
+      // Without its own `.git`, git would answer for a repo further up
+      await fs.access(path.join(dest, '.git'))
+      const { stdout } = await execFileAsync('git', ['-C', dest, 'remote', 'get-url', 'origin'], { timeout: 10_000 })
+      const remote = parseRemoteUrl(stdout)
+      return remote && { folderName, canonicalKey: `${remote.host}/${remote.owner}/${remote.repo}`.toLowerCase() }
+    } catch {
+      return null
+    }
+  })
+  return folders.filter((f) => f !== null)
 }
 
 function buildGitAuthArgs(repoUrl: string, tokenEnv?: string): string[] {
@@ -277,7 +332,7 @@ export async function syncWorkspaceMirror(): Promise<MirrorSyncSummary> {
     await assertSafeMirrorRoot(workspaceRoot)
 
     const accounts = (await loadAccounts()).filter((a) => a.enabled)
-    const hidden = await getHiddenRepoKeys()
+    const hidden = await getHiddenRepos()
     const syncedAccounts: Array<{ tokenEnv?: string; repos: MirrorCandidateRepo[] }> = []
 
     for (const acc of accounts) {
@@ -285,12 +340,11 @@ export async function syncWorkspaceMirror(): Promise<MirrorSyncSummary> {
       syncedAccounts.push({ tokenEnv: acc.tokenEnv, repos: synced.repos })
     }
 
-    const targets = selectMirrorTargets(syncedAccounts, hidden)
+    const targets = selectMirrorTargets(syncedAccounts, hidden, await listMirrorFolders(workspaceRoot))
 
     let cloned = 0
     let updated = 0
     let failed = 0
-    const CONCURRENCY = 6
 
     for (let i = 0; i < targets.length; i += CONCURRENCY) {
       const batch = targets.slice(i, i + CONCURRENCY)
