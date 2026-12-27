@@ -1579,11 +1579,12 @@ function GitRepoWorkbench({
                           <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px]">
                             <button
                               type="button"
+                              disabled={busyAction}
                               onClick={() => {
                                 setConfirmStashAction(null)
                                 applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'pop' })
                               }}
-                              className="font-semibold text-amber-200 hover:underline"
+                              className="font-semibold text-amber-200 hover:underline disabled:opacity-50"
                             >
                               Confirm Pop
                             </button>
@@ -1609,11 +1610,12 @@ function GitRepoWorkbench({
                           <span className="ml-auto inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px]">
                             <button
                               type="button"
+                              disabled={busyAction}
                               onClick={() => {
                                 setConfirmStashAction(null)
                                 applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'drop' })
                               }}
-                              className="font-semibold text-rose-200 hover:underline"
+                              className="font-semibold text-rose-200 hover:underline disabled:opacity-50"
                             >
                               Drop?
                             </button>

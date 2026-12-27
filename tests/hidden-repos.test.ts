@@ -6,8 +6,9 @@ import path from 'node:path'
 import { saveAccounts } from '../src/server/accounts'
 import { collectDashboardSnapshot, readCachedDashboardSnapshot } from '../src/server/collector'
 import { hiddenRepoRef, hidesRepo } from '../src/lib/hidden-repos'
-import { setReposHidden } from '../src/server/hidden-repos'
+import { getHiddenRepoKeys, setReposHidden } from '../src/server/hidden-repos'
 import { handleMcpJsonRpc } from '../src/server/mcp-server'
+import { invalidateRepoPathIndex } from '../src/server/workspaces'
 
 const KEYS = ['REPODECK_CACHE_DIR', 'REPODECK_ROOT']
 const origFetch = globalThis.fetch
@@ -86,6 +87,9 @@ test('of two repos with the same name on two hosts, the hidden one stays hidden 
   const moved = await collectDashboardSnapshot({ force: true })
   expect(hosts(moved)).toEqual(['acme/old codeberg.org false', 'github.com/acme/old github.com true'])
 
+  invalidateRepoPathIndex()
+  expect(await getHiddenRepoKeys()).toEqual(new Set(['github.com/acme/old']))
+
   const now = moved.repos.find((r) => r.host === 'github.com' && r.name === 'old')!
   expect(await setReposHidden([hiddenRepoRef(now)], false)).toEqual([])
 })
@@ -95,6 +99,11 @@ test('entries from before the full name was stored keep working', async () => {
   const old = (await collectDashboardSnapshot({ force: true })).repos.find((r) => r.key === 'acme/old')!
   expect(old.isHidden).toBe(true)
   expect(await setReposHidden([hiddenRepoRef(old)], false)).toEqual(['codeberg.org/acme/x'])
+})
+
+test('a name shows a repo again, however it is written', async () => {
+  await setReposHidden([{ key: 'acme/old', repo: 'github.com/acme/old' }, 'Acme/App'], true)
+  expect(await setReposHidden(['github.com/acme/old', 'acme/app'], false)).toEqual([])
 })
 
 test('a repo that was renamed on the forge stays hidden', () => {

@@ -121,12 +121,18 @@ export async function getEnabledWorkspaceRoots(): Promise<string[]> {
 }
 
 const REPO_PATH_INDEX_TTL_MS = 30_000
+export interface LocalRepoPath {
+  repoKey: string
+  /** `host/owner/repo` */
+  repo: string
+  path: string
+}
 interface RepoPathIndex {
   cacheKey: string
   expiresAt: number
   exactMap: Map<string, string>
   byShortName: Map<string, string[]>
-  repos: { repoKey: string; path: string }[]
+  repos: LocalRepoPath[]
 }
 let repoPathIndexCache: RepoPathIndex | null = null
 
@@ -149,9 +155,9 @@ async function getRepoPathIndex(): Promise<RepoPathIndex | null> {
     const ws = await scanWorkspace(roots, allowedHostOwners.size > 0 ? allowedHostOwners : null)
     const exactMap = new Map<string, string>()
     const byShortName = new Map<string, string[]>()
-    const repos: { repoKey: string; path: string }[] = []
+    const repos: LocalRepoPath[] = []
     for (const r of ws.repos) {
-      repos.push({ repoKey: r.repoKey, path: r.localPath })
+      repos.push({ repoKey: r.repoKey, repo: r.canonicalKey.toLowerCase(), path: r.localPath })
       exactMap.set(r.repoKey.toLowerCase(), r.localPath)
       exactMap.set(r.canonicalKey.toLowerCase(), r.localPath)
       for (const short of new Set([r.remoteRepoName.toLowerCase(), r.folderName.toLowerCase()])) {
@@ -167,7 +173,7 @@ async function getRepoPathIndex(): Promise<RepoPathIndex | null> {
 }
 
 /** The workspace's local repos with their folders. */
-export async function listLocalRepoPaths(): Promise<{ repoKey: string; path: string }[]> {
+export async function listLocalRepoPaths(): Promise<LocalRepoPath[]> {
   return (await getRepoPathIndex())?.repos ?? []
 }
 
