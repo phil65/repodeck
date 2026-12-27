@@ -5,7 +5,9 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { GitCommitGraph } from '../src/components/GitCommitGraph'
+import { GitWorkbench } from '../src/components/GitWorkbench'
 import {
   getInitialFieldValue,
   getMultiSelectOptions,
@@ -18,12 +20,14 @@ import { computeCommitGraphLayout } from '../src/lib/git-graph'
 import {
   GIT_COMMITS_PAGE_SIZE,
   gitActionErrorResult,
+  gitActionKey,
   hunkConfirmSignature,
   mergeGitRepoStatePages,
   resolveRerunErrorFeedback,
   resolveRerunFeedback,
 } from '../src/lib/git-workbench'
 import type { GitCommitNode, GitRepoState } from '../src/lib/git-types'
+import type { RepoRecord } from '../src/lib/types'
 import {
   applyGitStash,
   createGitStash,
@@ -335,6 +339,42 @@ describe('Git workbench pagination, armed confirmations & action error feedback 
     // Overlapping commits from concurrent pushes between pages are deduplicated
     const duped = mergeGitRepoStatePages([makePage(0, 2, true), makePage(1, 2, false)])!
     expect(duped.commits.map((c) => c.subject)).toEqual(['c0', 'c1', 'c2'])
+  })
+
+  test('a repo is busy while one of its actions runs, also after it was left and opened again (#44)', () => {
+    const client = new QueryClient()
+    const running = new Promise<never>(() => {})
+    void client
+      .getMutationCache()
+      .build(client, { mutationKey: gitActionKey('acme/alpha'), mutationFn: () => running })
+      .execute(undefined)
+
+    const fetchButton = (key: string) => {
+      const repo = {
+        key,
+        name: key,
+        owner: 'acme',
+        url: '',
+        defaultBranch: 'main',
+        local: null,
+      } as unknown as RepoRecord
+      const html = renderToStaticMarkup(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(GitWorkbench, {
+            localRepos: [repo],
+            selectedRepoKey: key,
+            onSelectRepoKey: () => {},
+            onOpenRepoInspector: () => {},
+          }),
+        ),
+      )
+      return html.match(/<button[^>]*>(?:(?!<\/button>).)*Fetch<\/button>/s)![0]
+    }
+    expect(fetchButton('acme/alpha')).toContain('disabled=""')
+    expect(fetchButton('acme/beta')).not.toContain('disabled=""')
+    client.clear()
   })
 
   test('GitCommitGraph does not label an unloaded or failed repo state as clean (#46)', () => {

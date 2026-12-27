@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Archive,
   ArrowDownToLine,
@@ -44,7 +44,7 @@ import {
   stageGitFilesFn,
   unstageGitFilesFn,
 } from '../functions/git'
-import { GIT_COMMITS_PAGE_SIZE, gitActionErrorResult, mergeGitRepoStatePages } from '../lib/git-workbench'
+import { GIT_COMMITS_PAGE_SIZE, gitActionErrorResult, gitActionKey, mergeGitRepoStatePages } from '../lib/git-workbench'
 import { needsLocalCheck } from '../lib/local-git'
 import { cn, formatRelativeTime } from '../lib/utils'
 import { GitCommitGraph } from './GitCommitGraph'
@@ -563,7 +563,9 @@ function GitRepoWorkbench({
     queryClient.invalidateQueries({ queryKey: ['dashboard-snapshot'] })
   }, [repoKey, queryClient])
 
+  const actionKey = gitActionKey(repoKey)
   const stageMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (paths: string[]) => stageGitFilesFn({ data: { repoKey, paths } }),
     onSuccess: (res) => {
       onRecordOutput(repoKey, res)
@@ -578,6 +580,7 @@ function GitRepoWorkbench({
   })
 
   const unstageMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (paths: string[]) => unstageGitFilesFn({ data: { repoKey, paths } }),
     onSuccess: (res) => {
       onRecordOutput(repoKey, res)
@@ -592,6 +595,7 @@ function GitRepoWorkbench({
   })
 
   const discardMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (file: GitChangedFile) =>
       discardGitFileFn({
         data: { repoKey, filePath: file.path, untracked: file.untracked },
@@ -609,6 +613,7 @@ function GitRepoWorkbench({
   })
 
   const hunkMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (vars: {
       hunk: GitDiffHunk
       action: 'stage' | 'unstage' | 'discard'
@@ -634,6 +639,7 @@ function GitRepoWorkbench({
   })
 
   const commitMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (vars: { message: string; amend: boolean }) =>
       commitGitChangesFn({
         data: { repoKey, message: vars.message, amend: vars.amend },
@@ -653,6 +659,7 @@ function GitRepoWorkbench({
   })
 
   const remoteOpMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (vars: { op: 'fetch' | 'pull' | 'push'; setUpstream?: boolean }) =>
       runGitRemoteOpFn({ data: { repoKey, ...vars } }),
     onSuccess: (res) => {
@@ -665,6 +672,7 @@ function GitRepoWorkbench({
   })
 
   const createStashMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (vars: { message?: string; includeUntracked?: boolean }) =>
       createGitStashFn({ data: { repoKey, ...vars } }),
     onSuccess: (res) => {
@@ -681,6 +689,7 @@ function GitRepoWorkbench({
   })
 
   const applyStashMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (vars: { stashRef: string; oid: string; action: 'apply' | 'pop' | 'drop' }) =>
       applyGitStashFn({ data: { repoKey, ...vars } }),
     onSuccess: (res, vars) => {
@@ -715,6 +724,7 @@ function GitRepoWorkbench({
   })
 
   const checkoutMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (vars: { branch: string; create?: boolean; startPoint?: string }) =>
       checkoutGitBranchFn({ data: { repoKey, ...vars } }),
     onSuccess: (res) => {
@@ -733,6 +743,7 @@ function GitRepoWorkbench({
   })
 
   const deleteBranchMutation = useMutation({
+    mutationKey: actionKey,
     mutationFn: (vars: { branch: string; force?: boolean }) => deleteGitBranchFn({ data: { repoKey, ...vars } }),
     onSuccess: (res) => {
       onRecordOutput(repoKey, res)
@@ -743,17 +754,8 @@ function GitRepoWorkbench({
     },
   })
 
-  const busyAction =
-    stageMutation.isPending ||
-    unstageMutation.isPending ||
-    discardMutation.isPending ||
-    hunkMutation.isPending ||
-    commitMutation.isPending ||
-    remoteOpMutation.isPending ||
-    checkoutMutation.isPending ||
-    deleteBranchMutation.isPending ||
-    createStashMutation.isPending ||
-    applyStashMutation.isPending
+  // Counted in the query client: an action goes on when its repo is left, and is still busy on coming back
+  const busyAction = useIsMutating({ mutationKey: actionKey }) > 0
 
   // SmartGit-style keyboard shortcuts (ignored when typing inside inputs/textareas/selects)
   useEffect(() => {
@@ -1179,7 +1181,7 @@ function GitRepoWorkbench({
                 value={commitMsg}
                 onChange={(e) => setCommitMsg(e.target.value)}
                 onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && commitMsg.trim()) {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && commitMsg.trim() && !busyAction) {
                     e.preventDefault()
                     commitMutation.mutate({ message: commitMsg, amend: amendMode })
                   }
@@ -1191,9 +1193,7 @@ function GitRepoWorkbench({
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="submit"
-                disabled={
-                  commitMutation.isPending || !commitMsg.trim() || (!amendMode && (repoState?.stagedCount ?? 0) === 0)
-                }
+                disabled={busyAction || !commitMsg.trim() || (!amendMode && (repoState?.stagedCount ?? 0) === 0)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold text-emerald-100 ring-1 ring-emerald-400/40 hover:bg-emerald-500/35 disabled:opacity-40"
               >
                 {commitMutation.isPending ? (
@@ -1365,7 +1365,7 @@ function GitRepoWorkbench({
               />
               <button
                 type="submit"
-                disabled={checkoutMutation.isPending || !newBranchName.trim()}
+                disabled={busyAction || !newBranchName.trim()}
                 className="inline-flex shrink-0 items-center gap-1 rounded bg-sky-500/20 px-2 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/30 disabled:opacity-40"
               >
                 <Plus className="h-3 w-3" />
@@ -1433,7 +1433,7 @@ function GitRepoWorkbench({
                               {!b.isCurrent && kind !== 'tag' && (
                                 <button
                                   type="button"
-                                  disabled={checkoutMutation.isPending}
+                                  disabled={busyAction}
                                   onClick={() => {
                                     if (kind === 'remote') {
                                       const localName = b.name.includes('/')
@@ -1456,7 +1456,7 @@ function GitRepoWorkbench({
                               {!b.isCurrent && kind === 'local' && (
                                 <button
                                   type="button"
-                                  disabled={deleteBranchMutation.isPending}
+                                  disabled={busyAction}
                                   onClick={() => deleteBranchMutation.mutate({ branch: b.name, force: false })}
                                   className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100"
                                   title="Delete merged local branch (-d)"
@@ -1514,7 +1514,7 @@ function GitRepoWorkbench({
                 />
                 <button
                   type="submit"
-                  disabled={createStashMutation.isPending || (repoState?.workingFiles.length ?? 0) === 0}
+                  disabled={busyAction || (repoState?.workingFiles.length ?? 0) === 0}
                   className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/20 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30 disabled:opacity-40"
                   title="Push current working tree changes onto the stash stack"
                 >
@@ -1565,7 +1565,7 @@ function GitRepoWorkbench({
                       <div className="mt-1.5 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          disabled={applyStashMutation.isPending}
+                          disabled={busyAction}
                           onClick={() => {
                             setConfirmStashAction(null)
                             applyStashMutation.mutate({ stashRef: st.ref, oid: st.oid, action: 'apply' })
@@ -1598,7 +1598,7 @@ function GitRepoWorkbench({
                         ) : (
                           <button
                             type="button"
-                            disabled={applyStashMutation.isPending}
+                            disabled={busyAction}
                             onClick={() => setConfirmStashAction({ oid: st.oid, action: 'pop' })}
                             className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10 disabled:opacity-50"
                           >
@@ -1628,7 +1628,7 @@ function GitRepoWorkbench({
                         ) : (
                           <button
                             type="button"
-                            disabled={applyStashMutation.isPending}
+                            disabled={busyAction}
                             onClick={() => setConfirmStashAction({ oid: st.oid, action: 'drop' })}
                             className="ml-auto rounded p-0.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-50"
                             title="Drop this stash permanently"

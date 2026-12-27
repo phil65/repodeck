@@ -26,6 +26,11 @@ export function mergeGitRepoStatePages(pages: GitRepoState[]): GitRepoState | un
   }
 }
 
+/** The mutation key of all actions that change a repo. */
+export function gitActionKey(repoKey: string): string[] {
+  return ['git-action', repoKey]
+}
+
 export function formatActionErrorMessage(error: unknown, fallback = 'Request failed'): string {
   const raw = error instanceof Error ? error.message : String(error)
   const trimmed = raw.trim()
