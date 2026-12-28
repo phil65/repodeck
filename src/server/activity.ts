@@ -111,6 +111,7 @@ interface RunList {
   complete: boolean
 }
 
+/** The fields that are read; GitHub sends 12 KB per run, most of it about the repo. */
 interface RawWorkflowRun {
   id: number
   name?: string | null
@@ -126,6 +127,25 @@ interface RawWorkflowRun {
   run_started_at?: string | null
 }
 
+function slimRun(run: RawWorkflowRun): RawWorkflowRun {
+  const { id, name, display_title, run_number, event, status, conclusion } = run
+  const { head_branch, html_url, created_at, updated_at, run_started_at } = run
+  return {
+    id,
+    name,
+    display_title,
+    run_number,
+    event,
+    status,
+    conclusion,
+    head_branch,
+    html_url,
+    created_at,
+    updated_at,
+    run_started_at,
+  }
+}
+
 /**
  * The last 7 days of a GitHub repo's workflow runs, newest first, up to `MAX_RUN_PAGES` pages.
  * Cached like the events feed, with the ETag of the first page: an unchanged list costs a 304.
@@ -135,7 +155,7 @@ async function fetchGithubWorkflowRuns(
   token: string | null,
   force: boolean,
 ): Promise<{ list: RunList | null; error: string | null }> {
-  const cacheKey = `github_runs_v2_${fullName.toLowerCase().replace(/[^a-z0-9._-]+/g, '_')}`
+  const cacheKey = `github_runs_v3_${fullName.toLowerCase().replace(/[^a-z0-9._-]+/g, '_')}`
   const cached = await readCache<RunList>(cacheKey, RUNS_TTL_MS)
   if (!force && cached?.isFresh) return { list: cached.data, error: null }
 
@@ -155,7 +175,7 @@ async function fetchGithubWorkflowRuns(
     if (res.status === 304) return null
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const body = (await res.json()) as { total_count?: number; workflow_runs?: RawWorkflowRun[] }
-    const runs = Array.isArray(body.workflow_runs) ? body.workflow_runs : []
+    const runs = Array.isArray(body.workflow_runs) ? body.workflow_runs.map(slimRun) : []
     return { runs, total: body.total_count ?? runs.length, etag: res.headers.get('etag') ?? undefined }
   }
 

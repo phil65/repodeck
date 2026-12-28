@@ -31,7 +31,7 @@ import {
   type RawDirectDep,
   type UncheckedDepEntry,
 } from './deps'
-import { runPool, scanWorkspace } from './workspace'
+import { NO_OPTIONAL_LOCKS, runPool, scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, isServerMirrorMode, resolveRepoLocalPath } from './workspaces'
 
 const execFileAsync = promisify(execFile)
@@ -43,7 +43,7 @@ export async function git(cwd: string, args: string[], timeout = 20_000): Promis
       cwd,
       timeout,
       maxBuffer: 32 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
+      env: { ...process.env, ...NO_OPTIONAL_LOCKS, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
     })
     return stdout.trimEnd()
   } catch (err) {

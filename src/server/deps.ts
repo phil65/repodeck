@@ -20,7 +20,7 @@ import {
 } from './blood'
 import { readCache, writeCache } from './cache'
 import { withSetupHint, withSetupRetry } from './setup-retry'
-import { scanWorkspace } from './workspace'
+import { NO_OPTIONAL_LOCKS, scanWorkspace } from './workspace'
 import { getEnabledWorkspaceRoots, resolveRepoLocalPath } from './workspaces'
 
 const execFileAsync = promisify(execFile)
@@ -1522,6 +1522,7 @@ export async function updateDepsIn(repoPath: string, params: DepUpdateParams): P
     const { stdout } = await execFileAsync('git', ['status', '--porcelain'], {
       cwd: repoPath,
       timeout: 5_000,
+      env: { ...process.env, ...NO_OPTIONAL_LOCKS },
     })
     changedFiles = stdout
       .split('\n')

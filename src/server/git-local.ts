@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { countUnpushedCommits, runPool } from './workspace'
+import { countUnpushedCommits, NO_OPTIONAL_LOCKS, runPool } from './workspace'
 import { isServerMirrorMode, resolveRepoLocalPath } from './workspaces'
 import type {
   GitActionResult,
@@ -88,6 +88,7 @@ async function runGit(
       maxBuffer: MAX_BUFFER,
       env: {
         ...process.env,
+        ...NO_OPTIONAL_LOCKS,
         GIT_TERMINAL_PROMPT: '0',
         LC_ALL: 'C',
       },

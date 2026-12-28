@@ -8,6 +8,12 @@ import type { LocalGitInfo, TechTag } from '../lib/types'
 
 const execFileAsync = promisify(execFile)
 
+/**
+ * Without it `git status` also saves the refreshed index, and its lock makes a commit fail that an
+ * agent or the user starts at that moment. Commands that have to write still lock.
+ */
+export const NO_OPTIONAL_LOCKS = { GIT_OPTIONAL_LOCKS: '0' }
+
 type ManifestKind = 'pyproject' | 'cargo' | 'package.json' | 'blood'
 
 export interface LocalRepoScan {
@@ -100,7 +106,7 @@ async function readGitStatus(cwd: string): Promise<{ output: string } | { error:
     const { stdout } = await execFileAsync('git', ['-C', cwd, 'status', '--porcelain=v1', '-b'], {
       timeout: 20_000,
       maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, LC_ALL: 'C' },
+      env: { ...process.env, ...NO_OPTIONAL_LOCKS, LC_ALL: 'C' },
     })
     return { output: stdout }
   } catch (err) {

@@ -270,11 +270,17 @@ interface TemplateTag {
 }
 
 /** The newest released version among the tags of a template, which is what `copier update` goes to. */
-async function getLatestTemplateTag(template: string, localClone: string | null): Promise<TemplateTag> {
+async function getLatestTemplateTag(
+  template: string,
+  localClone: string | null,
+  requests: GithubRequests,
+): Promise<TemplateTag> {
   let failure: string | null = null
-  const tags = await githubRestEtag<Array<{ name: string }>>(
-    `/repos/${template}/tags?per_page=100`,
-    `watch_gh_tags_${template}`,
+  const tags = await githubRestEtag(
+    requests,
+    `/repos/${template}/tags?per_page=${PER_PAGE}&page=1`,
+    `watch_gh_tags_v2_${template}`,
+    slimTags,
     (reason) => {
       failure = reason
     },
@@ -345,12 +351,33 @@ async function checkCopierTemplate(
   )
 }
 
-/** On failure, falls back to the cached answer (or null) and reports why through `onFailure`. */
+interface GithubAnswer {
+  data: unknown
+  failure: string | null
+}
+/** The requests of one snapshot by cache key: several repos often watch the same upstream. */
+type GithubRequests = Map<string, Promise<GithubAnswer>>
+
+/**
+ * On failure, falls back to the cached answer (or null) and reports why through `onFailure`.
+ * Only what `slim` keeps is cached: 100 releases with their notes and assets can be over 30 MB.
+ * Another `slim` for a cache key needs another key, a 304 keeps the old file.
+ */
 async function githubRestEtag<T>(
+  requests: GithubRequests,
   endpoint: string,
   cacheKey: string,
+  slim: (raw: T) => T,
   onFailure?: (reason: string) => void,
 ): Promise<T | null> {
+  const request = requests.get(cacheKey) ?? requestGithub(endpoint, cacheKey, slim)
+  requests.set(cacheKey, request)
+  const { data, failure } = await request
+  if (failure !== null) onFailure?.(failure)
+  return data as T | null
+}
+
+async function requestGithub<T>(endpoint: string, cacheKey: string, slim: (raw: T) => T): Promise<GithubAnswer> {
   const cached = await readCache<T>(cacheKey)
   try {
     const token = await getGithubToken()
@@ -365,16 +392,65 @@ async function githubRestEtag<T>(
       headers,
       signal: AbortSignal.timeout(12_000),
     })
-    if (res.status === 304 && cached) return cached.data
+    if (res.status === 304 && cached) return { data: cached.data, failure: null }
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = (await res.json()) as T
+    const data = slim((await res.json()) as T)
     await writeCache(cacheKey, data, res.headers.get('etag') ?? undefined)
-    return data
+    return { data, failure: null }
   } catch (err) {
-    onFailure?.(err instanceof Error ? err.message : String(err))
-    return cached?.data ?? null
+    return { data: cached?.data ?? null, failure: err instanceof Error ? err.message : String(err) }
   }
 }
+
+interface GithubTag {
+  name: string
+}
+const slimTags = (tags: GithubTag[]): GithubTag[] => tags.map(({ name }) => ({ name }))
+
+interface GithubRelease {
+  tag_name: string
+  prerelease: boolean
+  draft: boolean
+  html_url: string
+}
+const slimReleases = (releases: GithubRelease[]): GithubRelease[] =>
+  releases.map(({ tag_name, prerelease, draft, html_url }) => ({ tag_name, prerelease, draft, html_url }))
+
+/** How many commits a drifted `github-commits` watcher lists */
+const LISTED_COMMITS = 6
+
+interface GithubCompare {
+  ahead_by?: number
+  html_url?: string
+  commits?: Array<{ sha: string; commit?: { message?: string } }>
+  files?: Array<{ filename: string; status?: string; previous_filename?: string }>
+}
+const slimCompare = ({ ahead_by, html_url, commits, files }: GithubCompare): GithubCompare => ({
+  ahead_by,
+  html_url,
+  commits: commits?.slice(-LISTED_COMMITS).map(({ sha, commit }) => ({
+    sha,
+    commit: { message: commit?.message?.split('\n')[0] },
+  })),
+  files: files?.map(({ filename, status, previous_filename }) => ({ filename, status, previous_filename })),
+})
+
+interface GithubPull {
+  state: string
+  merged: boolean
+  title: string
+  html_url: string
+  commits: number
+  head?: { sha?: string }
+}
+const slimPull = ({ state, merged, title, html_url, commits, head }: GithubPull): GithubPull => ({
+  state,
+  merged,
+  title,
+  html_url,
+  commits,
+  head: { sha: head?.sha },
+})
 
 /** A pin may leave out the watcher's tag prefix (`2.0.0` for `v2.0.0`). */
 function withPrefix(pinned: string | null, prefix: string | undefined): string | null {
@@ -397,26 +473,34 @@ function comparePinWithTags(pinned: string, tags: string[], prefix = ''): { late
   return newer ? { latest: newer, order: -1 } : { latest: tags[0]!, order }
 }
 
-const MAX_PAGES = 5
+const MAX_ENTRIES = 500
+const PER_PAGE = 100
+/** GitHub needs over 12 s for 100 releases with many assets (openai/codex: 40 MB), and often gives up. */
+const RELEASES_PER_PAGE = 50
 
-/** The matching entries of the first page of a GitHub list that has any; reads up to `MAX_PAGES` pages. */
+/** The matching entries of the first page of a GitHub list that has any; reads up to `MAX_ENTRIES`. */
 async function findInGithubList<T>(
+  requests: GithubRequests,
   endpoint: string,
   cacheKey: string,
+  slim: (raw: T[]) => T[],
   onFailure: (reason: string) => void,
   matches: (entry: T) => boolean,
+  perPage = PER_PAGE,
 ): Promise<{ found: T[]; read: number; complete: boolean } | null> {
   let read = 0
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const list = await githubRestEtag<T[]>(
-      `${endpoint}?per_page=100&page=${page}`,
+  for (let page = 1; page <= MAX_ENTRIES / perPage; page++) {
+    const list = await githubRestEtag(
+      requests,
+      `${endpoint}?per_page=${perPage}&page=${page}`,
       page === 1 ? cacheKey : `${cacheKey}_p${page}`,
+      slim,
       onFailure,
     )
     if (!list) return null
     read += list.length
     const found = list.filter(matches)
-    if (found.length > 0 || list.length < 100) return { found, read, complete: true }
+    if (found.length > 0 || list.length < perPage) return { found, read, complete: true }
   }
   return { found: [], read, complete: false }
 }
@@ -513,9 +597,10 @@ async function checkWatchItem(
   repo: LocalRepoScan,
   item: WatchItem,
   linkedTaskIds: string[],
+  requests: GithubRequests,
 ): Promise<WatchCheckResult> {
   let failure: string | null = null
-  const result = await runWatchCheck(repo, item, linkedTaskIds, (reason) => {
+  const result = await runWatchCheck(repo, item, linkedTaskIds, requests, (reason) => {
     failure = reason
   })
   return withGithubFailure(result, failure)
@@ -546,6 +631,7 @@ async function runWatchCheck(
   repo: LocalRepoScan,
   item: WatchItem,
   linkedTaskIds: string[],
+  requests: GithubRequests,
   onGithubFailure: (reason: string) => void,
 ): Promise<WatchCheckResult> {
   const id = `${repo.repoKey}::${item.name}`
@@ -576,16 +662,19 @@ async function runWatchCheck(
   switch (item.type) {
     case 'github-release': {
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/releases`
-      const search = await findInGithubList<{
-        tag_name: string
-        prerelease: boolean
-        draft: boolean
-        html_url: string
-      }>(`/repos/${item.repo}/releases`, `watch_gh_rel_${item.repo}`, onGithubFailure, (r) => {
-        if (r.draft) return false
-        if (!item.include_prereleases && r.prerelease) return false
-        return !item.prefix || r.tag_name.startsWith(item.prefix)
-      })
+      const search = await findInGithubList(
+        requests,
+        `/repos/${item.repo}/releases`,
+        `watch_gh_rel_v2_${item.repo}`,
+        slimReleases,
+        onGithubFailure,
+        (r) => {
+          if (r.draft) return false
+          if (!item.include_prereleases && r.prerelease) return false
+          return !item.prefix || r.tag_name.startsWith(item.prefix)
+        },
+        RELEASES_PER_PAGE,
+      )
       if (!search) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch releases' }
       }
@@ -628,9 +717,11 @@ async function runWatchCheck(
 
     case 'github-tag': {
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/tags`
-      const search = await findInGithubList<{ name: string }>(
+      const search = await findInGithubList(
+        requests,
         `/repos/${item.repo}/tags`,
-        `watch_gh_tags_${item.repo}`,
+        `watch_gh_tags_v2_${item.repo}`,
+        slimTags,
         onGithubFailure,
         (t) => !item.prefix || t.name.startsWith(item.prefix),
       )
@@ -684,14 +775,11 @@ async function runWatchCheck(
           summary: 'No pinned commit configured',
         }
       }
-      const compare = await githubRestEtag<{
-        ahead_by?: number
-        html_url?: string
-        commits?: Array<{ sha: string; commit?: { message?: string } }>
-        files?: Array<{ filename: string; status?: string; previous_filename?: string }>
-      }>(
+      const compare = await githubRestEtag(
+        requests,
         `/repos/${item.repo}/compare/${encodeURIComponent(pinned)}...${encodeURIComponent(branch)}`,
-        `watch_gh_cmp_${item.repo}_${pinned.slice(0, 10)}_${branch}`,
+        `watch_gh_cmp_v2_${item.repo}_${pinned.slice(0, 10)}_${branch}`,
+        slimCompare,
         onGithubFailure,
       )
       if (!compare) {
@@ -742,22 +830,20 @@ async function runWatchCheck(
         latest: latestSha,
         summary: `${ahead} new commit(s) on ${branch}`,
         details: (compare.commits ?? [])
-          .slice(-6)
+          .slice(-LISTED_COMMITS)
           .reverse()
           .map((c) => `${c.sha.slice(0, 7)} ${(c.commit?.message ?? '').split('\n')[0]}`),
       }
     }
 
     case 'github-pr': {
-      const pr = await githubRestEtag<{
-        state: string
-        merged: boolean
-        title: string
-        html_url: string
-        commits: number
-        updated_at: string
-        head?: { sha?: string }
-      }>(`/repos/${item.repo}/pulls/${item.number}`, `watch_gh_pr_${item.repo}_${item.number}`, onGithubFailure)
+      const pr = await githubRestEtag(
+        requests,
+        `/repos/${item.repo}/pulls/${item.number}`,
+        `watch_gh_pr_v2_${item.repo}_${item.number}`,
+        slimPull,
+        onGithubFailure,
+      )
       const upstreamUrl = item.url ?? `https://github.com/${item.repo}/pull/${item.number}`
       if (!pr) {
         return { ...base, upstreamUrl, status: 'error', latest: null, summary: 'Failed to fetch PR' }
@@ -1000,11 +1086,12 @@ async function computeWatchersSnapshot(options?: {
   const ownerFilter = options?.githubOwner ? options.githubOwner : allowedHostOwners.size > 0 ? allowedHostOwners : null
   const [ws, taskRuns] = await Promise.all([scanWorkspace(workspaceRoots, ownerFilter), readTaskRuns()])
 
+  const requests: GithubRequests = new Map()
   const templateTags = new Map<string, Promise<TemplateTag>>()
   const latestTemplateTag = (template: string): Promise<TemplateTag> => {
     const key = template.toLowerCase()
     const clone = ws.repos.find((r) => r.host === 'github.com' && r.remoteFullNameLower === key)
-    const known = templateTags.get(key) ?? getLatestTemplateTag(template, clone?.localPath ?? null)
+    const known = templateTags.get(key) ?? getLatestTemplateTag(template, clone?.localPath ?? null, requests)
     templateTags.set(key, known)
     return known
   }
@@ -1087,7 +1174,7 @@ async function computeWatchersSnapshot(options?: {
 
   // Evaluate declared .repodeck.toml watchers concurrently (bounded pool of 6)
   const manifestResults = await runPool(manifestWork, 6, ({ repo, item, linkedTaskIds }) =>
-    checkWatchItem(repo, item, linkedTaskIds),
+    checkWatchItem(repo, item, linkedTaskIds, requests),
   )
   watchers.push(...manifestResults)
   watchers.push(
