@@ -32,6 +32,8 @@ touching the real cache, set `REPODECK_CACHE_DIR` to a temp folder.
   `budgets.ts`: provider balances, one entry per provider in `budget-providers.ts`);
   `forges.ts` talks to forges through `githarbor-rs`; `t3-*.ts` and `acp-*.ts` are the agent
   runners.
+  `agy-usage.ts` is a stopgap: it reads `agy -p /usage` because Antigravity's ACP server has no
+  `quota/status` yet. Delete it, its test and its call in `quota.ts` once agy reports quota over ACP.
 - `src/server/bump.ts` runs dependency bumps (update, commit, push, patch release) as jobs in worktrees
   at `origin/<main>`; `bump-info.ts` reads what a bump starts from (on the remote, not the checkout);
   `lib/bump.ts` has the rules (what blocks a release, what needs a tick). Never let the MCP tools

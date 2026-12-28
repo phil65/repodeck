@@ -19,6 +19,7 @@ import {
   type RunnerQuotaSnapshot,
 } from '../lib/quota-types'
 import { isStdioRunnersAllowed } from './acp-registry'
+import { isAgyRunner, readAgyUsage } from './agy-usage'
 import { getCacheDir, getWorkspaceRoot } from './config'
 import { atomicWriteJson, withFileLock } from './json-store'
 import {
@@ -253,14 +254,21 @@ export async function probeAcpRunnerQuota(runner: StoredAcpRunner): Promise<Runn
     const agentVersion = init.info?.version ?? null
 
     if (!client.supportsQuota) {
+      // A stopgap for agy, which has no ACP quota yet (agy-usage.ts): goes when that file goes.
+      // Its ACP server is closed first: two agy processes at once sometimes print no usage.
+      let pools: QuotaPool[] = []
+      if (isAgyRunner(runner)) {
+        client.dispose()
+        pools = await readAgyUsage(runner, runner.defaultCwd || getWorkspaceRoot())
+      }
       return {
         runnerId: runner.id,
         runnerLabel: runner.label,
         transport: runner.transport,
-        status: 'unsupported',
+        status: pools.length > 0 ? 'ok' : 'unsupported',
         agentName,
         agentVersion,
-        pools: [],
+        pools,
         checkedAt,
         error: null,
       }
