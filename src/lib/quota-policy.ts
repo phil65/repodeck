@@ -344,6 +344,25 @@ export function evaluateQuotaPolicy(
     }
   }
 
+  // More used than the line to the weekly target allows by now: that is not "on pace", though nothing is blocked yet.
+  const aheadPct =
+    policy.mode === 'pacing' && longWindow && expectedLongPct !== null ? longWindow.usedPercent - expectedLongPct : 0
+  if (longWindow && aheadPct >= policy.minSurplusPct) {
+    return {
+      runnerId: snapshot.runnerId,
+      runnerLabel: snapshot.runnerLabel,
+      state: 'ahead_of_pace',
+      shortWindow,
+      longWindow,
+      expectedLongPct,
+      surplusPct,
+      shortHeadroomPct,
+      remainingShortWindows,
+      recommendedRuns: 0,
+      summary: `Ahead of pace (${longWindow.usedPercent}% used vs ${expectedLongPct}% ideal pace) — no surplus to burn, the weekly target of ${policy.targetWeeklyPct}% comes early at this rate.`,
+    }
+  }
+
   const paceNote =
     policy.mode === 'end-of-window' && longWindow?.hoursToReset != null
       ? `Waiting for last ${policy.endWindowHours}h before reset (${formatDurationCompact(longWindow.hoursToReset)} left).`

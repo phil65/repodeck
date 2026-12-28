@@ -67,6 +67,11 @@ const VERDICT_META: Record<QuotaVerdictState, { label: string; badgeClass: strin
     badgeClass: 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/25',
     borderClass: 'border-white/8',
   },
+  ahead_of_pace: {
+    label: 'Ahead of Pace',
+    badgeClass: 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/30',
+    borderClass: 'border-white/8',
+  },
   blocked_short_window: {
     label: '5h Cap Holding',
     badgeClass: 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/30',

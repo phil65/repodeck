@@ -106,6 +106,7 @@ export type QuotaVerdictState =
   | 'blocked_weekly_cap'
   | 'surplus_ready'
   | 'on_pace'
+  | 'ahead_of_pace'
 
 export interface QuotaVerdict {
   runnerId: string

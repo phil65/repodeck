@@ -123,6 +123,25 @@ describe('ACP v2 quota policy math', () => {
     expect(verdict.summary).toContain('extra usage')
   })
 
+  test('far more used than the pace allows is ahead of pace, not on pace', () => {
+    // 74 % used with 131 of 168 hours left: the line to the 85 % target stands at about 19 %
+    const ahead = evaluateQuotaPolicy(
+      claudeSnapshot({ fiveHourPct: 10, sevenDayPct: 74, sevenDayResetHours: 131 }),
+      DEFAULT_QUOTA_POLICY,
+      NOW,
+    )
+    expect(ahead.state).toBe('ahead_of_pace')
+    expect(ahead.recommendedRuns).toBe(0)
+    expect(ahead.summary).toContain('Ahead of pace (74% used')
+    // A little over the line is still on pace
+    const near = evaluateQuotaPolicy(
+      claudeSnapshot({ fiveHourPct: 10, sevenDayPct: 25, sevenDayResetHours: 131 }),
+      DEFAULT_QUOTA_POLICY,
+      NOW,
+    )
+    expect(near.state).toBe('on_pace')
+  })
+
   test('end-of-window mode stays on_pace until within endWindowHours of reset', () => {
     const policy = { ...DEFAULT_QUOTA_POLICY, mode: 'end-of-window' as const, endWindowHours: 24 }
     const earlySnap = claudeSnapshot({
