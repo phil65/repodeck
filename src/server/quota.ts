@@ -31,6 +31,8 @@ import {
 import { probeT3RunnerQuotas } from './t3-native'
 
 const PROBE_TIMEOUT_MS = 10_000
+/** An adapter started through npx on a busy machine takes 3 to 10 s until it answers. */
+const START_TIMEOUT_MS = 30_000
 const HISTORY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const HISTORY_MAX_POINTS = 1000
 const HISTORY_MIN_GAP_MS = 10 * 60 * 1000
@@ -246,7 +248,7 @@ export async function probeAcpRunnerQuota(runner: StoredAcpRunner): Promise<Runn
   })
 
   try {
-    const init = await withTimeout(client.initialize(), PROBE_TIMEOUT_MS, 'ACP initialize')
+    const init = await withTimeout(client.initialize(), START_TIMEOUT_MS, 'ACP initialize')
     const agentName = init.info?.name ?? null
     const agentVersion = init.info?.version ?? null
 
