@@ -40,6 +40,8 @@ Any `[[watch]]` item can resolve its current local pin via **one** of:
 | `pin_json` | `path/to/file.json#a.b.c` | `pin_json = "package.json#version"` |
 | `pin_regex` | `{ file = "...", pattern = "..." }` (capture group 1) | `pin_regex = { file = "src/pkg/__init__.py", pattern = '__cli_version__ = "([^"]+)"' }` |
 
+Read the pin from the code or a lock file where it has the version; `pin` is for what stands nowhere else, such as the last reviewed commit. A `## Specs` table in `AGENTS.md` then names the place instead of repeating the version.
+
 ---
 
 ## Watcher Types (`[[watch]]`)
