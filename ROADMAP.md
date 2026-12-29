@@ -79,6 +79,13 @@ Run 2–3 real upstream syncs end-to-end from RepoDeck (e.g. `codexed` or `aclie
 3. **Loopback auto-detection:** detect local T3 (`127.0.0.1:3773`) or `acp-web bridge` (`127.0.0.1:4174`) in the Runners modal to reduce setup friction.
 4. **Live status pills on watcher rows:** show when a drifted watcher already has an active or completed agent run so you don't accidentally dispatch it twice.
 
+### Ready to release (idea, 2026-12-29)
+"Which repos need a release?" takes git by hand today, though `repodeck_overview` with `attention: "unreleased"` gives most of it. What is missing:
+1. **Code or docs:** count unreleased commits by their Conventional Commits type (`3 code, 5 docs`). On 2026-12-29 the filter named 37 repos, several with a single docs commit.
+2. **Tags, not only GitHub releases:** demoreel has the tag `v1.3.0`, the overview says `v1.0.0` and 72 commits. A repo with two release lines (contexter: `v*` and `desktop-v*`) needs a pattern for its tags.
+3. **A version raised but never published:** the manifest's version is above the last tag (exxec, shlens, oxmodel, mkconvert that day).
+4. **Filter "ready to release":** code changes and green CI; and `pushedAt` in the overview, for "touched today".
+
 ### Phase 2 — Multi-Stage Blueprints (OFS-Inspired)
 Once single-agent dispatch feels solid, layer workspace-level blueprints (`factory.yaml` + `workers/*.md` + `stages/*.md`) on top of the existing Runner abstraction:
 1. **Blueprint loader & schema:** read `factory.yaml` (OFS `blueprint` + `workers` + `gates`, plus deterministic `cmd` stage type).
