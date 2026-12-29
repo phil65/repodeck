@@ -271,6 +271,14 @@ export const evalJudgeSchema = z.strictObject({
 /** What adaptive repeats can watch: the pass rate and the metrics of `eval-metrics.ts`. */
 const WATCH_KEYS = ['passes', ...EVAL_METRICS.map((m) => m.key)] as ['passes', ...EvalMetricKey[]]
 
+/** `agents.yaml` beside the experiments: agents they name instead of describing each again. */
+export const evalAgentsFileSchema = z.strictObject({
+  agents: z.record(id, evalAgentSchema).describe('Agents by the id their runs are filed under'),
+})
+
+const evalVariantSchema = z.strictObject({ variant_id: id, agent: evalAgentSchema })
+
+/** An experiment as its file has it; `readExperiment` (server) puts the named agents in. */
 export const evalExperimentSchema = z
   .strictObject({
     experiment_id: id,
@@ -301,9 +309,12 @@ export const evalExperimentSchema = z
       .describe('The verdicts adaptive repeats wait for: "passes" (the pass rate) and metric names'),
     servers: z.array(evalServerSchema).min(1),
     variants: z
-      .array(z.strictObject({ variant_id: id, agent: evalAgentSchema }))
+      .array(z.union([id, evalVariantSchema]))
       .min(1)
-      .describe('The agents to compare'),
+      .optional()
+      .describe(
+        'The agents to compare: ids from agents.yaml beside this file, or described here. Without it: all of agents.yaml',
+      ),
     judge: evalJudgeSchema
       .optional()
       .describe("An LLM judge that ranks runs of the same task by the task's judge.rubric (`eval judge`)"),
@@ -311,7 +322,7 @@ export const evalExperimentSchema = z
   .superRefine((exp, ctx) => {
     for (const [key, ids] of [
       ['servers', exp.servers.map((s) => s.id)],
-      ['variants', exp.variants.map((v) => v.variant_id)],
+      ['variants', (exp.variants ?? []).map((v) => (typeof v === 'string' ? v : v.variant_id))],
     ] as const) {
       const twice = ids.find((value, i) => ids.indexOf(value) !== i)
       if (twice) ctx.addIssue({ code: 'custom', path: [key], message: `"${twice}" is there twice` })
@@ -600,7 +611,8 @@ export type EvalDigestDelegation = z.infer<typeof digestDelegationSchema>
 export type EvalServer = z.infer<typeof evalServerSchema>
 export type EvalOverrides = z.infer<typeof evalOverridesSchema>
 export type EvalAgent = z.infer<typeof evalAgentSchema>
-export type EvalExperiment = z.infer<typeof evalExperimentSchema>
+export type EvalVariant = z.infer<typeof evalVariantSchema>
+export type EvalExperiment = Omit<z.infer<typeof evalExperimentSchema>, 'variants'> & { variants: EvalVariant[] }
 export type EvalCheck = z.infer<typeof evalCheckSchema>
 export type EvalRun = z.infer<typeof evalRunSchema>
 export type EvalUsage = z.infer<typeof usageSchema>

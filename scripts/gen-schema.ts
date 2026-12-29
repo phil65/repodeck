@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import {
+  evalAgentsFileSchema,
   evalDigestSchema,
   evalExperimentSchema,
   evalOverridesSchema,
@@ -33,6 +34,13 @@ const SCHEMAS = [
     title: 'MCP server eval: experiment',
     description: 'Which server versions and agents do which tasks, and how often.',
     schema: evalExperimentSchema,
+    io: 'input',
+  },
+  {
+    file: 'eval-agents.schema.json',
+    title: 'MCP server eval: agents (agents.yaml)',
+    description: 'Agents that the experiments in the same folder share, by id.',
+    schema: evalAgentsFileSchema,
     io: 'input',
   },
   {

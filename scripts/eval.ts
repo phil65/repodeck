@@ -2,7 +2,7 @@
 /**
  * Evals for MCP servers (docs/evals.md).
  *
- *   bun run eval run <experiment.yaml> [--dry-run] [--regrade]
+ *   bun run eval run <experiment.yaml> [--agent <ids>] [--task <ids>] [--dry-run] [--regrade]
  *   bun run eval report <experiment.yaml>
  *   bun run eval compact <experiment.yaml> [--dry-run] [--older-than <days>]
  *   bun run eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run]
@@ -10,7 +10,8 @@
  *   bun run eval sync [experiment.yaml...] [--dry-run] [--digests-only] [--to <host:path>]
  *
  * `run` does what is missing: finished runs stay, broken ones are done again, and runs whose check
- * changed are graded again without the agent. `run` and `report` compact runs older than
+ * changed are graded again without the agent. `--agent` and `--task` (ids, with commas) do only those.
+ * `run` and `report` compact runs older than
  * `REPODECK_EVAL_KEEP_DAYS` (14, 0: never): only their digest stays (and `artifacts/`).
  * `artifacts` runs the tasks' post_run commands for graded runs that have none yet (`--force`: again).
  * `judge` has the experiment's judge rank graded runs of each task, blind and a few at a time, by
@@ -49,7 +50,7 @@ import {
 } from '../src/lib/eval-stats'
 import { keepDays } from '../src/server/evals/digest'
 import { acquireExperimentLock } from '../src/server/evals/lock'
-import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment } from '../src/server/evals/plan'
+import { type EvalPlan, maxRepeats, type PlannedRun, planExperiment, selectRuns } from '../src/server/evals/plan'
 import { fitScores, judgePlan, judgeSetup, type JudgeTaskPlan, runJudging } from '../src/server/evals/judge'
 import { describeArtifacts, makeArtifacts } from '../src/server/evals/post-run'
 import { syncExperiments, syncTarget } from '../src/server/evals/sync'
@@ -67,7 +68,7 @@ import {
 } from '../src/server/evals/run'
 
 const USAGE =
-  'usage: eval run <experiment.yaml> [--dry-run] [--regrade] [--sync] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run] | eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run] [--sync] | eval sync [experiment.yaml...] [--dry-run] [--digests-only] [--to <host:path>]'
+  'usage: eval run <experiment.yaml> [--agent <id,id>] [--task <id,id>] [--dry-run] [--regrade] [--sync] | eval report <experiment.yaml> | eval compact <experiment.yaml> [--dry-run] [--older-than <days>] | eval artifacts <experiment.yaml> [--task <id>] [--force] [--dry-run] | eval judge <experiment.yaml> [--task <id>] [--batch N] [--rounds N] [--force] [--dry-run] [--sync] | eval sync [experiment.yaml...] [--dry-run] [--digests-only] [--to <host:path>]'
 
 const label = (r: PlannedRun) => `${r.task.task.task_id}  ${r.server.id}  ${r.variantId}  #${r.repeat}`
 const cost = (usd: number | null) => (usd === null ? 'cost unknown' : `$${usd.toFixed(3)}`)
@@ -486,6 +487,7 @@ async function main() {
       regrade: { type: 'boolean' },
       'older-than': { type: 'string' },
       task: { type: 'string' },
+      agent: { type: 'string' },
       force: { type: 'boolean' },
       batch: { type: 'string' },
       rounds: { type: 'string' },
@@ -503,6 +505,7 @@ async function main() {
     })
   }
   if (!file || !['run', 'report', 'compact', 'artifacts', 'judge'].includes(command)) throw new Error(USAGE)
+  if (values.agent !== undefined && command !== 'run') throw new Error('--agent is for run')
   if (command === 'judge') {
     const int = (name: string, raw: string | undefined, min: number, max: number) => {
       if (raw === undefined) return undefined
@@ -539,7 +542,12 @@ async function main() {
     return report(file)
   }
 
-  const plan = await planExperiment(file)
+  const ids = (raw: string | undefined) =>
+    raw
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  const plan = selectRuns(await planExperiment(file), { agents: ids(values.agent), tasks: ids(values.task) })
   if (values['dry-run']) {
     const items = await readItems(plan)
     for (const item of experimentItems(plan, items)) {

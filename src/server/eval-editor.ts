@@ -8,7 +8,7 @@ import type { EvalAgentOptionsResult, EvalEditorData, EvalJobStatus, EvalServerT
 import { evalExperimentSchema, evalOverridesSchema, evalTaskSchema } from '../lib/eval-schema'
 import { probeStdioAcpConfigOptions } from './acp-stdio'
 import { readMcpServer } from './evals/mcp-probe'
-import { readYaml, resolveCommand } from './evals/plan'
+import { hashOf, readSharedAgents, readYaml, resolveCommand, resolveVariants } from './evals/plan'
 import { readRepoFile } from './agent-setup'
 import { experimentFiles } from './eval-results'
 import { getStoredRunner, listRunnerSummaries } from './runners'
@@ -138,7 +138,13 @@ export async function getEvalEditorData(repoKey: string, file: string | null): P
     listRunnerSummaries(),
   ])
   let experimentJson: string | null = null
-  if (file) experimentJson = JSON.stringify(parseYaml(await fs.readFile(await experimentPath(root, file), 'utf8')))
+  if (file) {
+    const raw = parseYaml(await fs.readFile(await experimentPath(root, file), 'utf8')) as Record<string, unknown>
+    // The form edits whole agents: those the file only names come from agents.yaml
+    const shared = await readSharedAgents(path.join(root, EVALS_DIR))
+    const variants = resolveVariants(raw.variants as Parameters<typeof resolveVariants>[0], shared)
+    experimentJson = JSON.stringify({ ...raw, variants })
+  }
   return {
     repoKey,
     tasks,
@@ -221,8 +227,12 @@ export async function saveEvalExperiment(
       await fs.writeFile(file, "# Texts that replace the server's own: see RepoDeck docs/evals.md\ntools: {}\n")
     }
   }
-  // The input as given, without the defaults the schema fills in
-  await fs.writeFile(target, stringify(draft, { lineWidth: 0 }))
+  // The input as given, without the defaults the schema fills in; an agent of agents.yaml stays a name
+  const shared = new Map((await readSharedAgents(path.dirname(target))).map((s) => [s.variant_id, hashOf(s.agent)]))
+  const variants = parsed.data.variants?.map((v, i) =>
+    typeof v !== 'string' && shared.get(v.variant_id) === hashOf(v.agent) ? v.variant_id : draft.variants?.[i],
+  )
+  await fs.writeFile(target, stringify({ ...draft, variants }, { lineWidth: 0 }))
   if (previous && previous !== target) await fs.rm(previous, { force: true })
   return { file }
 }

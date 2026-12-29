@@ -6,6 +6,7 @@ with only that server, checks the result with a script and compares versions, ag
 ```bash
 bun run eval run <experiment.yaml> --dry-run   # what would run
 bun run eval run <experiment.yaml>             # does what is missing
+bun run eval run <experiment.yaml> --agent haiku,codex --task sliding-lid   # only these (ids, with commas)
 bun run eval report <experiment.yaml>          # passed runs, medians and verdicts per agent and server
 bun run eval artifacts <experiment.yaml>       # post_run for finished runs without artifacts (no model runs)
 bun run eval judge <experiment.yaml> --dry-run # what the judge would compare (see Judge)
@@ -414,7 +415,19 @@ servers:
   - { id: "0.34.0", command: npx, args: [-y, formcad@0.34.0, mcp] }
 variants:
   - { variant_id: haiku, agent: { type: claude-code, model: haiku } }
-  - { variant_id: designer, agent: { type: acp, command: agentpool, args: [serve-acp, ./agents.yaml, --agent, designer] } }
+  - { variant_id: designer, agent: { type: acp, command: agentpool, args: [serve-acp, ./agentpool.yaml, --agent, designer] } }
+```
+
+Experiments that share their agents name them instead: `agents.yaml` in the same folder
+([schema](../schema/eval-agents.schema.json)) describes each once, and `variants: [haiku, designer]`
+takes them from there (described ones may stand beside names). Without `variants` an experiment has
+all of `agents.yaml`, so a new model is one line there, and `run --agent <id>` tries it alone. Runs
+are filed by the id and know the agent's settings, so moving an agent into the file keeps its runs.
+
+```yaml
+agents:
+  haiku: { type: claude-code, model: haiku }
+  designer: { type: acp, command: agentpool, args: [serve-acp, ./agentpool.yaml, --agent, designer] }
 ```
 
 `claude-code` needs `claude-agent-acp` on the `PATH` and uses the Claude login (never

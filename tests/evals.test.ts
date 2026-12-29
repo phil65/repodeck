@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { stringify } from 'yaml'
 import type { EvalRun } from '../src/lib/eval-schema'
-import { planExperiment } from '../src/server/evals/plan'
+import { planExperiment, selectRuns } from '../src/server/evals/plan'
 import {
   adaptiveDecisions,
   experimentItems,
@@ -390,6 +390,50 @@ test('the run hash of an experiment without overrides stays as it was', async ()
   )
   const plan = await planExperiment(file)
   expect(plan.runs.map((r) => r.runHash)).toEqual(['921cfd786ffbffaa', '0a3e2162d5461324'])
+})
+
+describe('agents.yaml beside the experiments', () => {
+  const agents = {
+    haiku: { type: 'claude-code', model: 'haiku' },
+    codex: { type: 'acp', command: 'codex-acp', model: 'gpt' },
+  }
+  const share = () => fs.writeFile(path.join(dir, 'agents.yaml'), stringify({ agents }))
+
+  test('named agents run as described ones do; without variants it is all of them', async () => {
+    await share()
+    await write({}, { variants: [{ variant_id: 'codex', agent: agents.codex }] })
+    const described = await planExperiment(file)
+    await write({}, { variants: ['codex'] })
+    const named = await planExperiment(file)
+    expect(named.runs).toEqual(described.runs)
+    await write({}, { variants: undefined })
+    const all = await planExperiment(file)
+    expect(all.runs.map((r) => r.variantId)).toEqual(['haiku', 'codex'])
+    expect(all.runs[1].runHash).toBe(described.runs[0].runHash)
+  })
+
+  test('an unknown name, or no agents at all, is said', async () => {
+    await write({}, { variants: undefined })
+    await expect(planExperiment(file)).rejects.toThrow('no variants')
+    await share()
+    await write({}, { variants: ['opus'] })
+    await expect(planExperiment(file)).rejects.toThrow('"opus" is not in agents.yaml')
+  })
+
+  test('a plan can be cut down to some agents and tasks', async () => {
+    await share()
+    await write({}, { variants: undefined, repeats: 2 })
+    const plan = await planExperiment(file)
+    const some = selectRuns(plan, { agents: ['codex'], tasks: ['t'] })
+    expect(some.runs.map((r) => [r.variantId, r.repeat])).toEqual([
+      ['codex', 1],
+      ['codex', 2],
+    ])
+    expect(some.experiment.variants.map((v) => v.variant_id)).toEqual(['codex'])
+    expect(selectRuns(plan, {}).runs).toEqual(plan.runs)
+    expect(() => selectRuns(plan, { agents: ['gpt'] })).toThrow('no agent "gpt" here: there are haiku, codex')
+    expect(() => selectRuns(plan, { tasks: ['x'] })).toThrow('no task "x"')
+  })
 })
 
 test('a typo in a file is named', async () => {

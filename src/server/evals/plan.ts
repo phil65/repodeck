@@ -11,6 +11,8 @@ import {
   type EvalExperiment,
   type EvalServer,
   type EvalTask,
+  type EvalVariant,
+  evalAgentsFileSchema,
   evalExperimentSchema,
   evalTaskSchema,
 } from '../../lib/eval-schema'
@@ -213,6 +215,75 @@ export function maxRepeats(experiment: EvalExperiment): number {
   return experiment.max_repeats ?? experiment.repeats
 }
 
+export const AGENTS_FILE = 'agents.yaml'
+
+/** The agents of `agents.yaml` in an experiment's folder; none without the file. */
+export async function readSharedAgents(baseDir: string): Promise<EvalVariant[]> {
+  const file = path.join(baseDir, AGENTS_FILE)
+  const there = await fs.stat(file).then(
+    () => true,
+    () => false,
+  )
+  if (!there) return []
+  const { agents } = await readYaml(file, evalAgentsFileSchema)
+  return Object.entries(agents).map(([variant_id, agent]) => ({ variant_id, agent }))
+}
+
+/** Puts the agents that an experiment only names (or leaves out: all of them) in from `agents.yaml`. */
+export function resolveVariants(
+  variants: readonly (string | EvalVariant)[] | undefined,
+  shared: readonly EvalVariant[],
+): EvalVariant[] {
+  if (!variants) {
+    if (shared.length === 0) throw new Error(`no variants, and no agents in ${AGENTS_FILE} beside the experiment`)
+    return [...shared]
+  }
+  return variants.map((v) => {
+    if (typeof v !== 'string') return v
+    const found = shared.find((s) => s.variant_id === v)
+    if (!found) throw new Error(`variant "${v}" is not in ${AGENTS_FILE} beside the experiment`)
+    return found
+  })
+}
+
+/** Reads an experiment file, with the agents it names. */
+export async function readExperiment(file: string): Promise<EvalExperiment> {
+  const { variants, ...experiment } = await readYaml(file, evalExperimentSchema)
+  // agents.yaml only when it is needed: a broken one is no matter of an experiment without it
+  const needed = !variants || variants.some((v) => typeof v === 'string')
+  const shared = needed ? await readSharedAgents(path.dirname(path.resolve(file))) : []
+  try {
+    return { ...experiment, variants: resolveVariants(variants, shared) }
+  } catch (err) {
+    throw new Error(`${file}: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
+  }
+}
+
+/** The part of a plan with these agents and tasks (by id); an id it doesn't have is an error. */
+export function selectRuns(plan: EvalPlan, pick: { agents?: readonly string[]; tasks?: readonly string[] }): EvalPlan {
+  const check = (what: string, wanted: readonly string[] | undefined, has: string[]) => {
+    const unknown = wanted?.filter((w) => !has.includes(w)) ?? []
+    if (unknown.length) throw new Error(`no ${what} "${unknown.join('", "')}" here: there are ${has.join(', ')}`)
+  }
+  const { agents, tasks } = pick
+  check(
+    'agent',
+    agents,
+    plan.experiment.variants.map((v) => v.variant_id),
+  )
+  check('task', tasks, [...new Set(plan.runs.map((r) => r.task.task.task_id))])
+  return {
+    ...plan,
+    experiment: {
+      ...plan.experiment,
+      variants: plan.experiment.variants.filter((v) => !agents || agents.includes(v.variant_id)),
+    },
+    runs: plan.runs.filter(
+      (r) => (!agents || agents.includes(r.variantId)) && (!tasks || tasks.includes(r.task.task.task_id)),
+    ),
+  }
+}
+
 /**
  * Reads an experiment and its tasks, and lists its runs: repeats last, so a first answer comes early.
  * With adaptive repeats the list goes up to `max_repeats`; those beyond `repeats` are done only when
@@ -220,7 +291,7 @@ export function maxRepeats(experiment: EvalExperiment): number {
  */
 export async function planExperiment(file: string): Promise<EvalPlan> {
   const baseDir = path.dirname(path.resolve(file))
-  const experiment = await readYaml(file, evalExperimentSchema)
+  const experiment = await readExperiment(file)
   const tasks = await Promise.all(experiment.tasks.map((t) => loadTask(path.resolve(baseDir, t))))
   const twice = tasks.find((t, i) => tasks.findIndex((o) => o.task.task_id === t.task.task_id) !== i)
   if (twice) throw new Error(`${file}: task "${twice.task.task_id}" is there twice`)
