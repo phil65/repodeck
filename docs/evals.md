@@ -1,5 +1,7 @@
 # Evals for MCP servers
 
+> What comes next, evals as scripts: [evals-as-scripts.md](evals-as-scripts.md).
+
 Do agents get along with an MCP server, and did a new version help? An eval gives real agents a task
 with only that server, checks the result with a script and compares versions, agents and models.
 
