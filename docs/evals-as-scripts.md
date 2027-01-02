@@ -50,10 +50,9 @@ So evals run on the Rust engine. madmanscript stays the engine inside the TypeSc
 
 **State in agentpool-rs** ([#96](https://github.com/phil65/agentpool-rs/issues/96)):
 
-- Trace and `show()`: on main (#97), not released (the running 0.14.0 doesn't have it).
-- Visits, rounds, branches: PR #98, open. Found in its probes at `ec91df7`: in `agents.map((agent) => build(agent))` every visit below the
-  callback is lost, which is how parallel agents are mostly written. Fix proposed: an inline function falls back to the visit that created
-  it. Also wanted: an entry that says which call started a visit, with its function and arguments (the label of a lane).
+- Trace and `show()` (#97), visits, rounds and branches (#98): on main, not released (0.14.0 doesn't have them). A call inside
+  `agents.map((agent) => build(agent))` has its visit, and an entry says what started a visit, with the function and its arguments (the
+  label of a lane). Without a visit: named functions passed on (`agents.map(build)`), `switch`, `tool.call()` without arguments.
 - Run folder and stored results: designed there. The owner agreed on 2027-01-02, and to a default `meta` in an agent's profile, so that a clean
   Claude needs no block in every `ask`.
 
